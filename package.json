@@ -14,10 +14,11 @@
 		"start": "apps/desktop/bin/mimo",
 		"check": "juicerq-check",
 		"check:fix": "juicerq-check --fix",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "effect-tsgo tsc --noEmit",
 		"db:generate": "drizzle-kit generate"
 	},
 	"devDependencies": {
+		"@effect/tsgo": "0.76.2",
 		"@electron/rebuild": "^4.2.0",
 		"@juicerq/check": "^0.4.0",
 		"@types/better-sqlite3": "^9.6.0",

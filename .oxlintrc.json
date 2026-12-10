@@ -1,4 +1,17 @@
 {
 	"extends": ["./node_modules/@juicerq/check/.oxlintrc.json"],
-	"ignorePatterns": ["apps/desktop/src/renderer/components/ui/**"]
+	"ignorePatterns": ["apps/desktop/src/renderer/components/ui/**"],
+	"rules": {
+		"no-restricted-imports": [
+			"error",
+			{
+				"paths": [
+					{
+						"name": "effect",
+						"message": "Importe do submódulo, como effect/Effect: veja CODE_STANDARDS.md."
+					}
+				]
+			}
+		]
+	}
 }
