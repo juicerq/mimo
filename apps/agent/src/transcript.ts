@@ -1,0 +1,181 @@
+import * as Schema from "effect/Schema";
+
+export const Entry = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("user"), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("ask"), peer: Schema.String, text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
+	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
+]);
+export type Entry = typeof Entry.Type;
+
+export const Call = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	input: Schema.Unknown,
+});
+export type Call = typeof Call.Type;
+
+export const schema = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("entry"), text: Schema.String, at: Schema.Number }),
+	Schema.Struct({ kind: Schema.Literal("assistant"), text: Schema.String, calls: Schema.Array(Call), cut: Schema.Boolean, at: Schema.Number }),
+	Schema.Struct({ kind: Schema.Literal("result"), callId: Schema.String, name: Schema.String, output: Schema.String, failed: Schema.Boolean, at: Schema.Number }),
+]);
+export type Item = typeof schema.Type;
+export type Assistant = Extract<Item, { kind: "assistant" }>;
+export type Result = Extract<Item, { kind: "result" }>;
+
+export interface Row {
+	readonly seq: number;
+	readonly id: string;
+	readonly item: Item;
+}
+
+const SUMMARY_MARK = "[resumo]";
+const ROUTINE_MARK = /^\[rotina(?:: (?<name>[^\]\n]+))?\]\n/u;
+const PEER_MARK = /^\[(?<kind>pergunta|resposta|erro) de (?<peer>[^\]\n]+)\]\n/u;
+const IMAGE_MARK = /^\[imagem: (?<name>[a-f0-9]{16}\.[a-z]{3,4})\]\n/u;
+const PEER_MARKS = { ask: "pergunta", answer: "resposta", failure: "erro" } as const;
+const CUT = "Interrompido: o mimo fechou antes desta ação terminar, então ela pode ou não ter acontecido.";
+
+export const SEAL_WARNING = CUT;
+
+export function isImageName(name: string): boolean {
+	return IMAGE_MARK.test(`[imagem: ${name}]\n`);
+}
+
+export function markImages(names: ReadonlyArray<string>, text: string): string {
+	if (names.length === 0) {
+		return text;
+	}
+	return [...names.map((name) => `[imagem: ${name}]`), text].join("\n");
+}
+
+export function splitImages(text: string): { names: ReadonlyArray<string>; text: string } {
+	const names: Array<string> = [];
+	let rest = text;
+	let mark = IMAGE_MARK.exec(rest);
+	while (mark?.groups?.name) {
+		names.push(mark.groups.name);
+		rest = rest.slice(mark[0].length);
+		mark = IMAGE_MARK.exec(rest);
+	}
+	return { names, text: rest };
+}
+
+function peerMark(entry: Extract<Entry, { kind: "ask" | "answer" }>): string {
+	if (entry.kind === "ask") {
+		return PEER_MARKS.ask;
+	}
+	if (entry.failed) {
+		return PEER_MARKS.failure;
+	}
+	return PEER_MARKS.answer;
+}
+
+export function entryText(entry: Entry): string {
+	switch (entry.kind) {
+		case "routine":
+			return `[rotina: ${entry.name}]\n${entry.text}`;
+		case "ask":
+		case "answer":
+			return `[${peerMark(entry)} de ${entry.peer}]\n${entry.text}`;
+		case "summary":
+			return `${SUMMARY_MARK}\n${entry.text}`;
+		case "user":
+			return markImages(entry.images, entry.text);
+	}
+}
+
+function peerEntry(text: string): Entry | null {
+	const peer = PEER_MARK.exec(text);
+	if (!peer?.groups?.peer) {
+		return null;
+	}
+	const body = text.slice(peer[0].length);
+	if (peer.groups.kind === PEER_MARKS.ask) {
+		return { kind: "ask", peer: peer.groups.peer, text: body };
+	}
+	return { kind: "answer", peer: peer.groups.peer, text: body, failed: peer.groups.kind === PEER_MARKS.failure };
+}
+
+export function entryOf(text: string): Entry {
+	const routine = ROUTINE_MARK.exec(text);
+	if (routine) {
+		return { kind: "routine", name: routine.groups?.name ?? "rotina", text: text.slice(routine[0].length) };
+	}
+	const peer = peerEntry(text);
+	if (peer) {
+		return peer;
+	}
+	if (text.startsWith(`${SUMMARY_MARK}\n`)) {
+		return { kind: "summary", text: text.slice(SUMMARY_MARK.length + 1) };
+	}
+	const pasted = splitImages(text);
+	return { kind: "user", text: pasted.text, images: pasted.names };
+}
+
+export function resultId(rowId: string, index: number): string {
+	return `result:${rowId}:${index}`;
+}
+
+export function unanswered(rows: ReadonlyArray<Row>): ReadonlyArray<{ id: string; item: Result }> {
+	const answered = new Set(rows.map((row) => row.id));
+	return rows.flatMap((row) => {
+		if (row.item.kind !== "assistant" || row.item.cut) {
+			return [];
+		}
+		const { at } = row.item;
+		return row.item.calls.flatMap((call, index) => {
+			const id = resultId(row.id, index);
+			if (answered.has(id)) {
+				return [];
+			}
+			const item: Result = { kind: "result", callId: call.id, name: call.name, output: JSON.stringify({ warning: CUT }), failed: false, at };
+			return [{ id, item }];
+		});
+	});
+}
+
+export function ordered(rows: ReadonlyArray<Row>): ReadonlyArray<Item> {
+	const results = new Map(rows.filter((row) => row.item.kind === "result").map((row) => [row.id, row.item]));
+	const referenced = new Set(rows.flatMap((row) => row.item.kind === "assistant" ? row.item.calls.map((_, index) => resultId(row.id, index)) : []));
+	const items: Array<Item> = [];
+	for (const row of rows) {
+		if (row.item.kind === "result" && referenced.has(row.id)) {
+			continue;
+		}
+		items.push(row.item);
+		if (row.item.kind !== "assistant" || row.item.cut) {
+			continue;
+		}
+		for (const [index] of row.item.calls.entries()) {
+			const result = results.get(resultId(row.id, index));
+			if (result) {
+				items.push(result);
+			}
+		}
+	}
+	return items;
+}
+
+export function summaryStart(items: ReadonlyArray<Item>): number {
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		const item = items[index];
+		if (item?.kind === "entry" && entryOf(item.text).kind === "summary") {
+			return index;
+		}
+	}
+	return 0;
+}
+
+export function estimateTokens(item: Item): number {
+	switch (item.kind) {
+		case "entry":
+			return Math.ceil(item.text.length / 4);
+		case "assistant":
+			return Math.ceil((item.text.length + JSON.stringify(item.calls).length) / 4);
+		case "result":
+			return Math.ceil(item.output.length / 4);
+	}
+}

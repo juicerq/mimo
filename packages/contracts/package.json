@@ -1,0 +1,12 @@
+{
+	"name": "@mimo/contracts",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		"./*": "./src/*.ts"
+	},
+	"dependencies": {
+		"effect": "4.2.1"
+	}
+}

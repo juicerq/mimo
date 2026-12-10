@@ -1,0 +1,77 @@
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as Bot from "./bot.ts";
+import * as Browser from "./browser.ts";
+import * as Conversation from "./conversation.ts";
+import * as Login from "./login.ts";
+import * as Model from "./model.ts";
+import * as Preferences from "./preferences.ts";
+
+const BotInput = { botId: Bot.Id };
+const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
+
+export const Rpcs = RpcGroup.make(
+	Rpc.make("Preferences.read", { success: Preferences.schema }),
+	Rpc.make("Preferences.save", { payload: Preferences.schema }),
+
+	Rpc.make("Bots.watch", { success: Schema.Array(Bot.Listed), stream: true }),
+	Rpc.make("Bots.create", { payload: { name: Bot.Name }, success: Bot.schema, error: Bot.Taken }),
+	Rpc.make("Bots.delete", { payload: BotInput, error: BotErrors }),
+
+	Rpc.make("Bot.read", { payload: BotInput, success: Bot.schema, error: Bot.Missing }),
+	Rpc.make("Bot.models", { success: Model.Catalog }),
+	Rpc.make("Bot.selectModel", {
+		payload: { ...BotInput, model: Model.Selection },
+		success: Bot.schema,
+		error: Schema.Union([Bot.Missing, Conversation.Refused]),
+	}),
+	Rpc.make("Bot.setPurpose", {
+		payload: { ...BotInput, purpose: Schema.Union([Bot.Purpose, Schema.Literal("")]) },
+		success: Bot.schema,
+		error: Bot.Missing,
+	}),
+
+	Rpc.make("Conversation.watch", {
+		payload: Conversation.Chat,
+		success: Conversation.Batch,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+		stream: true,
+	}),
+	Rpc.make("Conversation.send", {
+		payload: { ...BotInput, id: Schema.String.check(Schema.isUUID()), text: Schema.Trim, images: Schema.Array(Conversation.Pasted) },
+		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),
+	}),
+	Rpc.make("Conversation.answer", {
+		payload: { ...BotInput, id: Schema.NonEmptyString, approved: Schema.Boolean },
+		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),
+	}),
+	Rpc.make("Conversation.cancel", {
+		payload: BotInput,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+	}),
+
+	Rpc.make("Providers.accounts", { success: Schema.Array(Model.Account) }),
+
+	Rpc.make("Login.watch", { success: Login.Activity, stream: true }),
+	Rpc.make("Login.start", { payload: { target: Login.Target } }),
+	Rpc.make("Login.answer", { payload: { target: Login.Target, text: Schema.NonEmptyString } }),
+	Rpc.make("Login.cancel", { payload: { target: Login.Target } }),
+
+	Rpc.make("Gmail.accounts", { success: Schema.Array(Schema.String) }),
+	Rpc.make("Gmail.disconnect", {
+		payload: { email: Schema.NonEmptyString },
+		success: Schema.Struct({ email: Schema.String, revoked: Schema.Boolean }),
+		error: Conversation.Refused,
+	}),
+
+	Rpc.make("Browser.watch", { success: Browser.Activity, stream: true }),
+	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean } }),
+	Rpc.make("Browser.answer", { payload: { ...BotInput, helped: Schema.Boolean } }),
+
+	Rpc.make("Window.minimize"),
+	Rpc.make("Window.toggleMaximized"),
+	Rpc.make("Window.close"),
+	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
+);
+export type Rpcs = typeof Rpcs;

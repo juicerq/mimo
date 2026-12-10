@@ -134,6 +134,7 @@
 		"allowImportingTsExtensions": true
 	},
 	"include": [
-		"apps/*/src"
+		"apps/*/src",
+		"packages/*/src"
 	]
 }

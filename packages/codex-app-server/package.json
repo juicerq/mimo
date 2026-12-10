@@ -1,0 +1,17 @@
+{
+	"name": "@mimo/codex-app-server",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"exports": {
+		"./client": "./src/client.ts",
+		"./schema": "./src/schema.ts",
+		"./rpc": "./src/rpc.ts",
+		"./protocol": "./src/protocol.ts",
+		"./errors": "./src/errors.ts"
+	},
+	"dependencies": {
+		"effect": "4.2.1"
+	}
+}
