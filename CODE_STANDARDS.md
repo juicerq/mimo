@@ -115,7 +115,7 @@ export const layer = Layer.effect(Service, make);
 
 ### Rodando efeitos
 
-- Cada processo monta um `ManagedRuntime` na entrada: o processo principal a partir do `AgentLayer` com as layers do Electron, e a tela a partir das layers do `effect/ui` com o `RpcClient`. Um service novo entra nesse layer. `Effect.runPromise` com `Effect.provide(layer)` no meio do código reconstrói os services a cada chamada.
+- Cada processo monta seus services uma vez, na entrada: o processo principal num `ManagedRuntime` a partir do `AgentLayer` com as layers do Electron, e a tela com `Layer.launch` sobre o mount do `effect/ui` e o `RpcClient`, como o `effect/ui` ensina. Um service novo entra nesse layer. `Effect.runPromise` com `Effect.provide(layer)` no meio do código reconstrói os services a cada chamada.
 - Código que não é Effect roda efeitos só por esse runtime. `runSync` só onde quem chama precisa terminar na hora, e só para efeitos cujos layers montam de forma síncrona; `runPromise` ou `runPromiseExit` onde quem chama pode esperar.
 - Um efeito chega a código que não é Effect com o canal de erro `never`: todo erro esperado já virou uma recusa, um aviso ou um fato do Registro. Um erro esquecido então não compila, em vez de estourar num callback do Electron.
 - Código fora do Effect que entrega trabalho a uma fiber a partir de um callback, como um evento da janela, pega um executor de `FiberSet.makeRuntime()` no escopo, para que as fibers parem quando o escopo fecha. Cada efeito que ele roda tem o canal de erro `never`: uma fiber num `FiberSet` que falha não mostra nada.

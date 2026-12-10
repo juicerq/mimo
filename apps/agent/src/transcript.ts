@@ -113,8 +113,18 @@ export function entryOf(text: string): Entry {
 	return { kind: "user", text: pasted.text, images: pasted.names };
 }
 
+const RESULT_PREFIX = "result:";
+
+export function callKey(rowId: string, index: number): string {
+	return `${rowId}:${index}`;
+}
+
 export function resultId(rowId: string, index: number): string {
-	return `result:${rowId}:${index}`;
+	return `${RESULT_PREFIX}${callKey(rowId, index)}`;
+}
+
+export function callKeyOf(resultId: string): string {
+	return resultId.slice(RESULT_PREFIX.length);
 }
 
 export function unanswered(rows: readonly Row[]): readonly { id: string; item: Result }[] {

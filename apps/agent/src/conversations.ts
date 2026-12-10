@@ -1,5 +1,6 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
+import type * as ToolResults from "@mimo/contracts/tools";
 import * as Model from "@mimo/contracts/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -172,7 +173,7 @@ const make = Effect.gen(function* () {
 		Effect.catchIf((error): error is string => typeof error === "string", (reason) => records.emit(chat.key, { type: "warning", text: `A conversa não foi resumida: ${reason}` }, turnId)),
 	));
 
-	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string, model: Model.Model, finalSpeech: Ref.Ref<boolean>) => Effect.gen(function* () {
+	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string) => Effect.gen(function* () {
 		const draft = yield* Ref.make("");
 		const calls = yield* Ref.make(new Map<string, string>());
 		const session = yield* Ref.make(Option.none<string>());
@@ -188,9 +189,7 @@ const make = Effect.gen(function* () {
 					return;
 				case "draft":
 					yield* Ref.set(acted, true);
-					if (!(yield* Ref.get(finalSpeech))) {
-						yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
-					}
+					yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
 					return;
 				case "usage":
 					yield* Ref.set(chat.usage, event.contextTokens);
@@ -202,7 +201,7 @@ const make = Effect.gen(function* () {
 					const text = yield* Ref.getAndSet(draft, "");
 					const rowId = yield* records.assistant(chat.key, { kind: "assistant", text, calls: [{ id: event.id, name, input: event.input }], cut: false, at });
 					yield* Ref.update(calls, (map) => new Map(map).set(event.id, rowId));
-					yield* Option.match(Facts.callEvent({ id: `${rowId}:0`, name, input: event.input }), {
+					yield* Option.match(Facts.callEvent({ id: Transcript.callKey(rowId, 0), name, input: event.input }), {
 						onNone: () => Effect.void,
 						onSome: (call) => records.emit(chat.key, call, turnId),
 					});
@@ -251,10 +250,10 @@ const make = Effect.gen(function* () {
 		const answer = waitFor(peer, id);
 		if (input.wait) {
 			const reply = yield* answer.pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
-			return { bot: target.name, reply } satisfies Toolkit.AskReply;
+			return { bot: target.name, reply } satisfies ToolResults.AskReply;
 		}
 		yield* relay(chat, { answer, id, name: target.name, sourceTurn: sourceTurn.value }).pipe(Effect.forkIn(chat.scope));
-		return { bot: target.name, status: "perguntei" } satisfies Toolkit.AskReply;
+		return { bot: target.name, status: "perguntei" } satisfies ToolResults.AskReply;
 	});
 
 	const relay = Effect.fn("Conversations.relay")(function* (chat: Chat, input: { readonly answer: Effect.Effect<string, string>; readonly id: string; readonly name: string; readonly sourceTurn: string }) {
@@ -288,7 +287,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (running) => Fiber.await(running.fiber).pipe(Effect.asVoid) })),
 	);
 
-	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, outcome: Outcome, spoke: boolean) {
+	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, outcome: Outcome) {
 		const last = (yield* records.window(chat.key)).rows.at(-1)?.seq ?? 0;
 		if (Option.isSome(outcome.session)) {
 			yield* records.keepSession(chat.key, { provider: model.provider, modelId: model.id, sessionId: outcome.session.value, covered: last });
@@ -301,6 +300,7 @@ const make = Effect.gen(function* () {
 			yield* records.dropSession(chat.key);
 			return Option.some(failure.value.message);
 		}
+		const spoke = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.finalSpeech !== null);
 		if (spoke) {
 			return Option.none<string>();
 		}
@@ -337,7 +337,6 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(yield* records.active(chat.key)) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
 		}
-		const finalSpeech = yield* Ref.make(false);
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
 			speak: (text, done) => Effect.gen(function* () {
@@ -345,9 +344,6 @@ const make = Effect.gen(function* () {
 				yield* records.speak(chat.key, turnId, { id, text, done }).pipe(
 					Effect.mapError((error) => error._tag === "Records.Refused" ? error.reason : "Não foi possível salvar a fala."),
 				);
-				if (done) {
-					yield* Ref.set(finalSpeech, true);
-				}
 			}),
 			ask: (input) => ask(chat, input),
 			approve: (toolName, input) => Effect.gen(function* () {
@@ -368,28 +364,27 @@ const make = Effect.gen(function* () {
 		const pictures = entry.kind === "user" ? yield* images.pictures(bot.id, entry.images) : [];
 		const text = Transcript.entryText(entry);
 		const start = (session: Option.Option<Records.Session>) => {
-			const missed = Option.match(session, {
-				onNone: () => "",
+			const context = Option.match(session, {
+				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
 				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), "missed"),
 			});
 			return providers.get(bot.model.provider).turn({
 				model: bot.model,
 				instructions,
 				session: Option.map(session, (current) => current.sessionId),
-				passage: Passage.render(window.summary, Transcript.ordered(earlier)),
-				text: missed ? `${missed}\n\n${text}` : text,
+				text: context ? `${context}\n\n${text}` : text,
 				pictures,
 				tools,
 				cwd: home.user(),
 			});
 		};
-		let outcome = yield* conversation(start(resumable), chat, turnId, described, finalSpeech);
+		let outcome = yield* conversation(start(resumable), chat, turnId);
 		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
 		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
-			outcome = yield* conversation(start(Option.none()), chat, turnId, described, finalSpeech);
+			outcome = yield* conversation(start(Option.none()), chat, turnId);
 		}
-		return yield* settle(chat, turnId, bot.model, outcome, yield* Ref.get(finalSpeech));
+		return yield* settle(chat, turnId, bot.model, outcome);
 	}, Effect.scoped);
 
 	const launch = Effect.fn("Conversations.launch")(function* (chat: Chat, turnId: string, entry: Transcript.Entry) {
@@ -490,7 +485,7 @@ const make = Effect.gen(function* () {
 			chat,
 			key,
 			scope: chatScope,
-			approvals: yield* Approvals.make((event) => records.emit(key, event).pipe(Effect.ignore)),
+			approvals: yield* Approvals.make((event) => records.emit(key, event).pipe(Effect.as(true), Effect.catch((error) => Effect.logError("approval.record_failed", error).pipe(Effect.as(false))))),
 			request: yield* Ref.make(Option.none<string>()),
 			running: yield* Ref.make(Option.none<Running>()),
 			stops: yield* Ref.make(0),
@@ -580,7 +575,7 @@ const make = Effect.gen(function* () {
 		if (!(yield* Ref.get(chats)).has(botId)) {
 			return false;
 		}
-		const active = yield* records.active(botId).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
+		const active = yield* records.active(botId).pipe(Effect.orDie);
 		return Option.isSome(active);
 	});
 
@@ -599,7 +594,7 @@ const make = Effect.gen(function* () {
 		if (yield* busy(botId)) {
 			return { kind: "working" } satisfies Bot.State;
 		}
-		const latest = yield* records.latest(botId).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
+		const latest = yield* records.latest(botId).pipe(Effect.orDie);
 		if (Option.isSome(latest) && latest.value.status === "failed" && latest.value.failure !== null) {
 			return { kind: "failed", message: latest.value.failure } satisfies Bot.State;
 		}

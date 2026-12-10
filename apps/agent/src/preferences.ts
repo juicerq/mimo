@@ -12,13 +12,15 @@ export interface Interface {
 	readonly save: (changes: Preferences.Preferences) => Effect.Effect<void>;
 }
 
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })));
+
 export class Service extends Context.Service<Service, Interface>()("Preferences.Service") {}
 
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 
 	const read = Effect.gen(function* () {
-		const rows = yield* sql<{ key: string; value: string }>`SELECT key, value FROM preferences`;
+		const rows = yield* sql`SELECT key, value FROM preferences`.pipe(Effect.flatMap(decodeRows));
 		const known = new Set(Object.keys(Preferences.schema.fields));
 		return yield* decode(Object.fromEntries(rows.filter((row) => known.has(row.key)).map((row) => [row.key, row.value])));
 	}).pipe(Effect.orDie, Effect.withSpan("Preferences.read"));

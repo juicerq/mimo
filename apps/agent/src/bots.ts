@@ -79,8 +79,8 @@ const make = Effect.gen(function* () {
 	});
 
 	const create = Effect.fn("Bots.create")(function* (draft: Draft) {
-		const existing = yield* sql<{ n: number }>`SELECT count(*) AS n FROM bots WHERE lower(name) = lower(${draft.name})`.pipe(Effect.orDie);
-		if ((existing[0]?.n ?? 0) > 0) {
+		const existing = yield* sql`SELECT 1 FROM bots WHERE lower(name) = lower(${draft.name}) LIMIT 1`.pipe(Effect.orDie);
+		if (existing.length > 0) {
 			return yield* new Bot.Taken({ botName: draft.name });
 		}
 		const id = Bot.Id.make(yield* random.uuidV4());

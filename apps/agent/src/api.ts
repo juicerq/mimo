@@ -38,7 +38,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 
 	const listed = Effect.gen(function* () {
 		const all = yield* bots.list;
-		const last = yield* records.lastMessages.pipe(Effect.orElseSucceed((): ReadonlyMap<string, Bot.LastMessage> => new Map()));
+		const last = yield* records.lastMessages.pipe(Effect.orDie);
 		return yield* Effect.forEach(all, (bot) => conversations.state(bot.id).pipe(Effect.map((state): Bot.Listed => ({
 			id: bot.id,
 			name: bot.name,

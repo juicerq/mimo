@@ -15,7 +15,7 @@ import { CircleX, Clock, MessageSquare, Send, Square, TriangleAlert, Wrench } fr
 import { Avatar } from "./avatar.ts";
 import { Approval, Bubble, Connect, Fields, Handoff } from "./cards.ts";
 import * as Feed from "./feed.ts";
-import { Detail } from "./preferences.ts";
+import { Detail } from "@mimo/contracts/preferences";
 import { Prose } from "./prose.ts";
 import { turnLabel, Working } from "./status.ts";
 import * as Tools from "./tools.ts";

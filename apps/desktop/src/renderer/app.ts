@@ -17,7 +17,7 @@ import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
 import { Info } from "./info.ts";
-import { Detail, Theme } from "./preferences.ts";
+import { Detail, Theme } from "@mimo/contracts/preferences";
 import { Viewer } from "./viewer.ts";
 
 const OVERLAY = "(width < 60rem)";

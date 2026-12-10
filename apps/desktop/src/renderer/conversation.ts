@@ -6,7 +6,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Composer } from "./composer.ts";
 import * as Feed from "./feed.ts";
-import { Detail } from "./preferences.ts";
+import { Detail } from "@mimo/contracts/preferences";
 import { Transcript } from "./transcript.ts";
 import { Watch } from "./watch.ts";
 

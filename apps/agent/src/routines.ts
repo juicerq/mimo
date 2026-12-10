@@ -1,4 +1,4 @@
-import type * as Bot from "@mimo/contracts/bot";
+import * as Bot from "@mimo/contracts/bot";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -12,18 +12,21 @@ export const Name = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(
 export const Prompt = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8_000));
 export const Minutes = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_080 }));
 
-export interface Routine {
-	readonly id: string;
-	readonly botId: Bot.Id;
-	readonly name: string;
-	readonly prompt: string;
-	readonly everyMinutes: number;
-	readonly createdAt: string;
-	readonly nextRunAt: string;
-	readonly lastRunAt: string | null;
-	readonly lastError: string | null;
-	readonly enabled: boolean;
-}
+const RoutineRow = Schema.Struct({
+	id: Schema.String,
+	botId: Bot.Id,
+	name: Schema.String,
+	prompt: Schema.String,
+	everyMinutes: Schema.Number,
+	createdAt: Schema.String,
+	nextRunAt: Schema.String,
+	lastRunAt: Schema.NullOr(Schema.String),
+	lastError: Schema.NullOr(Schema.String),
+	enabled: Schema.BooleanFromBit,
+});
+export type Routine = typeof RoutineRow.Type;
+
+const decodeRoutines = Schema.decodeUnknownEffect(Schema.Array(RoutineRow));
 
 interface Draft {
 	readonly name: string;
@@ -68,11 +71,6 @@ function isDue(routine: Routine, now: DateTime.Utc): boolean {
 	return routine.enabled && DateTime.toEpochMillis(DateTime.makeUnsafe(routine.nextRunAt)) <= DateTime.toEpochMillis(now);
 }
 
-interface Row extends Omit<Routine, "enabled"> {
-	readonly enabled: number;
-}
-
-const routineOf = (row: Row): Routine => ({ ...row, enabled: row.enabled !== 0 });
 
 export interface Interface {
 	readonly list: (botId: Bot.Id) => Effect.Effect<readonly Routine[]>;
@@ -90,17 +88,18 @@ const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const random = yield* SecureRandom.SecureRandom;
 
-	const find = (botId: Bot.Id, name: string) => sql<Row>`SELECT * FROM routines WHERE botId = ${botId} AND name = ${name}`.pipe(
-		Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), routineOf)),
+	const find = (botId: Bot.Id, name: string) => sql`SELECT * FROM routines WHERE botId = ${botId} AND name = ${name}`.pipe(
+		Effect.flatMap(decodeRoutines),
+		Effect.map((rows) => Option.fromNullishOr(rows[0])),
 	);
 
-	const byId = (id: string) => sql<Row>`SELECT * FROM routines WHERE id = ${id}`.pipe(
-		Effect.map((rows) => Option.map(Option.fromNullishOr(rows[0]), routineOf)),
+	const byId = (id: string) => sql`SELECT * FROM routines WHERE id = ${id}`.pipe(
+		Effect.flatMap(decodeRoutines),
+		Effect.map((rows) => Option.fromNullishOr(rows[0])),
 	);
 
 	const list = Effect.fn("Routines.list")(function* (botId: Bot.Id) {
-		const rows = yield* sql<Row>`SELECT * FROM routines WHERE botId = ${botId} ORDER BY createdAt`;
-		return rows.map(routineOf);
+		return yield* sql`SELECT * FROM routines WHERE botId = ${botId} ORDER BY createdAt`.pipe(Effect.flatMap(decodeRoutines));
 	}, Effect.orDie);
 
 	const create = Effect.fn("Routines.create")(function* (botId: Bot.Id, draft: Draft) {
@@ -159,8 +158,8 @@ const make = Effect.gen(function* () {
 
 	const due = Effect.gen(function* () {
 		const now = yield* DateTime.now;
-		const rows = yield* sql<Row>`SELECT * FROM routines WHERE enabled = 1 ORDER BY nextRunAt`.pipe(Effect.orDie);
-		return rows.map(routineOf).filter((routine) => isDue(routine, now));
+		const rows = yield* sql`SELECT * FROM routines WHERE enabled = 1 ORDER BY nextRunAt`.pipe(Effect.flatMap(decodeRoutines), Effect.orDie);
+		return rows.filter((routine) => isDue(routine, now));
 	}).pipe(Effect.withSpan("Routines.due"));
 
 	const reschedule = (id: string, fields: (routine: Routine, now: DateTime.Utc) => Readonly<Record<string, string | null>>) => Effect.gen(function* () {

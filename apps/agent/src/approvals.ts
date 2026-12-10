@@ -16,7 +16,7 @@ export interface Approvals {
 	readonly denyAll: Effect.Effect<void>;
 }
 
-export const make = Effect.fnUntraced(function* (emit: (event: Conversation.Event) => Effect.Effect<void>) {
+export const make = Effect.fnUntraced(function* (emit: (event: Conversation.Event) => Effect.Effect<boolean>) {
 	const queue = yield* Ref.make<readonly Pending[]>([]);
 
 	const settle = Effect.fnUntraced(function* (entry: Pending, approved: boolean) {
@@ -27,8 +27,8 @@ export const make = Effect.fnUntraced(function* (emit: (event: Conversation.Even
 		}
 		const after = before.filter((pending) => pending !== entry);
 		yield* Ref.set(queue, after);
-		yield* emit({ type: "approval-resolved", id: entry.approval.id, outcome: approved ? "approved" : "denied" });
-		yield* Deferred.succeed(entry.answer, approved);
+		const recorded = yield* emit({ type: "approval-resolved", id: entry.approval.id, outcome: approved ? "approved" : "denied" });
+		yield* Deferred.succeed(entry.answer, approved && recorded);
 		const next = after[0];
 		if (index === 0 && next) {
 			yield* emit({ type: "approval", approval: next.approval });

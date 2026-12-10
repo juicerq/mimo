@@ -1,8 +1,8 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
+import * as ToolResults from "@mimo/contracts/tools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
@@ -119,8 +119,8 @@ export const Approval = Html.component({
 	},
 });
 
-const decodeAccount = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ account: Schema.Unknown })));
-const decodeHelped = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ helped: Schema.Boolean })));
+const decodeAccount = Schema.decodeUnknownOption(Schema.fromJsonString(ToolResults.Connected));
+const decodeHelped = Schema.decodeUnknownOption(Schema.fromJsonString(ToolResults.Handoff));
 
 const connectVerdict = (result: Feed.Result): { readonly account: string | null } | null => {
 	if (result.failed) {
@@ -128,7 +128,7 @@ const connectVerdict = (result: Feed.Result): { readonly account: string | null 
 	}
 	return Option.match(decodeAccount(result.text), {
 		onNone: () => null,
-		onSome: ({ account }) => ({ account: Predicate.isString(account) ? account : null }),
+		onSome: ({ account }) => ({ account }),
 	});
 };
 

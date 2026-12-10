@@ -1,3 +1,4 @@
+import * as Port from "@mimo/contracts/port";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
@@ -7,62 +8,15 @@ import * as SocketServer from "effect/socket/SocketServer";
 import { ipcMain, type IpcMainEvent, type MessagePortMain } from "electron";
 import * as Window from "./window.ts";
 
-type Listener = (event: Socket.WebSocketEvent) => void;
-type Kind = "open" | "message" | "error" | "close";
-
-const socketOf = (port: MessagePortMain): Socket.WebSocketLike => {
-	const listeners = new Map<Kind, Set<Listener>>();
-	const state = { open: true };
-	const pending: Socket.WebSocketEvent[] = [];
-	const emit = (kind: Kind, event: Socket.WebSocketEvent) => {
-		const current = listeners.get(kind);
-		if (kind === "message" && (current === undefined || current.size === 0)) {
-			pending.push(event);
-			return;
-		}
-		for (const listener of current ?? []) {
-			listener(event);
-		}
-	};
-	port.on("message", (event) => emit("message", { type: "message", data: event.data }));
-	port.on("close", () => {
-		state.open = false;
-		emit("close", { type: "close", code: 1000, reason: "" });
-	});
-	port.start();
-	return {
-		get readyState() {
-			if (state.open) {
-				return 1;
-			}
-			return 3;
-		},
-		addEventListener: (kind, listener, options) => {
-			const wrapped: Listener = options?.once === true
-				? (event) => {
-					listeners.get(kind)?.delete(wrapped);
-					listener(event);
-				}
-				: listener;
-			const set = listeners.get(kind) ?? new Set();
-			set.add(wrapped);
-			listeners.set(kind, set);
-			if (kind === "message") {
-				for (const event of pending.splice(0)) {
-					emit("message", event);
-				}
-			}
-		},
-		removeEventListener: (kind, listener) => {
-			listeners.get(kind)?.delete(listener);
-		},
-		close: () => {
-			state.open = false;
-			port.close();
-		},
-		send: (data) => port.postMessage(data),
-	};
-};
+const socketOf = (port: MessagePortMain) => Port.socketOf({
+	listen: (received, closed) => {
+		port.on("message", (event) => received(event.data));
+		port.on("close", closed);
+		port.start();
+	},
+	send: (data) => port.postMessage(data),
+	close: () => port.close(),
+});
 
 export const layer = Layer.effect(SocketServer.SocketServer, Effect.gen(function* () {
 	const { window } = yield* Window.Service;

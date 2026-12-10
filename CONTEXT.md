@@ -50,7 +50,7 @@ _Evitar_: Handoff, contexto injetado, histórico
 _Dono_: `apps/agent/src/passage.ts` (`render`, `tokens`); quem monta, `apps/agent/src/conversations.ts` (`run`)
 
 **Gateway**:
-O servidor MCP local por onde as tools do mimo chegam ao provedor: HTTP em `127.0.0.1`, numa porta efêmera, com um token por Turno que deixa de valer quando o Turno acaba ou é interrompido. As tools do mimo são as de `Toolkit.Tools` (`send_message`, Memória, Rotinas, Gmail, `browse`, `ask_bot` e as outras); o computador (shell, arquivos) e a busca na web são tools do próprio provedor, e rodam sem pedir permissão.
+O servidor MCP local por onde as tools do mimo chegam ao provedor: HTTP em `127.0.0.1`, numa porta efêmera, com um token por Conversa que só vale enquanto um Turno dela roda. As tools do mimo são as de `Toolkit.Tools` (`send_message`, Memória, Rotinas, Gmail, `browse`, `ask_bot` e as outras); o computador (shell, arquivos) e a busca na web são tools do próprio provedor, e rodam sem pedir permissão.
 _Evitar_: Plugin, servidor de tools, API interna
 _Dono_: as tools e seus erros, `apps/agent/src/toolkit.ts` (`Tools`, `handlers`, `Turn`); o servidor e os tokens, `apps/agent/src/gateway.ts`
 

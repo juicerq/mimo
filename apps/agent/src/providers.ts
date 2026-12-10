@@ -20,6 +20,7 @@ const STALE = Duration.seconds(30);
 const LIVE_TIMEOUT = Duration.seconds(30);
 
 const Stored = Schema.fromJsonString(Schema.Array(Model.Option));
+const decodeCatalogRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ entry: Schema.String })));
 
 class Unavailable extends Schema.TaggedError<Unavailable>()("Providers.Unavailable", {
 	reason: Schema.String,
@@ -56,7 +57,8 @@ const make = Effect.gen(function* () {
 
 	const get = (provider: Model.Provider) => adapters[provider];
 
-	const persisted = (provider: Model.Provider) => sql<{ entry: string }>`SELECT entry FROM model_catalogs WHERE provider = ${provider}`.pipe(
+	const persisted = (provider: Model.Provider) => sql`SELECT entry FROM model_catalogs WHERE provider = ${provider}`.pipe(
+		Effect.flatMap(decodeCatalogRows),
 		Effect.flatMap((rows) => Option.match(Option.fromNullishOr(rows[0]), {
 			onNone: () => Effect.succeed<readonly Model.Option[]>([]),
 			onSome: (row) => Schema.decodeEffect(Stored)(row.entry),

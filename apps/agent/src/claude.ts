@@ -34,30 +34,42 @@ function caught(cause: unknown): Provider.Failed {
 	return failed(cause instanceof Error ? cause.message : String(cause));
 }
 
-type Block = { readonly type: string } & Record<string, unknown>;
+const Block = Schema.Union([
+	Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+	Schema.Struct({ type: Schema.Literal("tool_use"), id: Schema.String, name: Schema.String, input: Schema.Unknown }),
+	Schema.Struct({ type: Schema.Literal("tool_result"), tool_use_id: Schema.String, content: Schema.optionalKey(Schema.Unknown), is_error: Schema.optionalKey(Schema.Boolean) }),
+]);
+type Block = typeof Block.Type;
+const decodeParts = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
+const decodeBlock = Schema.decodeUnknownOption(Block);
 
 function blocks(content: unknown): readonly Block[] {
-	if (!Array.isArray(content)) {
-		return [];
-	}
-	return content.filter((part): part is Block => typeof part === "object" && part !== null && "type" in part);
+	return Option.match(decodeParts(content), {
+		onNone: () => [],
+		onSome: (parts) => parts.flatMap((part) => Option.toArray(decodeBlock(part))),
+	});
+}
+
+function texts(parts: readonly Block[]): readonly string[] {
+	return parts.flatMap((part) => part.type === "text" ? [part.text] : []);
 }
 
 function resultText(content: unknown): string {
 	if (typeof content === "string") {
 		return content;
 	}
-	return blocks(content).flatMap((part) => part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n");
+	return texts(blocks(content)).join("\n");
 }
 
 function assistantEvents(message: Extract<SDKMessage, { type: "assistant" }>, names: Map<string, string>): readonly Provider.Event[] {
 	const found: Provider.Event[] = [];
-	const text = blocks(message.message.content).flatMap((part) => part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("");
+	const parts = blocks(message.message.content);
+	const text = texts(parts).join("");
 	if (text.trim()) {
 		found.push({ kind: "draft", text });
 	}
-	for (const part of blocks(message.message.content)) {
-		if (part.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string") {
+	for (const part of parts) {
+		if (part.type === "tool_use") {
 			const name = Provider.toolName(part.name);
 			names.set(part.id, name);
 			found.push({ kind: "call", id: part.id, name, input: part.input });
@@ -71,9 +83,9 @@ function assistantEvents(message: Extract<SDKMessage, { type: "assistant" }>, na
 	return found;
 }
 
-function resultEvents(content: Parameters<typeof blocks>[0], names: Map<string, string>): readonly Provider.Event[] {
+function resultEvents(content: unknown, names: Map<string, string>): readonly Provider.Event[] {
 	return blocks(content).flatMap((part): readonly Provider.Event[] => {
-		if (part.type !== "tool_result" || typeof part.tool_use_id !== "string") {
+		if (part.type !== "tool_result") {
 			return [];
 		}
 		return [{ kind: "result", id: part.tool_use_id, name: names.get(part.tool_use_id) ?? "tool", output: resultText(part.content), failed: part.is_error === true }];
@@ -157,10 +169,8 @@ const make = Effect.gen(function* () {
 			Effect.map((bytes) => ({ data: Buffer.from(bytes).toString("base64"), mimeType: picture.mimeType })),
 			Effect.mapError((error) => failed(`a imagem não abriu: ${error.message}`)),
 		));
-		const fresh = Option.isNone(input.session);
-		const text = fresh && input.passage ? `${input.passage}\n\n${input.text}` : input.text;
 		const { run } = yield* opened((controller) => query({
-			prompt: prompt({ text, pictures: input.pictures }, pictures),
+			prompt: prompt(input, pictures),
 			options: {
 				...baseOptions(input.model, input.instructions),
 				abortController: controller,

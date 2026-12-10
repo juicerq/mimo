@@ -3,11 +3,13 @@ import type * as Bot from "@mimo/contracts/bot";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
@@ -49,11 +51,10 @@ export interface View {
 	readonly read: Effect.Effect<Page, Failed>;
 	readonly shot: Effect.Effect<Shot>;
 	readonly present: (open: boolean, asking: boolean) => Effect.Effect<void>;
-	readonly close: Effect.Effect<void>;
 }
 
 export class Views extends Context.Service<Views, {
-	readonly make: Effect.Effect<View, Failed>;
+	readonly make: Effect.Effect<View, Failed, Scope.Scope>;
 }>()("Browser.Views") {}
 
 export type Action =
@@ -70,6 +71,7 @@ type Result = Page | { readonly helped: false } | ({ readonly helped: true } & P
 
 interface Session {
 	readonly view: View;
+	readonly scope: Scope.Closeable;
 	readonly last: string;
 	readonly shown: boolean;
 	readonly asking: string | null;
@@ -91,6 +93,7 @@ const remembered = (past: readonly Browser.Event[], event: Browser.Event) => [..
 
 const make = Effect.gen(function* () {
 	const views = yield* Views;
+	const scope = yield* Effect.scope;
 	const sessions = yield* Ref.make(new Map<Bot.Id, Session>());
 	const activity = yield* PubSub.unbounded<Browser.Activity>();
 
@@ -122,8 +125,12 @@ const make = Effect.gen(function* () {
 		if (Option.isSome(current)) {
 			return current.value;
 		}
-		const view = yield* views.make;
-		const created: Session = { view, last: "", shown: false, asking: null, waiting: Option.none(), past: [] };
+		const owned = yield* Scope.fork(scope);
+		const view = yield* views.make.pipe(
+			Scope.provide(owned),
+			Effect.onError(() => Scope.close(owned, Exit.void)),
+		);
+		const created: Session = { view, scope: owned, last: "", shown: false, asking: null, waiting: Option.none(), past: [] };
 		yield* Ref.update(sessions, (map) => new Map(map).set(botId, created));
 		return created;
 	});
@@ -195,7 +202,7 @@ const make = Effect.gen(function* () {
 			next.delete(botId);
 			return next;
 		});
-		yield* current.value.view.close;
+		yield* Scope.close(current.value.scope, Exit.void);
 		yield* PubSub.publish(activity, { botId, event: { type: "closed" } });
 	});
 

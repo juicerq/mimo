@@ -1,5 +1,6 @@
 import * as Bot from "@mimo/contracts/bot";
 import type * as Conversation from "@mimo/contracts/conversation";
+import type * as ToolResults from "@mimo/contracts/tools";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as Context from "effect/Context";
@@ -23,12 +24,10 @@ export interface AskInput {
 	readonly wait: boolean;
 }
 
-export type AskReply = { readonly bot: string; readonly reply: string } | { readonly bot: string; readonly status: "perguntei" };
-
 export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
 	readonly speak: (text: string, done: boolean) => Effect.Effect<void, string>;
-	readonly ask: (input: AskInput) => Effect.Effect<AskReply, string>;
+	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
 }>()("Toolkit.Turn") {}
 
@@ -244,8 +243,8 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		connect_gmail: Effect.fn("Toolkit.connect_gmail")(function* () {
 			const connected = yield* logins.request("gmail").pipe(
 				Effect.onInterrupt(() => logins.cancel("gmail")),
-				Effect.map((found) => ({ account: Option.getOrNull(found) })),
-				Effect.catchTag("Logins.Refused", () => Effect.succeed({ account: null, refused: true })),
+				Effect.map((found): ToolResults.Connected => ({ account: Option.getOrNull(found) })),
+				Effect.catchTag("Logins.Refused", () => Effect.succeed<ToolResults.Connected>({ account: null, refused: true })),
 				Effect.mapError(reason),
 			);
 			return yield* json(connected);

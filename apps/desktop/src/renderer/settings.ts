@@ -7,7 +7,8 @@ import { Dialog } from "effect/ui/kit/Dialog";
 import { makeToggleGroup } from "effect/ui/kit/ToggleGroup";
 import { Tooltip } from "effect/ui/kit/Tooltip";
 import { Accounts } from "./accounts.ts";
-import { DETAIL_NAMES, DETAILS, Detail, THEME_NAMES, THEMES, Theme } from "./preferences.ts";
+import { Detail, Theme } from "@mimo/contracts/preferences";
+import { DETAIL_NAMES, THEME_NAMES } from "./preferences.ts";
 import { Button, Field, Icon } from "./ui.ts";
 
 const Pane = Schema.Literals(["app", "accounts"]);
@@ -92,7 +93,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 						label: "Tema",
 						group: ThemeGroup,
 						value: preferences.theme,
-						items: THEMES,
+						items: Theme.literals,
 						names: THEME_NAMES,
 						onToggle: (value) => SettingsMessage.ToggledThemeGroup({ value }),
 					}),
@@ -101,7 +102,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 						label: "Detalhe",
 						group: LevelGroup,
 						value: preferences.level,
-						items: DETAILS,
+						items: Detail.literals,
 						names: DETAIL_NAMES,
 						onToggle: (value) => SettingsMessage.ToggledLevelGroup({ value }),
 					}),

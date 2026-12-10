@@ -97,7 +97,8 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(Service, make).pipe(
-	Layer.provideMerge(HttpRouter.serve(server, { disableLogger: true, disableListenLog: true })),
-	Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })),
-	Layer.provideMerge(tokens),
+	Layer.provide(HttpRouter.serve(server, { disableLogger: true, disableListenLog: true }).pipe(
+		Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })),
+		Layer.provideMerge(tokens),
+	)),
 );

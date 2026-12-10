@@ -1,5 +1,6 @@
 import type * as Conversation from "@mimo/contracts/conversation";
 import * as Option from "effect/Option";
+import * as ToolResults from "@mimo/contracts/tools";
 import * as Schema from "effect/Schema";
 import * as Transcript from "./transcript.ts";
 
@@ -9,7 +10,7 @@ const ASK = "ask_bot";
 
 const Warning = Schema.fromJsonString(Schema.Struct({ warning: Schema.NonEmptyString }));
 const Asked = Schema.Struct({ bot: Schema.String, prompt: Schema.String });
-const Answered = Schema.fromJsonString(Schema.Struct({ bot: Schema.String, reply: Schema.String }));
+const Answered = Schema.fromJsonString(ToolResults.Answered);
 
 const decodeWarning = Schema.decodeUnknownOption(Warning);
 const decodeAsked = Schema.decodeUnknownOption(Asked);

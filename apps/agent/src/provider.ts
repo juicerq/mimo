@@ -38,7 +38,6 @@ export interface Turn {
 	readonly model: Model.Selection;
 	readonly instructions: string;
 	readonly session: Option.Option<string>;
-	readonly passage: string;
 	readonly text: string;
 	readonly pictures: readonly Picture[];
 	readonly tools: Tools;

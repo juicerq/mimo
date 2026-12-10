@@ -15,7 +15,7 @@ import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { watchSidebar } from "./face.ts";
-import { Detail, Theme } from "./preferences.ts";
+import { Detail, Theme } from "@mimo/contracts/preferences";
 import { Settings } from "./settings.ts";
 import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 

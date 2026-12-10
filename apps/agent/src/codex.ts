@@ -263,24 +263,16 @@ const make = Effect.gen(function* () {
 		const { client, notices } = yield* RcRef.get(server);
 		const subscription = yield* PubSub.subscribe(notices);
 		const config = threadConfig(input);
-		const resumed = yield* Option.match(input.session, {
-			onNone: () => Effect.succeed(Option.none<string>()),
-			onSome: (threadId) => client.request("thread/resume", { threadId, ...config }).pipe(
-				Effect.map((response) => Option.some(response.thread.id)),
-				Effect.orElseSucceed(() => Option.none<string>()),
-			),
-		});
-		const threadId = yield* Option.match(resumed, {
-			onSome: Effect.succeed,
-			onNone: () => client.request("thread/start", config).pipe(Effect.map((response) => response.thread.id)),
-		}).pipe(Effect.mapError(described));
-		const prompt = Option.isSome(resumed) || !input.passage ? input.text : `${input.passage}\n\n${input.text}`;
+		const threadId = yield* Option.match(input.session, {
+			onSome: (session) => client.request("thread/resume", { threadId: session, ...config }),
+			onNone: () => client.request("thread/start", config),
+		}).pipe(Effect.map((response) => response.thread.id), Effect.mapError(described));
 		const started = yield* client.request("turn/start", {
 			threadId,
 			model: input.model.id,
 			effort: input.model.effort,
 			input: [
-				{ type: "text", text: prompt },
+				{ type: "text", text: input.text },
 				...input.pictures.map((picture) => ({ type: "localImage" as const, path: picture.path })),
 			],
 		}).pipe(Effect.mapError(described));
@@ -332,7 +324,6 @@ const make = Effect.gen(function* () {
 			model: input.model,
 			instructions: input.instructions,
 			session: Option.none(),
-			passage: "",
 			text: input.prompt,
 			pictures: [],
 			tools: Option.none(),

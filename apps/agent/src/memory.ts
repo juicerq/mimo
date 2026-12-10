@@ -8,10 +8,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 const MAX_ENTRY_CHARACTERS = 2_000;
 const MAX_MEMORY_CHARACTERS = 4_000;
 
-interface Entry {
-	readonly index: number;
-	readonly text: string;
-}
+const Entry = Schema.Struct({ index: Schema.Number, text: Schema.String });
+type Entry = typeof Entry.Type;
+
+const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(Entry));
 
 class Refused extends Schema.TaggedError<Refused>()("Memory.Refused", {
 	reason: Schema.String,
@@ -45,7 +45,7 @@ export class Service extends Context.Service<Service, Interface>()("Memory.Servi
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 
-	const entries = (botId: Bot.Id) => sql<Entry>`SELECT position AS "index", text FROM memories WHERE botId = ${botId} ORDER BY position`;
+	const entries = (botId: Bot.Id) => sql`SELECT position AS "index", text FROM memories WHERE botId = ${botId} ORDER BY position`.pipe(Effect.flatMap(decodeEntries));
 
 	const recall = Effect.fn("Memory.recall")(function* (botId: Bot.Id) {
 		return recalled(yield* entries(botId));
@@ -72,11 +72,11 @@ const make = Effect.gen(function* () {
 			}
 			yield* sql`INSERT INTO memories ${sql.insert({ botId, position: entry.index, text: entry.text })}`;
 			return entry;
-		})).pipe(Effect.catchTag("SqlError", Effect.die));
+		})).pipe(Effect.catchTag(["SqlError", "SchemaError"], Effect.die));
 	});
 
 	const remove = Effect.fn("Memory.remove")(function* (botId: Bot.Id, index: number) {
-		const removed = yield* sql<{ position: number }>`DELETE FROM memories WHERE botId = ${botId} AND position = ${index} RETURNING position`;
+		const removed = yield* sql`DELETE FROM memories WHERE botId = ${botId} AND position = ${index} RETURNING position`;
 		return removed.length > 0;
 	}, Effect.orDie);
 

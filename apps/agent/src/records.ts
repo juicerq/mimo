@@ -131,10 +131,19 @@ function completion(turn: Turn, failure: Option.Option<string>): { status: "inte
 	return { status: "finished", event: { type: "turn-finished" } };
 }
 
-interface RecordRow {
-	readonly seq: number;
-	readonly event: string;
-}
+const MessageRow = Schema.Struct({ seq: Schema.Number, id: Schema.String, message: Schema.String });
+const RecordRow = Schema.Struct({ seq: Schema.Number, event: Schema.String });
+const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
+const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
+const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
+const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit });
+const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(MessageRow));
+const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(RecordRow));
+const decodeLast = Schema.decodeUnknownEffect(Schema.Array(LastRow));
+const decodeCompactions = Schema.decodeUnknownEffect(Schema.Array(CompactionRow));
+const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
+const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
+const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
 
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
@@ -177,7 +186,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const rowsFrom = Effect.fnUntraced(function* (conversationId: string, from: number, to: number) {
-		const rows = yield* sql<{ seq: number; id: string; message: string }>`SELECT seq, id, message FROM messages WHERE conversationId = ${conversationId} AND seq >= ${from} AND seq < ${to} ORDER BY seq`;
+		const rows = yield* sql`SELECT seq, id, message FROM messages WHERE conversationId = ${conversationId} AND seq >= ${from} AND seq < ${to} ORDER BY seq`.pipe(Effect.flatMap(decodeMessages));
 		return rows.flatMap((row): readonly Transcript.Row[] => Option.match(decodeItem(row.message), {
 			onNone: () => [],
 			onSome: (item) => [{ seq: row.seq, id: row.id, item }],
@@ -185,12 +194,12 @@ const make = Effect.gen(function* () {
 	});
 
 	const lastCut = Effect.fnUntraced(function* (conversationId: string) {
-		const rows = yield* sql<{ start: number; summary: string }>`SELECT start, summary FROM compactions WHERE conversationId = ${conversationId} ORDER BY seq DESC LIMIT 1`;
+		const rows = yield* sql`SELECT start, summary FROM compactions WHERE conversationId = ${conversationId} ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeCompactions));
 		return Option.fromNullishOr(rows[0]);
 	});
 
 	const since = Effect.fnUntraced(function* (conversationId: string, cursor: number) {
-		const rows = yield* sql<RecordRow>`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND seq > ${cursor} ORDER BY seq`;
+		const rows = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND seq > ${cursor} ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 		return {
 			cursor: rows.at(-1)?.seq ?? cursor,
 			events: rows.flatMap((row) => Option.toArray(decodeEvent(row.event))),
@@ -238,31 +247,31 @@ const make = Effect.gen(function* () {
 		})));
 	}, failing("compact"));
 
-	const lastOf = (row: RecordRow | undefined, at: number | undefined): Option.Option<Bot.LastMessage> => {
-		if (!row || at === undefined) {
+	const lastOf = (row: { readonly event: string; readonly at: number } | undefined): Option.Option<Bot.LastMessage> => {
+		if (!row) {
 			return Option.none();
 		}
 		return Option.flatMap(decodeEvent(row.event), (event) => {
 			if (event.type !== "reply" && event.type !== "user") {
 				return Option.none();
 			}
-			return Option.some({ from: event.type === "user" ? "you" as const : "bot" as const, text: event.text.slice(0, 200), at });
+			return Option.some({ from: event.type === "user" ? "you" as const : "bot" as const, text: event.text.slice(0, 200), at: row.at });
 		});
 	};
 
 	const lastMessage = Effect.fn("Records.lastMessage")(function* (conversationId: string) {
-		const rows = yield* sql<RecordRow & { at: number }>`SELECT seq, event, at FROM records WHERE conversationId = ${conversationId} AND kind IN ('reply', 'user') ORDER BY seq DESC LIMIT 1`;
-		return lastOf(rows[0], rows[0]?.at);
+		const rows = yield* sql`SELECT event, at, conversationId FROM records WHERE conversationId = ${conversationId} AND kind IN ('reply', 'user') ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeLast));
+		return lastOf(rows[0]);
 	}, failing("lastMessage"));
 
 	const lastMessages = Effect.gen(function* () {
-		const rows = yield* sql<RecordRow & { at: number; conversationId: string }>`
-			SELECT r.seq, r.event, r.at, r.conversationId FROM records r
-			JOIN (SELECT conversationId, max(seq) AS seq FROM records WHERE kind IN ('reply', 'user') GROUP BY conversationId) last ON last.seq = r.seq
-			JOIN conversations c ON c.id = r.conversationId AND c.askedBy IS NULL`;
+		const rows = yield* sql`
+			SELECT r.event, r.at, r.conversationId FROM conversations c
+			JOIN records r ON r.seq = (SELECT max(seq) FROM records WHERE conversationId = c.id AND kind IN ('reply', 'user'))
+			WHERE c.askedBy IS NULL`.pipe(Effect.flatMap(decodeLast));
 		const found = new Map<string, Bot.LastMessage>();
 		for (const row of rows) {
-			const last = lastOf(row, row.at);
+			const last = lastOf(row);
 			if (Option.isSome(last)) {
 				found.set(row.conversationId, last.value);
 			}
@@ -291,7 +300,7 @@ const make = Effect.gen(function* () {
 	}, failing("emit"));
 
 	const accepted = Effect.fn("Records.accepted")(function* (conversationId: string, id: string, entry: Transcript.Entry) {
-		const rows = yield* sql<{ entry: string; turnId: string }>`SELECT entry, turnId FROM deliveries WHERE conversationId = ${conversationId} AND id = ${id}`;
+		const rows = yield* sql`SELECT entry, turnId FROM deliveries WHERE conversationId = ${conversationId} AND id = ${id}`.pipe(Effect.flatMap(decodeDeliveries));
 		const existing = rows[0];
 		if (!existing) {
 			return Option.none<string>();
@@ -324,10 +333,10 @@ const make = Effect.gen(function* () {
 
 	const speak = Effect.fn("Records.speak")(function* (conversationId: string, turnId: string, speech: Speech) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			const existing = yield* sql<{ turnId: string; text: string; done: number }>`SELECT turnId, text, done FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`;
+			const existing = yield* sql`SELECT turnId, text, done FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
 			const found = existing[0];
 			if (found) {
-				if (found.turnId !== turnId || found.text !== speech.text || Boolean(found.done) !== speech.done) {
+				if (found.turnId !== turnId || found.text !== speech.text || found.done !== speech.done) {
 					return yield* new Refused({ reason: "Esta fala já foi enviada com outro conteúdo." });
 				}
 				return;
@@ -349,13 +358,13 @@ const make = Effect.gen(function* () {
 	}, refusing("speak"));
 
 	const assistant = Effect.fn("Records.assistant")(function* (conversationId: string, item: Transcript.Assistant) {
-		return yield* reactivity.mutation(keysOf(conversationId), appendItem(conversationId, item));
+		return yield* appendItem(conversationId, item);
 	}, failing("assistant"));
 
 	const resultIn = Effect.fnUntraced(function* (conversationId: string, id: string, item: Transcript.Result) {
 		const running = yield* turnOf(conversationId, true);
 		yield* appendItem(conversationId, item, id);
-		const call = { id: id.slice("result:".length), name: item.name };
+		const call = { id: Transcript.callKeyOf(id), name: item.name };
 		const events = Facts.resultEvents(call, item.output, item.failed);
 		for (const [index, event] of events.entries()) {
 			yield* appendRecord({ conversationId, id: `${id}:${index}`, event, ...Option.isSome(running) && { turnId: running.value.id } });
@@ -367,7 +376,8 @@ const make = Effect.gen(function* () {
 	}, failing("result"));
 
 	const seal = Effect.fn("Records.seal")(function* (conversationId: string) {
-		const rows = yield* rowsFrom(conversationId, 0, Number.MAX_SAFE_INTEGER);
+		const last = yield* sql`SELECT coalesce(max(seq), 0) AS seq FROM messages WHERE conversationId = ${conversationId} AND json_extract(message, '$.kind') = 'entry'`.pipe(Effect.flatMap(decodeSeqs));
+		const rows = yield* rowsFrom(conversationId, last[0]?.seq ?? 0, Number.MAX_SAFE_INTEGER);
 		const open = Transcript.unanswered(rows);
 		if (open.length === 0) {
 			return;
@@ -404,7 +414,8 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(running)) {
 				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${running.value.interruptedBy ?? "closed"} WHERE id = ${running.value.id}`;
 			}
-			const { events } = yield* since(conversationId, 0);
+			const approvals = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND kind IN ('approval', 'approval-resolved') ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
+			const events = approvals.flatMap((row) => Option.toArray(decodeEvent(row.event)));
 			const pending = new Set<string>();
 			for (const event of events) {
 				if (event.type === "approval") {
@@ -429,7 +440,7 @@ const make = Effect.gen(function* () {
 		if (!turn || turn.status === "running" || turn.status === "stopping") {
 			return Option.none<Outcome>();
 		}
-		const replies = yield* sql<RecordRow>`SELECT seq, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`;
+		const replies = yield* sql`SELECT seq, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeRecords));
 		const reply = Option.flatMap(Option.fromNullishOr(replies[0]), (row) => decodeEvent(row.event));
 		const text = Option.match(reply, { onNone: () => "", onSome: (event) => event.type === "reply" ? event.text : "" });
 		const failure = turn.failure ?? (turn.status === "interrupted" ? "O trabalho foi parado." : null);

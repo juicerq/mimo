@@ -3,7 +3,6 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -36,16 +35,12 @@ const make = Effect.gen(function* () {
 });
 
 const settings = Effect.gen(function* () {
-	const fs = yield* FileSystem.FileSystem;
 	const path = yield* Path.Path;
-	const file = path.join(homedir(), HOME_DIR, ENV_FILE);
 	const env = ConfigProvider.fromEnv();
-	const exists = yield* fs.exists(file);
-	if (!exists) {
-		return env;
-	}
-	const contents = yield* fs.readFileString(file);
-	return ConfigProvider.orElse(env, ConfigProvider.fromDotEnvContents(contents));
+	return yield* ConfigProvider.fromDotEnv({ path: path.join(homedir(), HOME_DIR, ENV_FILE) }).pipe(
+		Effect.map((file) => ConfigProvider.orElse(env, file)),
+		Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(env)),
+	);
 });
 
 export const configLayer = ConfigProvider.layer(settings);

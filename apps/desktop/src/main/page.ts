@@ -47,7 +47,7 @@ function center(content: readonly number[]): { x: number; y: number } {
 	return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
 }
 
-const make = (window: BrowserWindow): Browser.View => {
+const make = (window: BrowserWindow): { readonly view: Browser.View; readonly close: Effect.Effect<void> } => {
 	const view = new WebContentsView({ webPreferences: PAGE });
 	const wired = new WeakSet<WebContents>();
 	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false };
@@ -160,7 +160,7 @@ const make = (window: BrowserWindow): Browser.View => {
 		view.webContents.close();
 	});
 
-	return {
+	const opened: Browser.View = {
 		open: (url) => Effect.tryPromise({
 			try: () => contents().loadURL(url),
 			catch: (error) => failed(`A página não abriu: ${error instanceof Error ? error.message : String(error)}`),
@@ -209,11 +209,13 @@ const make = (window: BrowserWindow): Browser.View => {
 				contents().focus();
 			}
 		}),
-		close,
 	};
+	return { view: opened, close };
 };
 
 export const layer = Layer.effect(Browser.Views, Effect.gen(function* () {
 	const window = yield* Window.Service;
-	return Browser.Views.of({ make: Effect.sync(() => make(window.window)) });
+	return Browser.Views.of({
+		make: Effect.acquireRelease(Effect.sync(() => make(window.window)), (page) => page.close).pipe(Effect.map((page) => page.view)),
+	});
 }));
