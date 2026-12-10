@@ -13,6 +13,7 @@ const Answered = Schema.fromJsonString(Schema.Struct({ bot: Schema.String, reply
 const decodeWarning = Schema.decodeUnknownOption(Warning);
 const decodeAsked = Schema.decodeUnknownOption(Asked);
 const decodeAnswered = Schema.decodeUnknownOption(Answered);
+const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 
 export function warningOf(output: string): Option.Option<string> {
 	return Option.map(decodeWarning(output), (parsed) => parsed.warning);
@@ -52,7 +53,7 @@ export function resultEvents(call: { id: string; name: string }, output: string,
 		return warning;
 	}
 	if (failed) {
-		return [{ type: "tool-failed", id: call.id, toolName: call.name, message: output }];
+		return [{ type: "tool-failed", id: call.id, toolName: call.name, message: Option.getOrElse(decodeQuoted(output), () => output) }];
 	}
 	if (call.name === ASK) {
 		return Option.toArray(Option.map(decodeAnswered(output), (answer): Conversation.Event => ({ type: "answered", peer: answer.bot, text: answer.reply, failed: false })));
