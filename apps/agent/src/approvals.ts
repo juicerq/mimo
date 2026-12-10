@@ -3,6 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 
 interface Pending {
 	readonly approval: Conversation.Approval;
@@ -18,23 +19,27 @@ export interface Approvals {
 
 export const make = Effect.fnUntraced(function* (emit: (event: Conversation.Event) => Effect.Effect<boolean>) {
 	const queue = yield* Ref.make<readonly Pending[]>([]);
+	const settling = yield* Semaphore.make(1);
 
-	const settle = Effect.fnUntraced(function* (entry: Pending, approved: boolean) {
+	const settle = (entry: Pending, approved: boolean) => settling.withPermits(1)(Effect.gen(function* () {
 		const before = yield* Ref.get(queue);
 		const index = before.indexOf(entry);
 		if (index === -1) {
 			return false;
 		}
-		const after = before.filter((pending) => pending !== entry);
-		yield* Ref.set(queue, after);
 		const recorded = yield* emit({ type: "approval-resolved", id: entry.approval.id, outcome: approved ? "approved" : "denied" });
-		yield* Deferred.succeed(entry.answer, approved && recorded);
+		if (approved && !recorded) {
+			return false;
+		}
+		const after = (yield* Ref.get(queue)).filter((pending) => pending !== entry);
+		yield* Ref.set(queue, after);
+		yield* Deferred.succeed(entry.answer, approved);
 		const next = after[0];
 		if (index === 0 && next) {
 			yield* emit({ type: "approval", approval: next.approval });
 		}
 		return true;
-	});
+	}));
 
 	const current = Ref.get(queue).pipe(Effect.map((pending) => Option.map(Option.fromNullishOr(pending[0]), (entry) => entry.approval)));
 

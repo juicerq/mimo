@@ -18,6 +18,7 @@ const PROVIDERS: readonly Model.Provider[] = ["codex", "claude"];
 const FRESH = Duration.minutes(10);
 const STALE = Duration.seconds(30);
 const LIVE_TIMEOUT = Duration.seconds(30);
+const ACCOUNT_TIMEOUT = Duration.seconds(10);
 
 const Stored = Schema.fromJsonString(Schema.Array(Model.Option));
 const decodeCatalogRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ entry: Schema.String })));
@@ -116,7 +117,12 @@ const make = Effect.gen(function* () {
 		return { ...selection, name: found.name, contextWindow: found.contextWindow, images: found.images };
 	});
 
-	const accounts = Effect.forEach(PROVIDERS, (provider) => adapters[provider].account, { concurrency: "unbounded" }).pipe(
+	const accounts = Effect.forEach(PROVIDERS, (provider) => adapters[provider].account.pipe(
+		Effect.timeoutOrElse({
+			duration: ACCOUNT_TIMEOUT,
+			orElse: () => Effect.succeed<Model.Account>({ provider, status: "missing", account: null, detail: `${Model.PROVIDER_NAMES[provider]} demorou demais para responder.` }),
+		}),
+	), { concurrency: "unbounded" }).pipe(
 		Effect.withSpan("Providers.accounts"),
 	);
 

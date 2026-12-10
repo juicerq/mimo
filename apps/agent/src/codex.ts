@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as RcRef from "effect/RcRef";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -165,6 +166,8 @@ const make = Effect.gen(function* () {
 		return tokens.value;
 	})).pipe(Effect.mapError((error) => error._tag === "Provider.Failed" ? error : failed(error.message)));
 
+	const invalidate = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+
 	const start = Effect.gen(function* () {
 		yield* fs.makeDirectory(home.data("codex"), { recursive: true });
 		yield* fs.writeFileString(home.data("codex", "config.toml"), CONFIG);
@@ -184,10 +187,16 @@ const make = Effect.gen(function* () {
 		if (Option.isSome(tokens)) {
 			yield* client.request("account/login/start", { type: "chatgptAuthTokens", ...tokens.value });
 		}
+		yield* client.awaitTermination.pipe(
+			Effect.ignore,
+			Effect.andThen(Ref.get(invalidate).pipe(Effect.flatten, Effect.forkDetach)),
+			Effect.forkScoped,
+		);
 		return { client, notices } satisfies Server;
 	}).pipe(Effect.mapError((error) => failed(`o codex app-server não abriu: ${error.message}`)));
 
 	const server = yield* RcRef.make({ acquire: start, idleTimeToLive: IDLE });
+	yield* Ref.set(invalidate, RcRef.invalidate(server));
 
 	const contextWindows = Effect.gen(function* () {
 		const raw = yield* fs.readFileString(home.data("codex", "models_cache.json")).pipe(Effect.option);
@@ -255,7 +264,7 @@ const make = Effect.gen(function* () {
 			approvalPolicy: "never" as const,
 			sandbox: "read-only" as const,
 			baseInstructions: input.instructions,
-			config: { project_doc_max_bytes: 0, web_search: "disabled" },
+			config: { project_doc_max_bytes: 0, web_search: "disabled", features: { shell_tool: false } },
 		}),
 	});
 
@@ -309,7 +318,6 @@ const make = Effect.gen(function* () {
 			})),
 			Stream.flatMap((batch) => Stream.fromIterable(batch)),
 			Stream.interruptWhen(client.awaitTermination.pipe(
-				Effect.tapError(() => RcRef.invalidate(server)),
 				Effect.mapError(described),
 			)),
 		);

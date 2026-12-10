@@ -223,7 +223,7 @@ function summaryText(raw: string): string {
 	return text;
 }
 
-function renamedResults(rowId: string, raw: string): readonly (readonly [string, string])[] {
+function renumbered(raw: string): readonly (readonly [number, number])[] {
 	return Option.match(decodeLegacy(raw), {
 		onNone: () => [],
 		onSome: (message) => {
@@ -231,7 +231,7 @@ function renamedResults(rowId: string, raw: string): readonly (readonly [string,
 				return [];
 			}
 			const calls = message.content.flatMap((part, index) => part.type === "toolCall" ? [index] : []);
-			return calls.flatMap((part, call) => part === call ? [] : [[Transcript.resultId(rowId, part), Transcript.resultId(rowId, call)] as const]);
+			return calls.flatMap((part, call) => part === call ? [] : [[part, call] as const]);
 		},
 	});
 }
@@ -240,8 +240,10 @@ const transcript = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const messages = yield* sql<{ seq: number; conversationId: string; id: string; message: string }>`SELECT seq, conversationId, id, message FROM messages`;
 	for (const row of messages) {
-		for (const [from, to] of renamedResults(row.id, row.message)) {
-			yield* sql`UPDATE messages SET id = ${to} WHERE conversationId = ${row.conversationId} AND id = ${from}`;
+		for (const [part, call] of renumbered(row.message)) {
+			yield* sql`UPDATE messages SET id = ${Transcript.resultId(row.id, call)} WHERE conversationId = ${row.conversationId} AND id = ${Transcript.resultId(row.id, part)}`;
+			yield* sql`UPDATE records SET event = json_set(event, '$.id', ${Transcript.callKey(row.id, call)}) WHERE conversationId = ${row.conversationId} AND json_extract(event, '$.id') = ${Transcript.callKey(row.id, part)}`;
+			yield* sql`UPDATE records SET event = json_set(event, '$.approval.id', ${Transcript.callKey(row.id, call)}) WHERE conversationId = ${row.conversationId} AND json_extract(event, '$.approval.id') = ${Transcript.callKey(row.id, part)}`;
 		}
 		const item = convert(row.message);
 		if (Option.isSome(item)) {

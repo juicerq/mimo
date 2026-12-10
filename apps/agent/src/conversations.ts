@@ -552,9 +552,11 @@ const make = Effect.gen(function* () {
 
 	const answer = Effect.fn("Conversations.answer")(function* (botId: Bot.Id, approvalId: string, approved: boolean) {
 		const chat = yield* main(botId);
-		if (!(yield* chat.approvals.resolve(approvalId, approved))) {
-			return yield* new Conversation.Refused({ reason: "Este pedido de confirmação já não está aberto." });
+		if (yield* chat.approvals.resolve(approvalId, approved)) {
+			return;
 		}
+		const open = Option.exists(yield* chat.approvals.current, (current) => current.id === approvalId);
+		return yield* new Conversation.Refused({ reason: open ? "Não deu para salvar a sua resposta. Tente de novo." : "Este pedido de confirmação já não está aberto." });
 	});
 
 	const cancelMain = Effect.fn("Conversations.cancelMain")(function* (botId: Bot.Id) {

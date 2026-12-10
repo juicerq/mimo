@@ -214,7 +214,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done }) {
 			const turn = yield* Turn;
 			yield* turn.speak(text, done);
-			return yield* json({ sent: true });
+			return yield* json({ sent: true } satisfies typeof ToolResults.Sent.Type);
 		}),
 		current_time: Effect.fn("Toolkit.current_time")(function* () {
 			const now = yield* DateTime.now;

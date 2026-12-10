@@ -1,4 +1,6 @@
+import * as ToolResults from "@mimo/contracts/tools";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Facts from "./facts.ts";
 import * as Transcript from "./transcript.ts";
 
@@ -48,8 +50,10 @@ function entryLine(text: string): string {
 	}
 }
 
+const decodeReceipt = Schema.decodeUnknownOption(Schema.fromJsonString(ToolResults.Sent));
+
 function delivered(items: readonly Transcript.Item[]): ReadonlySet<string> {
-	return new Set(items.flatMap((item) => item.kind === "result" && item.name === Facts.SPEAK && !item.failed ? [item.callId] : []));
+	return new Set(items.flatMap((item) => item.kind === "result" && item.name === Facts.SPEAK && !item.failed && Option.isSome(decodeReceipt(item.output)) ? [item.callId] : []));
 }
 
 const lines = (spoke: ReadonlySet<string>) => (item: Transcript.Item): readonly string[] => {
