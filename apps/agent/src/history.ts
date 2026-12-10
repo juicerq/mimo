@@ -1,3 +1,4 @@
+import * as Facts from "./facts.ts";
 import * as Transcript from "./transcript.ts";
 
 const RESPONSE_CHARACTERS = 12_000;
@@ -19,7 +20,7 @@ function project(item: Transcript.Item): readonly Omit<Message, "messageId">[] {
 		case "assistant":
 			return [
 				...item.text ? [{ kind: "assistant" as const, text: item.text }] : [],
-				...item.calls.map((call) => ({ kind: "tool_call" as const, text: JSON.stringify({ toolName: call.name, input: call.input }) })),
+				...item.calls.filter((call) => !call.id.startsWith(Facts.SPEECH_PREFIX)).map((call) => ({ kind: "tool_call" as const, text: JSON.stringify({ toolName: call.name, input: call.input }) })),
 			];
 	}
 }

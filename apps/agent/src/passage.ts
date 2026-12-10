@@ -52,11 +52,26 @@ function entryLine(text: string): string {
 
 const decodeReceipt = Schema.decodeUnknownOption(Schema.fromJsonString(ToolResults.Sent));
 
-function delivered(items: readonly Transcript.Item[]): ReadonlySet<string> {
-	return new Set(items.flatMap((item) => item.kind === "result" && item.name === Facts.SPEAK && !item.failed && Option.isSome(decodeReceipt(item.output)) ? [item.callId] : []));
+interface Spoken {
+	readonly receipts: ReadonlySet<string>;
+	readonly committed: ReadonlySet<string>;
 }
 
-const lines = (spoke: ReadonlySet<string>) => (item: Transcript.Item): readonly string[] => {
+function spokenIn(items: readonly Transcript.Item[]): Spoken {
+	return {
+		receipts: new Set(items.flatMap((item) => item.kind === "result" && item.name === Facts.SPEAK && !item.failed && Option.isSome(decodeReceipt(item.output)) ? [item.callId] : [])),
+		committed: new Set(items.flatMap((item) => item.kind === "assistant" ? item.calls.flatMap((call) => call.id.startsWith(Facts.SPEECH_PREFIX) ? Option.toArray(spoken(call.input)) : []) : [])),
+	};
+}
+
+function said(call: { readonly id: string; readonly input: unknown }, known: Spoken): boolean {
+	if (call.id.startsWith(Facts.SPEECH_PREFIX)) {
+		return true;
+	}
+	return known.receipts.has(call.id) && !Option.exists(spoken(call.input), (text) => known.committed.has(text));
+}
+
+const lines = (known: Spoken) => (item: Transcript.Item): readonly string[] => {
 	switch (item.kind) {
 		case "entry":
 			return [entryLine(item.text)];
@@ -65,7 +80,7 @@ const lines = (spoke: ReadonlySet<string>) => (item: Transcript.Item): readonly 
 				if (call.name !== Facts.SPEAK) {
 					return [`_Você chamou \`${call.name}\` com ${clip(inline(call.input), CALL_CHARACTERS)}_`];
 				}
-				if (!spoke.has(call.id) && !(item.cut && call.id.startsWith(Facts.FINAL_PREFIX))) {
+				if (!said(call, known)) {
 					return [];
 				}
 				return [Option.match(spoken(call.input), {
@@ -87,7 +102,7 @@ const HEADERS = {
 } as const;
 
 export function render(summary: Option.Option<string>, items: readonly Transcript.Item[], kind: keyof typeof HEADERS = "fresh"): string {
-	const body = items.flatMap(lines(delivered(items)));
+	const body = items.flatMap(lines(spokenIn(items)));
 	if (Option.isNone(summary) && body.length === 0) {
 		return "";
 	}

@@ -308,16 +308,9 @@ const make = Effect.gen(function* () {
 		if (!trailing) {
 			return Option.some(NO_FINAL);
 		}
-		const id = `${Facts.FINAL_PREFIX}${turnId}`;
-		const accepted = yield* records.speak(chat.key, turnId, { id, text: trailing, done: true }).pipe(
-			Effect.as(true),
-			Effect.catchTag("Records.Refused", () => Effect.succeed(false)),
+		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true }).pipe(
+			Effect.catchTag("Records.Refused", () => Effect.void),
 		);
-		if (!accepted) {
-			return Option.none<string>();
-		}
-		const at = yield* Clock.currentTimeMillis;
-		yield* records.assistant(chat.key, { kind: "assistant", text: "", calls: [{ id, name: Facts.SPEAK, input: { text: trailing, done: true } }], cut: true, at });
 		return Option.none<string>();
 	});
 

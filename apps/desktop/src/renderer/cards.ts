@@ -114,7 +114,7 @@ export const Approval = Html.component({
 					)
 					: Outcome(h, outcome === "approved", "Você aprovou", "Você recusou"),
 			),
-			model.failed !== null && h.p.class("mt-2 text-xs text-destructive").children(model.failed),
+			model.failed !== null && h.p.attr("role", "alert").class("mt-2 text-xs text-destructive").children(model.failed),
 		);
 	},
 });

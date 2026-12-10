@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -117,12 +118,18 @@ const make = Effect.gen(function* () {
 		return { ...selection, name: found.name, contextWindow: found.contextWindow, images: found.images };
 	});
 
-	const accounts = Effect.forEach(PROVIDERS, (provider) => adapters[provider].account.pipe(
-		Effect.timeoutOrElse({
+	const account = Effect.fnUntraced(function* (provider: Model.Provider) {
+		const probe = yield* Effect.forkDetach(adapters[provider].account);
+		return yield* Fiber.join(probe).pipe(Effect.timeoutOrElse({
 			duration: ACCOUNT_TIMEOUT,
-			orElse: () => Effect.succeed<Model.Account>({ provider, status: "missing", account: null, detail: `${Model.PROVIDER_NAMES[provider]} demorou demais para responder.` }),
-		}),
-	), { concurrency: "unbounded" }).pipe(
+			orElse: () => Fiber.interrupt(probe).pipe(
+				Effect.forkDetach,
+				Effect.as<Model.Account>({ provider, status: "missing", account: null, detail: `${Model.PROVIDER_NAMES[provider]} demorou demais para responder.` }),
+			),
+		}));
+	});
+
+	const accounts = Effect.forEach(PROVIDERS, account, { concurrency: "unbounded" }).pipe(
 		Effect.withSpan("Providers.accounts"),
 	);
 

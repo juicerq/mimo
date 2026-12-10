@@ -167,11 +167,13 @@ const make = Effect.gen(function* () {
 	})).pipe(Effect.mapError((error) => error._tag === "Provider.Failed" ? error : failed(error.message)));
 
 	const invalidate = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+	const generation = yield* Ref.make(0);
 
 	const start = Effect.gen(function* () {
 		yield* fs.makeDirectory(home.data("codex"), { recursive: true });
 		yield* fs.writeFileString(home.data("codex", "config.toml"), CONFIG);
 		const client = yield* open({ own: true });
+		const started = yield* Ref.updateAndGet(generation, (current) => current + 1);
 		const notices = yield* PubSub.unbounded<Notice>();
 		const publish = (notice: Notice) => PubSub.publish(notices, notice).pipe(Effect.asVoid);
 		yield* client.handleServerNotification("item/started", (params) => publish({ method: "item/started", params }));
@@ -189,7 +191,11 @@ const make = Effect.gen(function* () {
 		}
 		yield* client.awaitTermination.pipe(
 			Effect.ignore,
-			Effect.andThen(Ref.get(invalidate).pipe(Effect.flatten, Effect.forkDetach)),
+			Effect.andThen(Effect.gen(function* () {
+				if ((yield* Ref.get(generation)) === started) {
+					yield* Ref.get(invalidate).pipe(Effect.flatten, Effect.forkDetach);
+				}
+			})),
 			Effect.forkScoped,
 		);
 		return { client, notices } satisfies Server;
@@ -264,7 +270,7 @@ const make = Effect.gen(function* () {
 			approvalPolicy: "never" as const,
 			sandbox: "read-only" as const,
 			baseInstructions: input.instructions,
-			config: { project_doc_max_bytes: 0, web_search: "disabled", features: { shell_tool: false } },
+			config: { project_doc_max_bytes: 0, web_search: "disabled", features: { shell_tool: false, view_image: false } },
 		}),
 	});
 

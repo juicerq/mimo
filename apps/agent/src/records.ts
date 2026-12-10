@@ -350,6 +350,8 @@ const make = Effect.gen(function* () {
 			}
 			const at = yield* Clock.currentTimeMillis;
 			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0 })}`;
+			const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
+			yield* appendItem(conversationId, { kind: "assistant", text: "", calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done } }], cut: true, at }, said);
 			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text } });
 			if (speech.done) {
 				yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
