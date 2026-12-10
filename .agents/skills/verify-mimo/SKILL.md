@@ -63,6 +63,7 @@ $CONTROL capture 02-chat
 - Use seletor CSS pelo `aria-label`: `[aria-label="Mensagem"]`, `[aria-label="Modelo"]`, `[aria-label="Sobre o bot"]`.
 - O que não tem `aria-label` (opções de lista, botões de texto como `Não` e `Completo`) sai do `snapshot`: clique na referência, `$CONTROL browser click @e30`. A referência muda a cada snapshot; tire um novo antes de clicar.
 - `agent-browser find role|label ...` **não acha nada** nesta instância. Não use.
+- Quando um bot abre o navegador (`browse`), a página dele vira um segundo alvo CDP e o agent-browser pode se prender a ela: o `snapshot` mostra o site, não o mimo. Liste com `$CONTROL browser tab` e volte com `$CONTROL browser tab t1` (o alvo de título `mimo`). A captura da janela não inclui a página nativa do navegador, só o cabeçalho do Viewer por cima dela.
 - `send` preenche o campo `Mensagem`, aperta Enter e só retorna quando o turno termina, imprimindo o estado final. `send --no-wait` retorna na hora; permite enviar outra mensagem enquanto o bot trabalha.
 - `state` lê o estado do bot aberto no título da conversa: `parado`, `trabalhando`, `esperando aprovação` ou `falhou`. O título sai na árvore como `heading "<nome> , <estado>"`, com espaço antes da vírgula.
 - `wait <regex> [seg]` procura na árvore de acessibilidade. Linhas de tool só aparecem na árvore com o Detalhe em `Completo` (veja `features/chat.md`).
