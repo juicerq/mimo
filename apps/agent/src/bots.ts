@@ -49,8 +49,8 @@ export interface Patch {
 }
 
 export interface Interface {
-	readonly list: Effect.Effect<ReadonlyArray<Bot.Bot>>;
-	readonly changes: Stream.Stream<ReadonlyArray<Bot.Bot>>;
+	readonly list: Effect.Effect<readonly Bot.Bot[]>;
+	readonly changes: Stream.Stream<readonly Bot.Bot[]>;
 	readonly read: (id: Bot.Id) => Effect.Effect<Option.Option<Bot.Bot>>;
 	readonly create: (draft: Draft) => Effect.Effect<Bot.Bot, Bot.Taken>;
 	readonly update: (id: Bot.Id, patch: Patch) => Effect.Effect<Bot.Bot, Bot.Missing>;

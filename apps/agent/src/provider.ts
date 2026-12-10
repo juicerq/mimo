@@ -40,7 +40,7 @@ export interface Turn {
 	readonly session: Option.Option<string>;
 	readonly passage: string;
 	readonly text: string;
-	readonly pictures: ReadonlyArray<Picture>;
+	readonly pictures: readonly Picture[];
 	readonly tools: Tools;
 	readonly cwd: string;
 }
@@ -58,7 +58,7 @@ export interface Interaction {
 
 export interface Interface {
 	readonly provider: Model.Provider;
-	readonly models: Effect.Effect<ReadonlyArray<Model.Option>, Failed>;
+	readonly models: Effect.Effect<readonly Model.Option[], Failed>;
 	readonly account: Effect.Effect<Model.Account>;
 	readonly turn: (input: Turn) => Stream.Stream<Event, Failed, Scope.Scope>;
 	readonly complete: (input: Completion) => Effect.Effect<string, Failed>;

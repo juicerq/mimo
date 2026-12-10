@@ -1,6 +1,6 @@
 {
 	"extends": ["./node_modules/@juicerq/check/.oxlintrc.json"],
-	"ignorePatterns": ["apps/desktop/src/renderer/components/ui/**"],
+	"ignorePatterns": ["apps/desktop/src/renderer/components/ui/**", "packages/codex-app-server/**"],
 	"rules": {
 		"no-restricted-imports": [
 			"error",

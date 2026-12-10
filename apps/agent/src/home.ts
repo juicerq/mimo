@@ -12,9 +12,9 @@ const HOME_DIR = ".mimo";
 const ENV_FILE = ".env";
 
 export interface Interface {
-	readonly data: (...segments: ReadonlyArray<string>) => string;
-	readonly personal: (...segments: ReadonlyArray<string>) => string;
-	readonly user: (...segments: ReadonlyArray<string>) => string;
+	readonly data: (...segments: readonly string[]) => string;
+	readonly personal: (...segments: readonly string[]) => string;
+	readonly user: (...segments: readonly string[]) => string;
 }
 
 export class Service extends Context.Service<Service, Interface>()("Home.Service") {}

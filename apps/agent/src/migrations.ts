@@ -174,7 +174,7 @@ const isCurrent = Schema.is(Transcript.schema);
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeItem = Schema.encodeEffect(Schema.fromJsonString(Transcript.schema));
 
-function partsText(parts: ReadonlyArray<LegacyPart> | string): string {
+function partsText(parts: readonly LegacyPart[] | string): string {
 	if (typeof parts === "string") {
 		return parts;
 	}

@@ -36,7 +36,7 @@ function caught(cause: unknown): Provider.Failed {
 
 type Block = { readonly type: string } & Record<string, unknown>;
 
-function blocks(content: unknown): ReadonlyArray<Block> {
+function blocks(content: unknown): readonly Block[] {
 	if (!Array.isArray(content)) {
 		return [];
 	}
@@ -50,49 +50,59 @@ function resultText(content: unknown): string {
 	return blocks(content).flatMap((part) => part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n");
 }
 
-function events(message: SDKMessage, names: Map<string, string>): ReadonlyArray<Provider.Event> {
+function assistantEvents(message: Extract<SDKMessage, { type: "assistant" }>, names: Map<string, string>): readonly Provider.Event[] {
+	const found: Provider.Event[] = [];
+	const text = blocks(message.message.content).flatMap((part) => part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("");
+	if (text.trim()) {
+		found.push({ kind: "draft", text });
+	}
+	for (const part of blocks(message.message.content)) {
+		if (part.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string") {
+			const name = Provider.toolName(part.name);
+			names.set(part.id, name);
+			found.push({ kind: "call", id: part.id, name, input: part.input });
+		}
+	}
+	const usage = message.message.usage;
+	const contextTokens = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens;
+	if (contextTokens > 0) {
+		found.push({ kind: "usage", contextTokens });
+	}
+	return found;
+}
+
+function resultEvents(content: Parameters<typeof blocks>[0], names: Map<string, string>): readonly Provider.Event[] {
+	return blocks(content).flatMap((part): readonly Provider.Event[] => {
+		if (part.type !== "tool_result" || typeof part.tool_use_id !== "string") {
+			return [];
+		}
+		return [{ kind: "result", id: part.tool_use_id, name: names.get(part.tool_use_id) ?? "tool", output: resultText(part.content), failed: part.is_error === true }];
+	});
+}
+
+function events(message: SDKMessage, names: Map<string, string>): readonly Provider.Event[] {
 	if (message.type === "system" && message.subtype === "init") {
 		return [{ kind: "session", id: message.session_id }];
 	}
 	if (message.type === "assistant" && message.parent_tool_use_id === null) {
-		const found: Array<Provider.Event> = [];
-		const text = blocks(message.message.content).flatMap((part) => part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("");
-		if (text.trim()) {
-			found.push({ kind: "draft", text });
-		}
-		for (const part of blocks(message.message.content)) {
-			if (part.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string") {
-				const name = Provider.toolName(part.name);
-				names.set(part.id, name);
-				found.push({ kind: "call", id: part.id, name, input: part.input });
-			}
-		}
-		const usage = message.message.usage;
-		const contextTokens = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + usage.output_tokens;
-		if (contextTokens > 0) {
-			found.push({ kind: "usage", contextTokens });
-		}
-		return found;
+		return assistantEvents(message, names);
 	}
 	if (message.type === "user" && message.parent_tool_use_id === null && typeof message.message.content !== "string") {
-		return blocks(message.message.content).flatMap((part): ReadonlyArray<Provider.Event> => {
-			if (part.type !== "tool_result" || typeof part.tool_use_id !== "string") {
-				return [];
-			}
-			return [{ kind: "result", id: part.tool_use_id, name: names.get(part.tool_use_id) ?? "tool", output: resultText(part.content), failed: part.is_error === true }];
-		});
+		return resultEvents(message.message.content, names);
 	}
 	return [];
 }
 
-function prompt(input: Pick<Provider.Turn, "text" | "pictures">, pictures: ReadonlyArray<{ data: string; mimeType: string }>): AsyncIterable<SDKUserMessage> {
+const decodeMediaType = Schema.decodeUnknownOption(Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]));
+
+function prompt(input: Pick<Provider.Turn, "text" | "pictures">, pictures: readonly { data: string; mimeType: string }[]): AsyncIterable<SDKUserMessage> {
 	const message: SDKUserMessage = {
 		type: "user",
 		parent_tool_use_id: null,
 		message: {
 			role: "user",
 			content: [
-				...pictures.map((picture) => ({ type: "image" as const, source: { type: "base64" as const, media_type: picture.mimeType as "image/png", data: picture.data } })),
+				...pictures.flatMap((picture) => Option.toArray(Option.map(decodeMediaType(picture.mimeType), (mediaType) => ({ type: "image" as const, source: { type: "base64" as const, media_type: mediaType, data: picture.data } })))),
 				{ type: "text" as const, text: input.text },
 			],
 		},
@@ -130,7 +140,7 @@ const make = Effect.gen(function* () {
 			return { controller, run: make(controller) };
 		}),
 		({ controller, run }) => Effect.promise(async () => {
-			await run.interrupt().catch(() => undefined);
+			await run.interrupt().catch(() => {});
 			run.close();
 			controller.abort();
 		}),
@@ -157,7 +167,7 @@ const make = Effect.gen(function* () {
 		const names = new Map<string, string>();
 		return Stream.fromAsyncIterable(run, caught).pipe(
 			Stream.takeUntil((message) => message.type === "result"),
-			Stream.mapEffect((message): Effect.Effect<ReadonlyArray<Provider.Event>, Provider.Failed> => {
+			Stream.mapEffect((message): Effect.Effect<readonly Provider.Event[], Provider.Failed> => {
 				if (message.type === "result" && message.subtype !== "success") {
 					return Effect.fail(failed(message.errors.join("; ") || message.subtype));
 				}
@@ -194,16 +204,18 @@ const make = Effect.gen(function* () {
 	const models = Effect.scoped(Effect.gen(function* () {
 		const { run } = yield* opened((controller) => query({
 			prompt: {
-				async *[Symbol.asyncIterator]() {
-					await new Promise<void>((resolve) => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
-				},
+				[Symbol.asyncIterator]: () => ({
+					next: () => new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
+						controller.signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+					}),
+				}),
 			},
 			options: { settingSources: [], abortController: controller },
 		}));
 		const listed = yield* Effect.tryPromise({ try: () => run.supportedModels(), catch: caught });
 		const ids = new Set(listed.map((model) => model.value));
 		return listed.filter((model) => model.value !== "default" && !(model.resolvedModel && model.resolvedModel !== model.value && ids.has(model.resolvedModel))).map((model): Model.Option => {
-			const efforts: ReadonlyArray<Model.Effort> = model.supportsEffort ? model.supportedEffortLevels ?? ["low", "medium", "high"] : ["none"];
+			const efforts: readonly Model.Effort[] = model.supportsEffort ? model.supportedEffortLevels ?? ["low", "medium", "high"] : ["none"];
 			return {
 				provider: PROVIDER,
 				id: model.value,

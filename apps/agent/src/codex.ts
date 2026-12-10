@@ -5,6 +5,7 @@ import type * as Model from "@mimo/contracts/model";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -22,7 +23,7 @@ import * as Provider from "./provider.ts";
 const PROVIDER = "codex" satisfies Model.Provider;
 const DEFAULT_CONTEXT = 272_000;
 const IDLE = "10 minutes";
-const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies ReadonlyArray<Model.Effort>;
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly Model.Effort[];
 
 type Notice =
 	| { readonly method: "item/started"; readonly params: CodexRpc.ServerNotificationParamsByMethod["item/started"] }
@@ -77,7 +78,7 @@ function effortOf(value: string): Option.Option<Model.Effort> {
 	return Option.fromNullishOr(EFFORTS.find((effort) => effort === value));
 }
 
-function text(content: ReadonlyArray<unknown>): string {
+function text(content: readonly unknown[]): string {
 	return content.flatMap((part) => {
 		if (typeof part === "object" && part !== null && "text" in part && typeof part.text === "string") {
 			return [part.text];
@@ -101,10 +102,13 @@ function call(item: Item): Option.Option<Provider.Event> {
 	}
 }
 
-function completed(item: Item): ReadonlyArray<Provider.Event> {
+function completed(item: Item): readonly Provider.Event[] {
 	switch (item.type) {
 		case "agentMessage":
-			return item.text.trim() ? [{ kind: "draft", text: item.text }] : [];
+			if (!item.text.trim()) {
+				return [];
+			}
+			return [{ kind: "draft", text: item.text }];
 		case "mcpToolCall": {
 			const failure = item.error ? item.error.message : null;
 			const output = failure ?? text(item.result?.content ?? []);
@@ -169,14 +173,13 @@ const make = Effect.gen(function* () {
 		yield* fs.writeFileString(home.data("codex", "config.toml"), CONFIG);
 		const client = yield* open({ own: true });
 		const notices = yield* PubSub.unbounded<Notice>();
-		const forward = <M extends Notice["method"]>(method: M) =>
-			client.handleServerNotification(method, (params) => PubSub.publish(notices, { method, params } as Notice).pipe(Effect.asVoid));
-		yield* forward("item/started");
-		yield* forward("item/completed");
-		yield* forward("turn/completed");
-		yield* forward("thread/tokenUsage/updated");
-		yield* forward("error");
-		yield* forward("account/login/completed");
+		const publish = (notice: Notice) => PubSub.publish(notices, notice).pipe(Effect.asVoid);
+		yield* client.handleServerNotification("item/started", (params) => publish({ method: "item/started", params }));
+		yield* client.handleServerNotification("item/completed", (params) => publish({ method: "item/completed", params }));
+		yield* client.handleServerNotification("turn/completed", (params) => publish({ method: "turn/completed", params }));
+		yield* client.handleServerNotification("thread/tokenUsage/updated", (params) => publish({ method: "thread/tokenUsage/updated", params }));
+		yield* client.handleServerNotification("error", (params) => publish({ method: "error", params }));
+		yield* client.handleServerNotification("account/login/completed", (params) => publish({ method: "account/login/completed", params }));
 		yield* client.handleServerRequest("account/chatgptAuthTokens/refresh", () => refreshed.pipe(
 			Effect.mapError((error) => CodexErrors.CodexAppServerRequestError.internalError(error.reason)),
 		));
@@ -284,7 +287,7 @@ const make = Effect.gen(function* () {
 		const events = Stream.fromSubscription(subscription).pipe(
 			Stream.filter((notice) => threadOf(notice) === threadId),
 			Stream.takeUntil((notice) => notice.method === "turn/completed"),
-			Stream.mapEffect((notice): Effect.Effect<ReadonlyArray<Provider.Event>, Provider.Failed> => Effect.gen(function* () {
+			Stream.mapEffect((notice): Effect.Effect<readonly Provider.Event[], Provider.Failed> => Effect.gen(function* () {
 				switch (notice.method) {
 					case "item/started":
 						return Option.toArray(call(notice.params.item));
@@ -295,7 +298,7 @@ const make = Effect.gen(function* () {
 						if (usage.modelContextWindow) {
 							yield* Ref.set(contextWindow, usage.modelContextWindow);
 						}
-						return [{ kind: "usage", contextTokens: usage.last.inputTokens + usage.last.outputTokens }] satisfies ReadonlyArray<Provider.Event>;
+						return [{ kind: "usage", contextTokens: usage.last.inputTokens + usage.last.outputTokens }] satisfies readonly Provider.Event[];
 					}
 					case "error":
 						if (notice.params.willRetry) {
@@ -303,7 +306,7 @@ const make = Effect.gen(function* () {
 						}
 						return yield* failed(notice.params.error.message);
 					case "turn/completed":
-						yield* Deferred.succeed(finished, undefined);
+						yield* Deferred.done(finished, Exit.void);
 						if (notice.params.turn.status === "failed") {
 							return yield* failed(notice.params.turn.error?.message ?? "o turno falhou");
 						}

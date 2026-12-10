@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 export const Target = Schema.Literals(["claude", "codex", "gmail"]);
 export type Target = typeof Target.Type;
 
-export const TARGETS: ReadonlyArray<{ id: Target; name: string; how: string; group: "provider" | "plugin" }> = [
+export const TARGETS: readonly { id: Target; name: string; how: string; group: "provider" | "plugin" }[] = [
 	{ id: "claude", name: "Claude", how: "assinatura", group: "provider" },
 	{ id: "codex", name: "OpenAI", how: "assinatura do ChatGPT", group: "provider" },
 	{ id: "gmail", name: "Gmail", how: "OAuth", group: "plugin" },

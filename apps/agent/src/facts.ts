@@ -46,7 +46,7 @@ export function callEvent(call: { id: string; name: string; input: unknown }): O
 	return Option.some({ type: "tool", id: call.id, toolName: call.name, input: call.input });
 }
 
-export function resultEvents(call: { id: string; name: string }, output: string, failed: boolean): ReadonlyArray<Conversation.Event> {
+export function resultEvents(call: { id: string; name: string }, output: string, failed: boolean): readonly Conversation.Event[] {
 	const warning = Option.toArray(Option.map(warningOf(output), (message): Conversation.Event => ({ type: "tool-warned", message })));
 	if (call.name === SPEAK) {
 		return warning;

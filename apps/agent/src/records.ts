@@ -55,7 +55,7 @@ export interface Speech {
 
 export interface Window {
 	readonly summary: Option.Option<string>;
-	readonly rows: ReadonlyArray<Transcript.Row>;
+	readonly rows: readonly Transcript.Row[];
 }
 
 export interface Outcome {
@@ -75,7 +75,7 @@ export interface Interface {
 	readonly active: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly latest: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly window: (key: string) => Effect.Effect<Window, Failed>;
-	readonly archive: (key: string) => Effect.Effect<ReadonlyArray<Transcript.Item>, Failed>;
+	readonly archive: (key: string) => Effect.Effect<readonly Transcript.Item[], Failed>;
 	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
@@ -110,8 +110,6 @@ const encodeItem = Schema.encodeEffect(ItemJson);
 const decodeTurns = Schema.decodeUnknownEffect(Schema.Array(Turn));
 const decodeSessions = Schema.decodeUnknownEffect(Schema.Array(Session));
 const decodeEntryJson = Schema.decodeUnknownOption(EntryJson);
-
-const SENT = "{\"sent\":true}";
 
 function failing(operation: string) {
 	return <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Failed, R> =>
@@ -180,7 +178,7 @@ const make = Effect.gen(function* () {
 
 	const rowsFrom = Effect.fnUntraced(function* (conversationId: string, from: number, to: number) {
 		const rows = yield* sql<{ seq: number; id: string; message: string }>`SELECT seq, id, message FROM messages WHERE conversationId = ${conversationId} AND seq >= ${from} AND seq < ${to} ORDER BY seq`;
-		return rows.flatMap((row): ReadonlyArray<Transcript.Row> => Option.match(decodeItem(row.message), {
+		return rows.flatMap((row): readonly Transcript.Row[] => Option.match(decodeItem(row.message), {
 			onNone: () => [],
 			onSome: (item) => [{ seq: row.seq, id: row.id, item }],
 		}));
@@ -269,7 +267,7 @@ const make = Effect.gen(function* () {
 				found.set(row.conversationId, last.value);
 			}
 		}
-		return found as ReadonlyMap<string, Bot.LastMessage>;
+		return found;
 	}).pipe(failing("lastMessages"), Effect.withSpan("Records.lastMessages"));
 
 	const changes = (conversationId: string) => reactivity.stream([`records:${conversationId}`], Effect.void).pipe(Stream.mapError((cause) => new Failed({ operation: "changes", cause })));
@@ -341,7 +339,6 @@ const make = Effect.gen(function* () {
 			const at = yield* Clock.currentTimeMillis;
 			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0 })}`;
 			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text } });
-			yield* appendItem(conversationId, { kind: "result", callId: speech.id, name: Facts.SPEAK, output: SENT, failed: false, at }, `result:${speech.id}`);
 			if (speech.done) {
 				yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
 			}

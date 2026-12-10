@@ -11,12 +11,12 @@ import * as Preferences from "./preferences.ts";
 const BotInput = { botId: Bot.Id };
 const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
 
-export const Rpcs = RpcGroup.make(
+export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Preferences.read", { success: Preferences.schema }),
 	Rpc.make("Preferences.save", { payload: Preferences.schema }),
 
 	Rpc.make("Bots.watch", { success: Schema.Array(Bot.Listed), stream: true }),
-	Rpc.make("Bots.create", { payload: { name: Bot.Name }, success: Bot.schema, error: Bot.Taken }),
+	Rpc.make("Bots.create", { payload: { name: Bot.Name }, success: Bot.schema, error: Schema.Union([Bot.Taken, Conversation.Refused]) }),
 	Rpc.make("Bots.delete", { payload: BotInput, error: BotErrors }),
 
 	Rpc.make("Bot.read", { payload: BotInput, success: Bot.schema, error: Bot.Missing }),
@@ -68,10 +68,13 @@ export const Rpcs = RpcGroup.make(
 	Rpc.make("Browser.watch", { success: Browser.Activity, stream: true }),
 	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean } }),
 	Rpc.make("Browser.answer", { payload: { ...BotInput, helped: Schema.Boolean } }),
+);
 
+export const WindowRpcs = RpcGroup.make(
 	Rpc.make("Window.minimize"),
 	Rpc.make("Window.toggleMaximized"),
 	Rpc.make("Window.close"),
 	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
 );
+export const Rpcs = AgentRpcs.merge(WindowRpcs);
 export type Rpcs = typeof Rpcs;

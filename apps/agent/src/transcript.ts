@@ -44,15 +44,15 @@ export function isImageName(name: string): boolean {
 	return IMAGE_MARK.test(`[imagem: ${name}]\n`);
 }
 
-export function markImages(names: ReadonlyArray<string>, text: string): string {
+export function markImages(names: readonly string[], text: string): string {
 	if (names.length === 0) {
 		return text;
 	}
 	return [...names.map((name) => `[imagem: ${name}]`), text].join("\n");
 }
 
-export function splitImages(text: string): { names: ReadonlyArray<string>; text: string } {
-	const names: Array<string> = [];
+export function splitImages(text: string): { names: readonly string[]; text: string } {
+	const names: string[] = [];
 	let rest = text;
 	let mark = IMAGE_MARK.exec(rest);
 	while (mark?.groups?.name) {
@@ -119,7 +119,7 @@ export function resultId(rowId: string, index: number): string {
 	return `result:${rowId}:${index}`;
 }
 
-export function unanswered(rows: ReadonlyArray<Row>): ReadonlyArray<{ id: string; item: Result }> {
+export function unanswered(rows: readonly Row[]): readonly { id: string; item: Result }[] {
 	const answered = new Set(rows.map((row) => row.id));
 	return rows.flatMap((row) => {
 		if (row.item.kind !== "assistant" || row.item.cut) {
@@ -137,10 +137,10 @@ export function unanswered(rows: ReadonlyArray<Row>): ReadonlyArray<{ id: string
 	});
 }
 
-export function ordered(rows: ReadonlyArray<Row>): ReadonlyArray<Item> {
+export function ordered(rows: readonly Row[]): readonly Item[] {
 	const results = new Map(rows.filter((row) => row.item.kind === "result").map((row) => [row.id, row.item]));
 	const referenced = new Set(rows.flatMap((row) => row.item.kind === "assistant" ? row.item.calls.map((_, index) => resultId(row.id, index)) : []));
-	const items: Array<Item> = [];
+	const items: Item[] = [];
 	for (const row of rows) {
 		if (row.item.kind === "result" && referenced.has(row.id)) {
 			continue;
@@ -159,7 +159,7 @@ export function ordered(rows: ReadonlyArray<Row>): ReadonlyArray<Item> {
 	return items;
 }
 
-export function summaryStart(items: ReadonlyArray<Item>): number {
+export function summaryStart(items: readonly Item[]): number {
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
 		if (item?.kind === "entry" && entryOf(item.text).kind === "summary") {
