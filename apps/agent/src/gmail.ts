@@ -225,7 +225,9 @@ const make = Effect.gen(function* () {
 		const accounts = change(yield* stored);
 		const text = yield* Schema.encodeEffect(Store)({ accounts });
 		yield* fs.makeDirectory(home.data("gmail"), { recursive: true, mode: 0o700 });
-		yield* fs.writeFileString(storePath, `${text}\n`, { mode: 0o600 });
+		const staging = `${storePath}.tmp`;
+		yield* fs.writeFileString(staging, `${text}\n`, { mode: 0o600 });
+		yield* fs.rename(staging, storePath);
 	})).pipe(Effect.orDie);
 
 	const requestToken = (grant: Readonly<Record<string, string>>) => Effect.gen(function* () {

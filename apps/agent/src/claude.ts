@@ -118,6 +118,12 @@ export interface Interface extends Provider.Interface {}
 
 export class Service extends Context.Service<Service, Interface>()("Claude.Service") {}
 
+const API_KEYS: ReadonlySet<string> = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+
+function subscriptionEnv(): Record<string, string | undefined> {
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !API_KEYS.has(name)));
+}
+
 const make = Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 	const fs = yield* FileSystem.FileSystem;
@@ -131,7 +137,7 @@ const make = Effect.gen(function* () {
 		permissionMode: "bypassPermissions",
 		allowDangerouslySkipPermissions: true,
 		cwd: home.user(),
-		env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+		env: { ...subscriptionEnv(), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 	});
 
 	const opened = (make: (controller: AbortController) => Query) => Effect.acquireRelease(
@@ -228,7 +234,7 @@ const make = Effect.gen(function* () {
 		});
 	})).pipe(Effect.withSpan("Claude.models"));
 
-	const account = spawner.string(ChildProcess.make("claude", ["auth", "status", "--json"])).pipe(
+	const account = spawner.string(ChildProcess.make("claude", ["auth", "status", "--json"], { env: subscriptionEnv() })).pipe(
 		Effect.map((output): Model.Account => Option.match(decodeAuthStatus(output), {
 			onNone: () => ({ provider: PROVIDER, status: "disconnected", account: null, detail: null }),
 			onSome: (status) => status.loggedIn
@@ -240,7 +246,7 @@ const make = Effect.gen(function* () {
 	);
 
 	const login = (interaction: Provider.Interaction) => Effect.scoped(Effect.gen(function* () {
-		const handle = yield* spawner.spawn(ChildProcess.make("claude", ["auth", "login", "--claudeai"], { cwd: home.user() }));
+		const handle = yield* spawner.spawn(ChildProcess.make("claude", ["auth", "login", "--claudeai"], { cwd: home.user(), env: subscriptionEnv() }));
 		const url = yield* handle.all.pipe(
 			Stream.decodeText(),
 			Stream.splitLines,

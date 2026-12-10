@@ -336,6 +336,9 @@ const make = Effect.gen(function* () {
 			if (!Option.exists(running, (turn) => turn.id === turnId && turn.status === "running")) {
 				return yield* new Refused({ reason: "Este turno já foi interrompido." });
 			}
+			if (Option.exists(running, (turn) => turn.finalSpeech !== null)) {
+				return yield* new Refused({ reason: "A fala final deste turno já foi enviada." });
+			}
 			const at = yield* Clock.currentTimeMillis;
 			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0 })}`;
 			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text } });

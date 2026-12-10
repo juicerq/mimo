@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Transcript from "./transcript.ts";
 
 export const SPEAK = "send_message";
+export const FINAL_PREFIX = "final:";
 const ASK = "ask_bot";
 
 const Warning = Schema.fromJsonString(Schema.Struct({ warning: Schema.NonEmptyString }));

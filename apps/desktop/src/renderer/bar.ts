@@ -172,7 +172,7 @@ const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null
 		},
 		view: (context) =>
 			h.div.children(
-				context.trigger(h.div.class("select-none")).children(botButton(h, bot, selected)),
+				context.trigger(h.div.class("select-none").attr("tabindex", "-1")).children(botButton(h, bot, selected)),
 				context
 					.positioner(h.div.class("isolate z-50 outline-none"))
 					.children(

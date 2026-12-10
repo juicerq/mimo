@@ -48,19 +48,26 @@ function entryLine(text: string): string {
 	}
 }
 
-function lines(item: Transcript.Item): readonly string[] {
+function delivered(items: readonly Transcript.Item[]): ReadonlySet<string> {
+	return new Set(items.flatMap((item) => item.kind === "result" && item.name === Facts.SPEAK && !item.failed ? [item.callId] : []));
+}
+
+const lines = (spoke: ReadonlySet<string>) => (item: Transcript.Item): readonly string[] => {
 	switch (item.kind) {
 		case "entry":
 			return [entryLine(item.text)];
 		case "assistant":
-			return item.calls.map((call) => {
-				if (call.name === Facts.SPEAK) {
-					return Option.match(spoken(call.input), {
-						onNone: () => "**Você** mandou uma mensagem.",
-						onSome: (text) => `**Você:** ${text}`,
-					});
+			return item.calls.flatMap((call) => {
+				if (call.name !== Facts.SPEAK) {
+					return [`_Você chamou \`${call.name}\` com ${clip(inline(call.input), CALL_CHARACTERS)}_`];
 				}
-				return `_Você chamou \`${call.name}\` com ${clip(inline(call.input), CALL_CHARACTERS)}_`;
+				if (!spoke.has(call.id) && !(item.cut && call.id.startsWith(Facts.FINAL_PREFIX))) {
+					return [];
+				}
+				return [Option.match(spoken(call.input), {
+					onNone: () => "**Você** mandou uma mensagem.",
+					onSome: (text) => `**Você:** ${text}`,
+				})];
 			});
 		case "result":
 			if (item.name === Facts.SPEAK) {
@@ -68,7 +75,7 @@ function lines(item: Transcript.Item): readonly string[] {
 			}
 			return [`_${item.failed ? "Falha" : "Resultado"} de \`${item.name}\`: ${clip(item.output, RESULT_CHARACTERS)}_`];
 	}
-}
+};
 
 const HEADERS = {
 	fresh: ["# A conversa até aqui", "Você está retomando esta conversa numa sessão nova. Abaixo vem o que já aconteceu, em ordem, só para contexto: não responda a isso. A mensagem nova vem depois."],
@@ -76,7 +83,7 @@ const HEADERS = {
 } as const;
 
 export function render(summary: Option.Option<string>, items: readonly Transcript.Item[], kind: keyof typeof HEADERS = "fresh"): string {
-	const body = items.flatMap(lines);
+	const body = items.flatMap(lines(delivered(items)));
 	if (Option.isNone(summary) && body.length === 0) {
 		return "";
 	}

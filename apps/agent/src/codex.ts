@@ -11,7 +11,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as RcRef from "effect/RcRef";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -30,13 +29,14 @@ type Notice =
 	| { readonly method: "item/completed"; readonly params: CodexRpc.ServerNotificationParamsByMethod["item/completed"] }
 	| { readonly method: "turn/completed"; readonly params: CodexRpc.ServerNotificationParamsByMethod["turn/completed"] }
 	| { readonly method: "thread/tokenUsage/updated"; readonly params: CodexRpc.ServerNotificationParamsByMethod["thread/tokenUsage/updated"] }
-	| { readonly method: "error"; readonly params: CodexRpc.ServerNotificationParamsByMethod["error"] }
-	| { readonly method: "account/login/completed"; readonly params: CodexRpc.ServerNotificationParamsByMethod["account/login/completed"] };
+	| { readonly method: "error"; readonly params: CodexRpc.ServerNotificationParamsByMethod["error"] };
 
 interface Server {
 	readonly client: CodexClient.CodexAppServerClient["Service"];
 	readonly notices: PubSub.PubSub<Notice>;
 }
+
+type Run = Omit<Provider.Turn, "tools"> & { readonly tools: Option.Option<Provider.Tools> };
 
 type Item = CodexRpc.ServerNotificationParamsByMethod["item/completed"]["item"];
 
@@ -125,10 +125,7 @@ function completed(item: Item): readonly Provider.Event[] {
 	}
 }
 
-function threadOf(notice: Notice): string | null {
-	if (notice.method === "account/login/completed") {
-		return null;
-	}
+function threadOf(notice: Notice): string {
 	return notice.params.threadId;
 }
 
@@ -179,7 +176,6 @@ const make = Effect.gen(function* () {
 		yield* client.handleServerNotification("turn/completed", (params) => publish({ method: "turn/completed", params }));
 		yield* client.handleServerNotification("thread/tokenUsage/updated", (params) => publish({ method: "thread/tokenUsage/updated", params }));
 		yield* client.handleServerNotification("error", (params) => publish({ method: "error", params }));
-		yield* client.handleServerNotification("account/login/completed", (params) => publish({ method: "account/login/completed", params }));
 		yield* client.handleServerRequest("account/chatgptAuthTokens/refresh", () => refreshed.pipe(
 			Effect.mapError((error) => CodexErrors.CodexAppServerRequestError.internalError(error.reason)),
 		));
@@ -239,21 +235,31 @@ const make = Effect.gen(function* () {
 		Effect.withSpan("Codex.account"),
 	);
 
-	const threadConfig = (input: Provider.Turn) => ({
-		model: input.model.id,
-		cwd: input.cwd,
-		approvalPolicy: "never" as const,
-		sandbox: "danger-full-access" as const,
-		baseInstructions: input.instructions,
-		config: {
-			project_doc_max_bytes: 0,
-			mcp_servers: {
-				[Provider.MIMO_SERVER]: { url: input.tools.url, http_headers: { Authorization: `Bearer ${input.tools.token}` } },
+	const threadConfig = (input: Run) => Option.match(input.tools, {
+		onSome: (tools) => ({
+			model: input.model.id,
+			cwd: input.cwd,
+			approvalPolicy: "never" as const,
+			sandbox: "danger-full-access" as const,
+			baseInstructions: input.instructions,
+			config: {
+				project_doc_max_bytes: 0,
+				mcp_servers: {
+					[Provider.MIMO_SERVER]: { url: tools.url, http_headers: { Authorization: `Bearer ${tools.token}` } },
+				},
 			},
-		},
+		}),
+		onNone: () => ({
+			model: input.model.id,
+			cwd: input.cwd,
+			approvalPolicy: "never" as const,
+			sandbox: "read-only" as const,
+			baseInstructions: input.instructions,
+			config: { project_doc_max_bytes: 0, web_search: "disabled" },
+		}),
 	});
 
-	const turn = (input: Provider.Turn): Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope> => Stream.unwrap(Effect.gen(function* () {
+	const execute = (input: Run): Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope> => Stream.unwrap(Effect.gen(function* () {
 		const { client, notices } = yield* RcRef.get(server);
 		const subscription = yield* PubSub.subscribe(notices);
 		const config = threadConfig(input);
@@ -280,7 +286,6 @@ const make = Effect.gen(function* () {
 		}).pipe(Effect.mapError(described));
 		const turnId = started.turn.id;
 		const finished = yield* Deferred.make<void>();
-		const contextWindow = yield* Ref.make(DEFAULT_CONTEXT);
 		yield* Effect.addFinalizer(() => Deferred.isDone(finished).pipe(
 			Effect.flatMap((done) => done ? Effect.void : client.request("turn/interrupt", { threadId, turnId }).pipe(Effect.ignore)),
 		));
@@ -295,9 +300,6 @@ const make = Effect.gen(function* () {
 						return completed(notice.params.item);
 					case "thread/tokenUsage/updated": {
 						const usage = notice.params.tokenUsage;
-						if (usage.modelContextWindow) {
-							yield* Ref.set(contextWindow, usage.modelContextWindow);
-						}
 						return [{ kind: "usage", contextTokens: usage.last.inputTokens + usage.last.outputTokens }] satisfies readonly Provider.Event[];
 					}
 					case "error":
@@ -311,25 +313,29 @@ const make = Effect.gen(function* () {
 							return yield* failed(notice.params.turn.error?.message ?? "o turno falhou");
 						}
 						return [];
-					case "account/login/completed":
-						return [];
 				}
 			})),
 			Stream.flatMap((batch) => Stream.fromIterable(batch)),
+			Stream.interruptWhen(client.awaitTermination.pipe(
+				Effect.tapError(() => RcRef.invalidate(server)),
+				Effect.mapError(described),
+			)),
 		);
 		const session: Provider.Event = { kind: "session", id: threadId };
 		return Stream.concat(Stream.succeed(session), events);
 	}));
 
+	const turn = (input: Provider.Turn) => execute({ ...input, tools: Option.some(input.tools) });
+
 	const complete = (input: Provider.Completion) => Effect.scoped(Effect.gen(function* () {
-		const drafts = yield* turn({
+		const drafts = yield* execute({
 			model: input.model,
 			instructions: input.instructions,
 			session: Option.none(),
 			passage: "",
 			text: input.prompt,
 			pictures: [],
-			tools: { url: "", token: "" },
+			tools: Option.none(),
 			cwd: home.data(),
 		}).pipe(
 			Stream.filter((event) => event.kind === "draft"),

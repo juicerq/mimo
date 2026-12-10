@@ -223,10 +223,26 @@ function summaryText(raw: string): string {
 	return text;
 }
 
+function renamedResults(rowId: string, raw: string): readonly (readonly [string, string])[] {
+	return Option.match(decodeLegacy(raw), {
+		onNone: () => [],
+		onSome: (message) => {
+			if (message.role !== "assistant") {
+				return [];
+			}
+			const calls = message.content.flatMap((part, index) => part.type === "toolCall" ? [index] : []);
+			return calls.flatMap((part, call) => part === call ? [] : [[Transcript.resultId(rowId, part), Transcript.resultId(rowId, call)] as const]);
+		},
+	});
+}
+
 const transcript = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	const messages = yield* sql<{ seq: number; message: string }>`SELECT seq, message FROM messages`;
+	const messages = yield* sql<{ seq: number; conversationId: string; id: string; message: string }>`SELECT seq, conversationId, id, message FROM messages`;
 	for (const row of messages) {
+		for (const [from, to] of renamedResults(row.id, row.message)) {
+			yield* sql`UPDATE messages SET id = ${to} WHERE conversationId = ${row.conversationId} AND id = ${from}`;
+		}
 		const item = convert(row.message);
 		if (Option.isSome(item)) {
 			const message = yield* encodeItem(item.value);

@@ -308,10 +308,16 @@ const make = Effect.gen(function* () {
 		if (!trailing) {
 			return Option.some(NO_FINAL);
 		}
-		const id = `final:${turnId}`;
+		const id = `${Facts.FINAL_PREFIX}${turnId}`;
+		const accepted = yield* records.speak(chat.key, turnId, { id, text: trailing, done: true }).pipe(
+			Effect.as(true),
+			Effect.catchTag("Records.Refused", () => Effect.succeed(false)),
+		);
+		if (!accepted) {
+			return Option.none<string>();
+		}
 		const at = yield* Clock.currentTimeMillis;
 		yield* records.assistant(chat.key, { kind: "assistant", text: "", calls: [{ id, name: Facts.SPEAK, input: { text: trailing, done: true } }], cut: true, at });
-		yield* records.speak(chat.key, turnId, { id, text: trailing, done: true }).pipe(Effect.catchTag("Records.Refused", () => Effect.void));
 		return Option.none<string>();
 	});
 
@@ -353,7 +359,7 @@ const make = Effect.gen(function* () {
 				return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
 			}),
 		};
-		const tools = yield* gateway.register(turn, stopped);
+		const tools = yield* gateway.register(chat.key, turn, stopped);
 		const window = yield* records.window(chat.key);
 		const deliveryId = window.rows.at(-1)?.id;
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
@@ -463,15 +469,17 @@ const make = Effect.gen(function* () {
 			if (stops !== (yield* Ref.get(chat.stops))) {
 				return yield* new Conversation.Refused({ reason: CANCELLED });
 			}
-			yield* records.seal(chat.key);
-			const turnId = yield* records.start(chat.key, delivery.id, delivery.entry).pipe(
-				Effect.catchTag("Records.Refused", (error) => Effect.fail(new Conversation.Refused({ reason: error.reason }))),
-			);
-			if (delivery.entry.kind !== "answer") {
-				yield* Ref.set(chat.request, Option.some(turnId));
-			}
-			yield* launch(chat, turnId, delivery.entry);
-			return Option.some(turnId);
+			return yield* Effect.uninterruptible(Effect.gen(function* () {
+				yield* records.seal(chat.key);
+				const turnId = yield* records.start(chat.key, delivery.id, delivery.entry).pipe(
+					Effect.catchTag("Records.Refused", (error) => Effect.fail(new Conversation.Refused({ reason: error.reason }))),
+				);
+				if (delivery.entry.kind !== "answer") {
+					yield* Ref.set(chat.request, Option.some(turnId));
+				}
+				yield* launch(chat, turnId, delivery.entry);
+				return Option.some(turnId);
+			}));
 		}).pipe(Effect.catchTag("Records.Failed", faulted(chat))));
 	});
 
@@ -569,6 +577,9 @@ const make = Effect.gen(function* () {
 	});
 
 	const busy = Effect.fn("Conversations.busy")(function* (botId: Bot.Id) {
+		if (!(yield* Ref.get(chats)).has(botId)) {
+			return false;
+		}
 		const active = yield* records.active(botId).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
 		return Option.isSome(active);
 	});

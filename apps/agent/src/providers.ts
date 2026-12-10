@@ -114,6 +114,10 @@ const make = Effect.gen(function* () {
 		return { ...selection, name: found.name, contextWindow: found.contextWindow, images: found.images };
 	});
 
+	const accounts = Effect.forEach(PROVIDERS, (provider) => adapters[provider].account, { concurrency: "unbounded" }).pipe(
+		Effect.withSpan("Providers.accounts"),
+	);
+
 	const initial = Effect.gen(function* () {
 		if (Option.isSome(preferred)) {
 			const spec = preferred.value;
@@ -126,17 +130,14 @@ const make = Effect.gen(function* () {
 			yield* describe({ provider, id: found.id, effort });
 			return { provider, id: found.id, effort };
 		}
-		const { models } = yield* catalog;
-		const first = Array.head(models);
+		const [{ models }, connected] = yield* Effect.all([catalog, accounts], { concurrency: "unbounded" });
+		const usable = new Set(connected.filter((account) => account.status === "connected").map((account) => account.provider));
+		const first = Array.findFirst(models, (model) => usable.has(model.provider));
 		if (Option.isNone(first)) {
 			return yield* new Unavailable({ reason: "Nenhum provedor conectado. Conecte o Claude ou o OpenAI nas configurações." });
 		}
 		return { provider: first.value.provider, id: first.value.id, effort: first.value.defaultEffort };
 	}).pipe(Effect.withSpan("Providers.initial"));
-
-	const accounts = Effect.forEach(PROVIDERS, (provider) => adapters[provider].account, { concurrency: "unbounded" }).pipe(
-		Effect.withSpan("Providers.accounts"),
-	);
 
 	return Service.of({ get, catalog, refresh, describe, initial, accounts });
 });
