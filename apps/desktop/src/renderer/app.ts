@@ -1,26 +1,247 @@
+import * as Bot from "@mimo/contracts/bot";
+import * as Preferences from "@mimo/contracts/preferences";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import * as HtmlHead from "effect/ui/html/HtmlHead";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Api from "./api.ts";
+import { Bar } from "./bar.ts";
+import { Conversation } from "./conversation.ts";
+import { Head, Thread } from "./head.ts";
+import { Info } from "./info.ts";
+import { Detail, Theme } from "./preferences.ts";
+import { Viewer } from "./viewer.ts";
 
-const AppMessage = UiSchema.TaggedEnum({ Noop: {} });
+const OVERLAY = "(width < 60rem)";
+const DARK = "(prefers-color-scheme: dark)";
+
+export const unavailable = (message: string): string => `Não foi possível abrir o Mimo: ${message}`;
+
+export const surroundings = () => ({ dark: matchMedia(DARK).matches, narrow: matchMedia(OVERLAY).matches });
+
+const ShellModel = Schema.Struct({
+	theme: Schema.NullOr(Theme),
+	scheme: Theme,
+	level: Detail,
+	chosen: Schema.NullOr(Schema.String),
+	thread: Schema.NullOr(Thread),
+	docked: Schema.Boolean,
+	overlay: Schema.Boolean,
+	overlaid: Schema.Boolean,
+});
+type ShellModel = typeof ShellModel.Type;
+
+const ShellMessage = UiSchema.TaggedEnum({
+	SelectedBot: { botId: Bot.Id },
+	ChangedTheme: { theme: Theme },
+	ChangedLevel: { level: Detail },
+	ChangedScheme: { dark: Schema.Boolean },
+	ChangedOverlay: { overlay: Schema.Boolean },
+	OpenedPeer: { fromId: Bot.Id, from: Schema.String, peer: Schema.String },
+	ClickedBack: {},
+	ToggledInfo: {},
+	ClosedInfo: {},
+	PressedEscape: {},
+});
+type ShellMessage = typeof ShellMessage.Type;
+
+const silent = Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop });
+
+const preferencesOf = (model: ShellModel): Preferences.Preferences => ({
+	...(model.theme === null ? {} : { "mimo:theme": model.theme }),
+	"mimo:detail": model.level,
+	...(model.chosen === null ? {} : { "mimo:bot": model.chosen }),
+	"mimo:info": model.docked ? "open" : "closed",
+});
+
+const save = (model: ShellModel) => Api.SavePreferences.make(preferencesOf(model)).pipe(silent);
+
+const themeOf = (model: Pick<ShellModel, "theme" | "scheme">): Theme => model.theme ?? model.scheme;
+
+const activity = (bot: Bot.Listed): number => bot.last?.at ?? DateTime.toEpochMillis(DateTime.makeUnsafe(bot.createdAt));
+
+const mostRecent = (bots: readonly Bot.Listed[]): Bot.Listed | null =>
+	bots.reduce<Bot.Listed | null>((best, bot) => (best === null || activity(bot) > activity(best) ? bot : best), null);
+
+const selectedBot = (bots: readonly Bot.Listed[] | null, chosen: string | null): Bot.Listed | null => {
+	if (bots === null) {
+		return null;
+	}
+	return bots.find((entry) => entry.id === chosen) ?? mostRecent(bots);
+};
+
+const liveThread = (thread: Thread | null, bots: readonly Bot.Listed[] | null): Thread | null => {
+	if (thread === null || bots === null) {
+		return thread;
+	}
+	if (bots.some((entry) => entry.id === thread.botId) && bots.some((entry) => entry.id === thread.askedBy)) {
+		return thread;
+	}
+	return null;
+};
+
+const emptyView = (h: Html.H<ShellMessage>) =>
+	h.div
+		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance")
+		.children(
+			h.div
+				.class("text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary")
+				.children("Dê um nome ao seu primeiro bot na barra ao lado."),
+		);
+
+const conversationView = (
+	h: Html.H<ShellMessage>,
+	options: { readonly bots: readonly Bot.Listed[] | null; readonly bot: Bot.Listed | null; readonly thread: Thread | null; readonly level: Detail },
+) => {
+	const { bots, bot, thread, level } = options;
+	if (thread !== null) {
+		return Conversation(h, {
+			key: `${thread.botId}:${thread.askedBy}`,
+			props: {
+				botId: thread.botId,
+				askedBy: thread.askedBy,
+				name: thread.peer,
+				level,
+				note: `${thread.asker} e ${thread.peer} conversam aqui. Você só lê.`,
+			},
+			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }) },
+		});
+	}
+	if (bot !== null) {
+		return Conversation(h, {
+			key: bot.id,
+			props: { botId: bot.id, askedBy: null, name: bot.name, level, note: null },
+			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }) },
+		});
+	}
+	if (bots?.length === 0) {
+		return emptyView(h);
+	}
+	return null;
+};
+
+const Shell = Html.component({
+	name: "Shell",
+	props: Schema.Struct({ preferences: Preferences.schema, dark: Schema.Boolean, narrow: Schema.Boolean }),
+	model: ShellModel,
+	message: ShellMessage,
+	queries: { bots: { query: Api.Bots, args: () => ({}) } },
+}).make({
+	init: ($) => ({
+		theme: $.props.preferences["mimo:theme"] ?? null,
+		scheme: $.props.dark ? "dark" : "light",
+		level: $.props.preferences["mimo:detail"] ?? "brief",
+		chosen: $.props.preferences["mimo:bot"] ?? null,
+		thread: null,
+		docked: $.props.preferences["mimo:info"] === "open",
+		overlay: $.props.narrow,
+		overlaid: false,
+	}),
+	update: {
+		SelectedBot: ($, { botId }) => {
+			const next = { ...$.model, chosen: botId, thread: null };
+			return $.set(next).run(save(next));
+		},
+		ChangedTheme: ($, { theme }) => {
+			const next = { ...$.model, theme };
+			return $.set(next).run(save(next));
+		},
+		ChangedLevel: ($, { level }) => {
+			const next = { ...$.model, level };
+			return $.set(next).run(save(next));
+		},
+		ChangedScheme: ($, { dark }) => $.evolve({ scheme: dark ? "dark" : "light" }),
+		ChangedOverlay: ($, { overlay }) => $.evolve({ overlay, overlaid: false }),
+		OpenedPeer: ($, { fromId, from, peer }) => {
+			const bots = AsyncResult.getOrElse($.queries.bots, () => null);
+			const target = bots?.find((entry) => entry.name.toLowerCase() === peer.toLowerCase());
+			if (target === undefined) {
+				return $.model;
+			}
+			return $.set({ ...$.model, thread: { botId: target.id, askedBy: fromId, peer: target.name, asker: from } });
+		},
+		ClickedBack: ($) => $.evolve({ thread: null }),
+		ToggledInfo: ($) => {
+			if ($.model.overlay) {
+				return $.evolve({ overlaid: !$.model.overlaid });
+			}
+			const next = { ...$.model, docked: !$.model.docked };
+			return $.set(next).run(save(next));
+		},
+		ClosedInfo: ($) => $.evolve({ overlaid: false }),
+		PressedEscape: ($) => $.evolve({ overlaid: false }),
+	},
+	subscriptions: ({ model }) => [
+		HtmlSubscription.onMediaQuery(OVERLAY, (overlay) => ShellMessage.ChangedOverlay({ overlay })),
+		HtmlSubscription.onMediaQuery(DARK, (dark) => ShellMessage.ChangedScheme({ dark })),
+		...(model.overlaid ? [HtmlSubscription.keySequences([{ key: "Escape", message: ShellMessage.PressedEscape(), whileTyping: true }])] : []),
+	],
+	head: ({ model }) => {
+		if (themeOf(model) === "dark") {
+			return [HtmlHead.htmlClass("dark")];
+		}
+		return [];
+	},
+	view: (h, model) => {
+		const bots = AsyncResult.getOrElse(h.queries.bots, () => null);
+		const bot = selectedBot(bots, model.chosen);
+		const thread = liveThread(model.thread, bots);
+		const open = model.overlay ? model.overlaid : model.docked;
+		return h.div.class("flex h-screen").children(
+			Bar(h, {
+				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level },
+				onEmit: {
+					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
+					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),
+					ChangedTheme: ({ theme }) => ShellMessage.ChangedTheme({ theme }),
+					ChangedLevel: ({ level }) => ShellMessage.ChangedLevel({ level }),
+				},
+			}),
+			h.div.class("flex min-w-0 flex-1 flex-col").children(
+				Head(h, {
+					props: { bot, thread, info: open },
+					onEmit: { ClickedBack: () => ShellMessage.ClickedBack(), ToggledInfo: () => ShellMessage.ToggledInfo() },
+				}),
+				h.div.class("flex min-h-0 flex-1").children(
+					h.main.class("flex min-w-0 flex-1 flex-col").children(conversationView(h, { bots, bot, thread, level: model.level })),
+					bot !== null && thread === null && Info(h, {
+						props: { botId: bot.id, name: bot.name, open, overlay: model.overlay },
+						onEmit: { Closed: () => ShellMessage.ClosedInfo() },
+					}),
+				),
+			),
+			Viewer(h, {}),
+		);
+	},
+}).pipe(Component.provide(Layer.mergeAll(Api.Bots.layer, Api.SavePreferences.layer)));
+
+const reason = (failure: AsyncResult.Failure<unknown, { readonly message: string }>): string =>
+	Option.match(AsyncResult.error(failure), {
+		onNone: () => Cause.pretty(failure.cause),
+		onSome: (error) => error.message,
+	});
 
 export const App = Html.component({
 	name: "App",
+	props: Schema.Struct({ dark: Schema.Boolean, narrow: Schema.Boolean }),
 	model: Schema.Struct({}),
-	message: AppMessage,
-	queries: { bots: { query: Api.Bots, args: () => ({}) } },
+	message: Schema.Never,
+	queries: { preferences: { query: Api.ReadPreferences, args: () => ({}) } },
 }).make({
 	init: () => ({}),
-	update: { Noop: ($) => $ },
+	update: ($) => $.model,
 	view: (h) =>
-		h.div.class("flex h-screen").children(
-			AsyncResult.match(h.queries.bots, {
-				onInitial: () => h.p("Carregando…"),
-				onFailure: () => h.p.attr("role", "alert").children("Falhou"),
-				onSuccess: ({ value }) => h.ul.attr("aria-label", "Bots").children(value.map((bot) => h.li.key(bot.id).children(bot.name))),
-			}),
-		),
+		AsyncResult.match(h.queries.preferences, {
+			onInitial: () => h.div.attr("data-booting", ""),
+			onFailure: (failure) => h.p.attr("role", "alert").children(unavailable(reason(failure))),
+			onSuccess: ({ value }) => Shell(h, { props: { preferences: value, dark: h.props.dark, narrow: h.props.narrow } }),
+		}),
 }).pipe(Component.provide(Api.layer));

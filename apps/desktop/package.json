@@ -14,7 +14,6 @@
 	"dependencies": {
 		"@mimo/contracts": "workspace:*",
 		"blobatar": "2.7.0",
-		"cn": "0.3.0",
 		"effect": "4.2.1",
 		"lucide": "1.47.0"
 	},

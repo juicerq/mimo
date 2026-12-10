@@ -1,11 +1,21 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Schema from "effect/Schema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Composer } from "./composer.ts";
+import * as Feed from "./feed.ts";
 import { Detail } from "./preferences.ts";
+import { Transcript } from "./transcript.ts";
+import { Watch } from "./watch.ts";
 
-export const ConversationEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
+const ConversationEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
+
+const ConversationMessage = UiSchema.TaggedEnum({
+	FailedComposer: { message: Schema.String },
+	OpenedPeer: { peer: Schema.String },
+});
 
 export const Conversation = Html.component({
 	name: "Conversation",
@@ -16,16 +26,37 @@ export const Conversation = Html.component({
 		level: Detail,
 		note: Schema.NullOr(Schema.String),
 	}),
-	model: Schema.Struct({}),
-	message: UiSchema.TaggedEnum({ FailedComposer: { message: Schema.String } }),
+	model: Schema.Struct({ failures: Schema.Array(Feed.Failure) }),
+	message: ConversationMessage,
 	events: ConversationEvents,
+	queries: { feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }) } },
 }).make({
-	init: () => ({}),
-	update: { FailedComposer: ($) => $.model },
-	view: (h) =>
-		h.div.class("flex min-h-0 flex-1 flex-col").children(
-			h.props.askedBy === null
-				? Composer(h, { props: { botId: h.props.botId, name: h.props.name, working: false } })
-				: h.p.class("column pt-2 pb-5 text-center text-xs text-muted-foreground short:pb-2.5").children(h.props.note ?? ""),
-		),
-});
+	init: () => ({ failures: [] }),
+	update: {
+		FailedComposer: ($, { message }) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			return $.evolve({ failures: (failures) => [...failures, { at: feed.rows.length, text: message }] });
+		},
+		OpenedPeer: ($, { peer }) => $.emit(ConversationEvents.OpenedPeer({ peer })),
+	},
+	view: (h, model) => {
+		const { botId, askedBy, name, level, note } = h.props;
+		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
+		return h.div.class("flex min-h-0 flex-1 flex-col").children(
+			Transcript(h, {
+				key: `${botId}:${askedBy ?? ""}`,
+				props: { botId, askedBy, name, level, failures: model.failures },
+				slots: {
+					dock:
+						askedBy === null
+							? Composer(h, {
+								props: { botId, name, working: feed.turn !== "idle" },
+								onEmit: { Failed: ({ message }) => ConversationMessage.FailedComposer({ message }) },
+							})
+							: h.p.class("column pt-2 pb-5 text-center text-xs text-muted-foreground short:pb-2.5").children(note ?? ""),
+				},
+				onEmit: { OpenedPeer: ({ peer }) => ConversationMessage.OpenedPeer({ peer }) },
+			}),
+		);
+	},
+}).pipe(Component.provide(Watch.layer));

@@ -14,22 +14,22 @@ export class Models extends UiRpc.QueryService<Models>()("mimo/Models", { ...tar
 export class SelectModel extends UiRpc.CommandService<SelectModel>()("mimo/SelectModel", {
 	...target,
 	tag: "Bot.selectModel",
+	invalidates: ({ botId }) => [ReadBot.entry({ botId })],
 	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
 }) {}
 export class SetPurpose extends UiRpc.CommandService<SetPurpose>()("mimo/SetPurpose", {
 	...target,
 	tag: "Bot.setPurpose",
+	invalidates: ({ botId }) => [ReadBot.entry({ botId })],
 	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
 }) {}
 
-export class Conversation extends UiRpc.StreamService<Conversation>()("mimo/Conversation", { ...target, tag: "Conversation.watch" }) {}
 export class Send extends UiRpc.CommandService<Send>()("mimo/Send", { ...target, tag: "Conversation.send" }) {}
 export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...target, tag: "Conversation.answer" }) {}
 export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
 
 export class Accounts extends UiRpc.QueryService<Accounts>()("mimo/Accounts", { ...target, tag: "Providers.accounts", staleTime: "1 minute" }) {}
 
-export class Logins extends UiRpc.StreamService<Logins>()("mimo/Logins", { ...target, tag: "Login.watch" }) {}
 export class StartLogin extends UiRpc.CommandService<StartLogin>()("mimo/StartLogin", { ...target, tag: "Login.start" }) {}
 export class AnswerLogin extends UiRpc.CommandService<AnswerLogin>()("mimo/AnswerLogin", { ...target, tag: "Login.answer" }) {}
 export class CancelLogin extends UiRpc.CommandService<CancelLogin>()("mimo/CancelLogin", { ...target, tag: "Login.cancel" }) {}
@@ -41,7 +41,6 @@ export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconn
 	invalidates: () => [Mailboxes],
 }) {}
 
-export class Browsers extends UiRpc.StreamService<Browsers>()("mimo/Browsers", { ...target, tag: "Browser.watch" }) {}
 export class Present extends UiRpc.CommandService<Present>()("mimo/Present", { ...target, tag: "Browser.present" }) {}
 export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer" }) {}
 
@@ -56,11 +55,11 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mi
 export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
 	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
-	Conversation.layer, Send.layer, Answer.layer, Cancel.layer,
+	Send.layer, Answer.layer, Cancel.layer,
 	Accounts.layer,
-	Logins.layer, StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
+	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
-	Browsers.layer, Present.layer, AnswerBrowser.layer,
+	Present.layer, AnswerBrowser.layer,
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
 	ReadPreferences.layer, SavePreferences.layer,
 );

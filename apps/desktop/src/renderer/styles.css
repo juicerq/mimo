@@ -4,6 +4,61 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant short (@media (height < 30rem));
 
+@custom-variant data-open {
+	&:where([data-open]:not([data-open="false"])),
+	&:where([data-popup-open]:not([data-popup-open="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-closed {
+	&:where([data-closed]:not([data-closed="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-checked {
+	&:where([data-checked]:not([data-checked="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-unchecked {
+	&:where([data-unchecked]:not([data-unchecked="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-selected {
+	&:where([data-selected]:not([data-selected="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-disabled {
+	&:where([data-disabled]:not([data-disabled="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-active {
+	&:where([data-active]:not([data-active="false"])) {
+		@slot;
+	}
+}
+
+@custom-variant data-horizontal {
+	&:where([data-orientation="horizontal"]) {
+		@slot;
+	}
+}
+
+@custom-variant data-vertical {
+	&:where([data-orientation="vertical"]) {
+		@slot;
+	}
+}
+
 @theme {
 	--spacing-bar: 3.5rem;
 	--animate-twinkle: twinkle 2.6s ease-in-out infinite;
@@ -158,8 +213,16 @@
 		@apply overflow-hidden text-sm text-foreground antialiased surface-background;
 	}
 
-	body:has(#root:empty) {
+	body:has(#root:empty, [data-booting]) {
 		background-color: transparent;
+	}
+
+	[popover] {
+		overflow: visible;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: inherit;
 	}
 
 	:focus-visible {
@@ -188,6 +251,15 @@
 
 @utility no-drag {
 	-webkit-app-region: no-drag;
+}
+
+@utility no-scrollbar {
+	-ms-overflow-style: none;
+	scrollbar-width: none;
+
+	&::-webkit-scrollbar {
+		display: none;
+	}
 }
 
 @utility column {

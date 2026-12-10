@@ -1,0 +1,314 @@
+import * as Bot from "@mimo/contracts/bot";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
+import type { IconNode } from "lucide";
+import { CircleX, Clock, MessageSquare, Send, Square, TriangleAlert, Wrench } from "lucide";
+import { Avatar } from "./avatar.ts";
+import { Approval, Bubble, Connect, Fields, Handoff } from "./cards.ts";
+import * as Feed from "./feed.ts";
+import { Detail } from "./preferences.ts";
+import { Prose } from "./prose.ts";
+import { turnLabel, Working } from "./status.ts";
+import * as Tools from "./tools.ts";
+import { cx, Icon } from "./ui.ts";
+import { Watch } from "./watch.ts";
+
+const CONNECT_GMAIL = "connect_gmail";
+const BROWSE = "browse";
+const PICTURES = "mimo-image";
+const EARLIER_MARGIN = "1200px 0px 0px";
+const SCROLL = "flex min-h-0 flex-1 flex-col-reverse overflow-y-auto scrollbar-gutter-both";
+const DOCK =
+	"sticky bottom-0 order-first shrink-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-10 before:bg-linear-to-t before:from-background";
+const LABEL = "shrink-0";
+const GIST = "truncate before:mr-1.5 before:content-['·']";
+const TONES = {
+	warn: { line: null, icon: "text-warning" },
+	err: { line: "text-destructive", icon: null },
+};
+
+const TranscriptMessage = UiSchema.TaggedEnum({ ReachedEarlier: {}, ClickedPeer: { peer: Schema.String } });
+const TranscriptEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
+
+type Message = typeof TranscriptMessage.Type;
+type Tags = Html.H<Message>;
+type Tone = keyof typeof TONES;
+type Kind<K extends Feed.Row["kind"]> = Extract<Feed.Row, { readonly kind: K }>;
+
+const WatchEarlier = Mount.makeStream("WatchEarlier", {}, (node: HTMLElement) =>
+	Stream.callback<boolean>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() => {
+				const observer = new IntersectionObserver(
+					([entry]) => {
+						if (entry?.isIntersecting) {
+							Queue.offerUnsafe(queue, true);
+						}
+					},
+					{ root: node.closest("[data-scroller]"), rootMargin: EARLIER_MARGIN },
+				);
+				observer.observe(node);
+				return observer;
+			}),
+			(observer) => Effect.sync(() => observer.disconnect()),
+		),
+	),
+);
+
+const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
+
+const handoffReason = (row: Feed.Row): string | null => {
+	if (row.kind !== "tool" || row.name !== BROWSE) {
+		return null;
+	}
+	return Option.match(decodeHandoff(row.input), { onNone: () => null, onSome: ({ reason }) => reason });
+};
+
+const verbose = (row: Feed.Row): boolean => row.kind === "tool" && row.name !== CONNECT_GMAIL && handoffReason(row) === null;
+
+interface LineOptions<R> {
+	readonly tone: Tone | null;
+	readonly icon: IconNode;
+	readonly head: readonly View.Input<Message, R>[];
+	readonly peer: string | null;
+	readonly body: View.Input<Message, R>;
+}
+
+const eventLine = <R>(h: Tags, options: LineOptions<R>) => {
+	const colors = options.tone === null ? null : TONES[options.tone];
+	const inside = h.div.class("inline-flex max-w-full items-start gap-1.5 *:min-w-0").children(Icon(h, options.icon, cx("h-lh w-3.5 shrink-0", colors?.icon)), ...options.head);
+	return h.div
+		.attr("data-event", "")
+		.class(
+			"mx-auto mt-4 max-w-4/5 text-center text-xs text-muted-foreground [[data-event]+&]:mt-1 [&_code]:text-foreground [&_strong]:font-medium [&_strong]:text-foreground",
+			colors?.line,
+		)
+		.children(
+			options.peer === null
+				? inside
+				: h.button
+					.attr("type", "button")
+					.class("max-w-full cursor-pointer rounded hover:text-foreground focus-visible:outline-2")
+					.on("click", TranscriptMessage.ClickedPeer({ peer: options.peer }))
+					.children(inside),
+			options.body,
+		);
+};
+
+const eventBody = <R>(h: Tags, ...children: readonly View.Input<Message, R>[]) => h.div.class("mx-auto mt-2 max-w-xl text-left wrap-anywhere").children(...children);
+
+const toolView = (h: Tags, row: Kind<"tool">) => {
+	const label = Tools.label(row.name);
+	const failed = row.result?.failed === true;
+	const text = row.result?.text ?? "";
+	return eventLine(h, {
+		tone: failed ? "err" : null,
+		icon: Wrench,
+		head: [
+			label === null ? h.code.class(LABEL).children(row.name) : h.span.class(LABEL).children(label),
+			h.span.class(GIST).children(failed ? "não deu certo" : Tools.gist(row.name, row.input)),
+		],
+		peer: null,
+		body: eventBody(
+			h,
+			Fields(h, Tools.fields(row.input)),
+			text.trim() !== "" &&
+				h.pre
+					.class(
+						"mt-2 max-h-60 overflow-auto rounded-xl border bg-subtle px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap",
+						failed ? "text-destructive" : "text-foreground",
+					)
+					.children(Tools.truncate(text)),
+		),
+	});
+};
+
+const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id) => {
+	if (row.images.length === 0) {
+		return Bubble(h, "you").children(row.text);
+	}
+	return h.div.class("mt-5 flex flex-col items-end gap-1.5").children(
+		row.images.map((name) =>
+			h.img
+				.key(name)
+				.attrs({ src: `${PICTURES}://${botId}/${name}`, alt: "Imagem que você colou" })
+				.class("max-h-72 max-w-[min(85%,65ch)] rounded-2xl border border-border object-contain"),
+		),
+		row.text !== "" && Bubble(h, "you", { flush: true }).children(row.text),
+	);
+};
+
+const summaryView = (h: Tags, row: Kind<"summary">) =>
+	h.details.class("mt-2 text-xs").children(
+		h.summary
+			.class(
+				"flex cursor-pointer list-none items-center gap-3 text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border hover:text-foreground",
+			)
+			.children("Resumo do que veio antes"),
+		h.p.class("mt-2 whitespace-pre-wrap text-muted-foreground").children(row.text),
+	);
+
+const routineView = (h: Tags, row: Kind<"routine">, level: Detail) =>
+	eventLine(h, {
+		tone: null,
+		icon: Clock,
+		head: [h.span.children("Rotina ", h.strong.children(row.name))],
+		peer: null,
+		body: level === "full" && eventBody(h, h.p.class("whitespace-pre-wrap text-foreground").children(Tools.truncate(row.prompt))),
+	});
+
+const askedView = (h: Tags, row: Kind<"asked">) =>
+	eventLine(h, {
+		tone: null,
+		icon: Send,
+		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), h.span.class(GIST).children(Tools.oneLine(row.prompt))],
+		peer: row.peer,
+		body: null,
+	});
+
+const answeredView = (h: Tags, row: Kind<"answered">) =>
+	eventLine(h, {
+		tone: row.failed ? "err" : null,
+		icon: row.failed ? CircleX : MessageSquare,
+		head: [
+			h.span.class(LABEL).children(h.strong.children(row.peer), row.failed ? " não conseguiu" : " respondeu"),
+			h.span.class(GIST).children(Tools.oneLine(row.text)),
+		],
+		peer: row.peer,
+		body: null,
+	});
+
+const happeningView = (h: Tags, row: Kind<"routine" | "asked" | "answered" | "warning" | "error" | "stopped">, level: Detail) => {
+	switch (row.kind) {
+		case "routine":
+			return routineView(h, row, level);
+		case "asked":
+			return askedView(h, row);
+		case "answered":
+			return answeredView(h, row);
+		case "warning":
+			return eventLine(h, { tone: "warn", icon: TriangleAlert, head: [h.span.children(row.text)], peer: null, body: null });
+		case "error":
+			return eventLine(h, { tone: "err", icon: CircleX, head: [h.span.children(row.text)], peer: null, body: null });
+		case "stopped":
+			return eventLine(h, { tone: null, icon: Square, head: [h.span.children("Você parou")], peer: null, body: null });
+	}
+};
+
+const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id) => {
+	switch (row.kind) {
+		case "you":
+			return youView(h, row, botId).key(String(index));
+		case "reply":
+			return Bubble(h, "bot").class("markdown").key(String(index)).children(Prose(h, row.text));
+		case "summary":
+			return summaryView(h, row).key(String(index));
+		case "tool":
+			return toolView(h, row).key(String(index));
+		case "approval":
+			return h.div.key(String(index));
+		case "routine":
+		case "asked":
+		case "answered":
+		case "warning":
+		case "error":
+		case "stopped":
+			return happeningView(h, row, level).key(String(index));
+	}
+};
+
+interface Scope {
+	readonly level: Detail;
+	readonly name: string;
+	readonly botId: Bot.Id;
+}
+
+const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope) => {
+	const key = String(index);
+	if (row.kind === "approval") {
+		return Approval(h, { key, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } });
+	}
+	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
+		return Connect(h, { key, props: { result: row.result } });
+	}
+	const reason = handoffReason(row);
+	if (reason !== null && row.kind === "tool") {
+		return Handoff(h, { key, props: { botId: scope.botId, reason, result: row.result } });
+	}
+	return h.lazy(plainRow, row, index, scope.level, scope.botId);
+};
+
+const emptyView = (h: Tags, name: string) =>
+	h.div.class("flex w-full min-w-0 flex-1 grow flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance").children(
+		h.div.class("flex max-w-sm flex-col items-center gap-2").children(
+			h.div.class("mb-2 flex shrink-0 items-center justify-center bg-transparent [&_svg]:pointer-events-none [&_svg]:shrink-0").children(
+				Avatar(h, { name, state: "idle", size: 80, look: "pointer" }),
+			),
+			h.div.attrs({ role: "heading", "aria-level": "3" }).class("text-lg font-semibold tracking-tight").children(`Comece a conversa com ${name}`),
+			h.div.class("text-sm/relaxed text-muted-foreground").children(`Diga o que você precisa. ${name} aprende com o uso e guarda na Memória o que importa.`),
+		),
+	);
+
+export const Transcript = Html.component({
+	name: "Transcript",
+	props: Schema.Struct({
+		botId: Bot.Id,
+		askedBy: Schema.NullOr(Bot.Id),
+		name: Schema.String,
+		level: Detail,
+		failures: Schema.Array(Feed.Failure),
+	}),
+	model: Schema.Struct({ from: Schema.NullOr(Schema.Int) }),
+	message: TranscriptMessage,
+	events: TranscriptEvents,
+	slots: ["dock"],
+	queries: { feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }) } },
+}).make({
+	init: () => ({ from: null }),
+	update: {
+		ReachedEarlier: ($) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			const rows = Feed.withFailures(feed.rows, $.props.failures);
+			const start = $.model.from ?? Feed.pageStart(rows, rows.length);
+			if (start === 0) {
+				return $.model;
+			}
+			return $.evolve({ from: Feed.pageStart(rows, start) });
+		},
+		ClickedPeer: ($, { peer }) => $.emit(TranscriptEvents.OpenedPeer({ peer })),
+	},
+	view: (h, model) => {
+		const { name, level, botId } = h.props;
+		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
+		const rows = Feed.withFailures(feed.rows, h.props.failures);
+		const empty = rows.length === 0 && feed.turn === "idle";
+		const start = model.from ?? Feed.pageStart(rows, rows.length);
+		const label = turnLabel(feed.turn);
+		const scope: Scope = { level, name, botId };
+		return h.div.class(SCROLL).attr("data-scroller", "").children(
+			feed.ready && empty && emptyView(h, name),
+			feed.ready &&
+				!empty &&
+				h.div.class("shrink-0 grow px-6 pt-2 pb-11").children(
+					start > 0 &&
+						h.div.key(`earlier:${start}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
+					rows
+						.slice(start)
+						.map((row, offset) => ({ row, index: start + offset }))
+						.filter(({ row }) => level === "full" || !verbose(row))
+						.map(({ row, index }) => rowView(h, row, index, scope)),
+					label !== null && Working(h, { props: { name, label } }),
+				),
+			h.div.class(DOCK).children(h.slots.dock),
+		);
+	},
+}).pipe(Component.provide(Watch.layer));

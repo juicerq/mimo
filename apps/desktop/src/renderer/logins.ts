@@ -41,7 +41,7 @@ const step = (login: Run, event: Login.Event): Run => {
 	}
 };
 
-export const apply = (runs: Runs, activity: Login.Activity): Runs => {
+const apply = (runs: Runs, activity: Login.Activity): Runs => {
 	const previous = runs[activity.target];
 	const login = previous?.run === activity.run ? previous : fresh(activity.run);
 	return { ...runs, [activity.target]: step(login, activity.event) };
