@@ -1,0 +1,84 @@
+import { WindowRpcs } from "@mimo/contracts/rpcs";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { BrowserWindow, nativeTheme, shell } from "electron";
+import { join } from "node:path";
+
+export class Service extends Context.Service<Service, { readonly window: BrowserWindow }>()("Window.Service") {}
+
+const open = () => {
+	const window = new BrowserWindow({
+		width: 1100,
+		height: 720,
+		minWidth: 720,
+		minHeight: 400,
+		frame: false,
+		title: "mimo",
+		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
+		webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs") },
+	});
+	window.webContents.on("will-navigate", (event) => event.preventDefault());
+	window.webContents.setWindowOpenHandler(({ url }) => {
+		if (/^https?:\/\//u.test(url)) {
+			void shell.openExternal(url);
+		}
+		return { action: "deny" };
+	});
+	return window;
+};
+
+export const show = Effect.gen(function* () {
+	const { window } = yield* Service;
+	const devServer = yield* Config.option(Config.String("ELECTRON_RENDERER_URL"));
+	yield* Effect.sync(() => {
+		if (Option.isSome(devServer)) {
+			void window.loadURL(devServer.value);
+			return;
+		}
+		void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+	});
+});
+
+export const layer = Layer.effect(Service, Effect.acquireRelease(
+	Effect.sync(() => ({ window: open() })),
+	({ window }) => Effect.sync(() => {
+		if (!window.isDestroyed()) {
+			window.destroy();
+		}
+	}),
+));
+
+export const handlers = WindowRpcs.toLayer(Effect.gen(function* () {
+	const { window } = yield* Service;
+	return WindowRpcs.of({
+		"Window.minimize": () => Effect.sync(() => window.minimize()),
+		"Window.toggleMaximized": () => Effect.sync(() => {
+			if (window.isMaximized()) {
+				window.unmaximize();
+				return;
+			}
+			window.maximize();
+		}),
+		"Window.close": () => Effect.sync(() => window.close()),
+		"Window.maximized": () => Stream.callback<boolean>(Effect.fnUntraced(function* (queue) {
+			const onMaximize = () => Queue.offerUnsafe(queue, true);
+			const onUnmaximize = () => Queue.offerUnsafe(queue, false);
+			yield* Effect.acquireRelease(
+				Effect.sync(() => {
+					Queue.offerUnsafe(queue, window.isMaximized());
+					window.on("maximize", onMaximize);
+					window.on("unmaximize", onUnmaximize);
+				}),
+				() => Effect.sync(() => {
+					window.off("maximize", onMaximize);
+					window.off("unmaximize", onUnmaximize);
+				}),
+			);
+		})),
+	});
+}));

@@ -1,0 +1,219 @@
+import * as Browser from "@agent/browser.ts";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { WebContentsView, shell, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
+import * as Snapshot from "./snapshot.ts";
+import * as Window from "./window.ts";
+
+const WIDTH = 1280;
+const HEIGHT = 800;
+const PARKED = { x: 1 - WIDTH, y: 1 - HEIGHT, width: WIDTH, height: HEIGHT };
+const TOP_BAR = 56;
+const FOOT_BAR = 52;
+const PHOTO_WIDTH = 480;
+const PHOTO_QUALITY = 70;
+const SCROLL_STEP = 700;
+const SELECT_ALL = process.platform === "darwin" ? "meta" : "control";
+const AFTER_LOAD = Duration.millis(800);
+const AFTER_ACT = Duration.millis(400);
+const SHOT_WAIT = Duration.millis(1500);
+const WEB = /^https?:\/\//u;
+
+const PAGE = {
+	partition: "persist:browser",
+	sandbox: true,
+	contextIsolation: true,
+	nodeIntegration: false,
+	backgroundThrottling: false,
+} as const;
+
+const decodeBox = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.Struct({ content: Schema.Array(Schema.Number).check(Schema.isMinLength(8)) }) }));
+
+const failed = (reason: string) => new Browser.Failed({ reason });
+
+function nodeId(ref: string): Effect.Effect<number, Browser.Failed> {
+	const id = Number(ref.slice(1));
+	if (!Number.isInteger(id) || id <= 0) {
+		return Effect.fail(failed(`${ref} não é um ref desta página. Use um ref do último look.`));
+	}
+	return Effect.succeed(id);
+}
+
+function center(content: readonly number[]): { x: number; y: number } {
+	const [left = 0, top = 0, , , right = 0, bottom = 0] = content;
+	return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
+}
+
+const make = (window: BrowserWindow): Browser.View => {
+	const view = new WebContentsView({ webPreferences: PAGE });
+	const wired = new WeakSet<WebContents>();
+	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false };
+
+	const contents = () => Option.match(state.popup, { onNone: () => view.webContents, onSome: (popup) => popup.webContents });
+
+	const stage = () => {
+		const { width, height } = window.getContentBounds();
+		const foot = state.asking ? FOOT_BAR : 0;
+		return { x: 0, y: TOP_BAR, width, height: Math.max(0, height - TOP_BAR - foot) };
+	};
+
+	const place = () => {
+		const bounds = state.shown ? stage() : PARKED;
+		view.setBounds(bounds);
+		Option.map(state.popup, (popup) => popup.setBounds(bounds));
+	};
+
+	const adopt = (options: BrowserWindowConstructorOptions): WebContents => {
+		const popup = new WebContentsView({ ...options, webPreferences: PAGE });
+		state.popup = Option.some(popup);
+		popup.setBounds(view.getBounds());
+		window.contentView.addChildView(popup);
+		guard(popup.webContents);
+		popup.webContents.once("destroyed", () => {
+			if (Option.contains(state.popup, popup)) {
+				state.popup = Option.none();
+			}
+			if (!window.isDestroyed()) {
+				window.contentView.removeChildView(popup);
+			}
+		});
+		return popup.webContents;
+	};
+
+	const guard = (watched: WebContents) => {
+		watched.setWindowOpenHandler(({ url }) => {
+			if (!WEB.test(url) || Option.isSome(state.popup)) {
+				return { action: "deny" };
+			}
+			return { action: "allow", overrideBrowserWindowOptions: { webPreferences: PAGE }, createWindow: adopt };
+		});
+		watched.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+		watched.on("will-navigate", (event, url) => {
+			if (!WEB.test(url)) {
+				event.preventDefault();
+				void shell.openExternal(url);
+			}
+		});
+	};
+
+	view.setBounds(PARKED);
+	window.contentView.addChildView(view);
+	guard(view.webContents);
+	window.on("resize", place);
+
+	const send = (method: string, params?: object) => Effect.tryPromise({
+		try: () => {
+			const current = contents();
+			if (!wired.has(current)) {
+				current.debugger.attach("1.3");
+				wired.add(current);
+			}
+			return current.debugger.sendCommand(method, params);
+		},
+		catch: (error) => failed(`O navegador não respondeu: ${String(error)}`),
+	});
+
+	const settle = (pause: Duration.Duration) => Effect.callback<void>((resume) => {
+		const current = contents();
+		if (!current.isLoadingMainFrame()) {
+			resume(Effect.void);
+			return;
+		}
+		current.once("did-stop-loading", () => resume(Effect.void));
+	}).pipe(Effect.andThen(Effect.sleep(pause)));
+
+	const spot = Effect.fn("Page.spot")(function* (ref: string) {
+		const backendNodeId = yield* nodeId(ref);
+		yield* send("DOM.scrollIntoViewIfNeeded", { backendNodeId }).pipe(Effect.ignore);
+		const box = yield* send("DOM.getBoxModel", { backendNodeId }).pipe(
+			Effect.mapError(() => failed(`${ref} já não está na página. Faça um look antes de agir de novo.`)),
+		);
+		return yield* Option.match(decodeBox(box), {
+			onNone: () => Effect.fail(failed(`${ref} não tem posição na página. Faça um look antes de agir de novo.`)),
+			onSome: (decoded) => Effect.succeed(center(decoded.model.content)),
+		});
+	});
+
+	const click = Effect.fn("Page.click")(function* (ref: string) {
+		const at = yield* spot(ref);
+		const current = contents();
+		current.sendInputEvent({ type: "mouseMove", ...at });
+		current.sendInputEvent({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+		current.sendInputEvent({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+		yield* settle(AFTER_ACT);
+	});
+
+	const close = Effect.sync(() => {
+		window.off("resize", place);
+		Option.map(state.popup, (popup) => {
+			state.popup = Option.none();
+			if (!popup.webContents.isDestroyed()) {
+				popup.webContents.close();
+			}
+		});
+		if (!window.isDestroyed()) {
+			window.contentView.removeChildView(view);
+		}
+		view.webContents.close();
+	});
+
+	return {
+		open: (url) => Effect.tryPromise({
+			try: () => contents().loadURL(url),
+			catch: (error) => failed(`A página não abriu: ${error instanceof Error ? error.message : String(error)}`),
+		}).pipe(Effect.andThen(settle(AFTER_LOAD))),
+		read: send("Accessibility.getFullAXTree").pipe(Effect.flatMap((tree) => Option.match(Snapshot.read(tree), {
+			onNone: () => Effect.fail(failed("A página veio num formato que o mimo não entende.")),
+			onSome: (snapshot) => Effect.succeed({ url: contents().getURL(), title: contents().getTitle(), snapshot }),
+		}))),
+		click,
+		fill: Effect.fn("Page.fill")(function* (ref: string, text: string) {
+			yield* click(ref);
+			const current = contents();
+			current.sendInputEvent({ type: "keyDown", keyCode: "a", modifiers: [SELECT_ALL] });
+			current.sendInputEvent({ type: "keyUp", keyCode: "a", modifiers: [SELECT_ALL] });
+			yield* Effect.promise(() => current.insertText(text));
+			yield* settle(AFTER_ACT);
+		}),
+		press: (key) => Effect.sync(() => {
+			contents().sendInputEvent({ type: "keyDown", keyCode: key });
+			contents().sendInputEvent({ type: "keyUp", keyCode: key });
+		}).pipe(Effect.andThen(settle(AFTER_LOAD))),
+		scroll: (direction) => send("Input.dispatchMouseEvent", {
+			type: "mouseWheel",
+			x: Math.round(WIDTH / 2),
+			y: Math.round(HEIGHT / 2),
+			deltaX: 0,
+			deltaY: direction === "down" ? SCROLL_STEP : -SCROLL_STEP,
+		}).pipe(Effect.andThen(settle(AFTER_ACT))),
+		shot: Effect.gen(function* () {
+			const head = { url: contents().getURL(), title: contents().getTitle() };
+			const image = yield* Effect.tryPromise({ try: () => contents().capturePage(undefined, { stayHidden: true }), catch: () => failed("A foto da página falhou.") }).pipe(
+				Effect.timeoutOption(SHOT_WAIT),
+				Effect.orElseSucceed(() => Option.none()),
+			);
+			if (Option.isNone(image) || image.value.isEmpty()) {
+				return { ...head, photo: null };
+			}
+			const jpeg = image.value.resize({ width: PHOTO_WIDTH }).toJPEG(PHOTO_QUALITY);
+			return { ...head, photo: `data:image/jpeg;base64,${jpeg.toString("base64")}` };
+		}),
+		present: (open, asking) => Effect.sync(() => {
+			state.shown = open;
+			state.asking = asking;
+			place();
+			if (open) {
+				contents().focus();
+			}
+		}),
+		close,
+	};
+};
+
+export const layer = Layer.effect(Browser.Views, Effect.gen(function* () {
+	const window = yield* Window.Service;
+	return Browser.Views.of({ make: Effect.sync(() => make(window.window)) });
+}));
