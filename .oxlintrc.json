@@ -1,6 +1,10 @@
 {
-	"extends": ["./node_modules/@juicerq/check/.oxlintrc.json"],
-	"ignorePatterns": ["apps/desktop/src/renderer/components/ui/**", "packages/codex-app-server/**"],
+	"extends": [
+		"./node_modules/@juicerq/check/.oxlintrc.json"
+	],
+	"ignorePatterns": [
+		"packages/codex-app-server/**"
+	],
 	"rules": {
 		"no-restricted-imports": [
 			"error",
@@ -10,8 +14,62 @@
 						"name": "effect",
 						"message": "Importe do submódulo, como effect/Effect: veja CODE_STANDARDS.md."
 					}
+				],
+				"patterns": [
+					"../../**",
+					{
+						"group": [
+							"zod",
+							"zod/**"
+						],
+						"message": "A validação é Schema do Effect (effect/Schema), não zod: veja CODE_STANDARDS.md."
+					},
+					{
+						"group": [
+							"drizzle-orm",
+							"drizzle-orm/**",
+							"drizzle-kit",
+							"drizzle-kit/**",
+							"better-sqlite3"
+						],
+						"message": "O banco é effect/sql com @effect/sql-sqlite-node, não Drizzle nem better-sqlite3: veja docs/arquitetura-effect.md."
+					},
+					{
+						"group": [
+							"@orpc/**"
+						],
+						"message": "A ponte com a tela é o RPC do Effect (effect/rpc), não o oRPC: veja docs/arquitetura-effect.md."
+					},
+					{
+						"group": [
+							"react",
+							"react/**",
+							"react-dom",
+							"react-dom/**",
+							"lucide-react",
+							"@tanstack/**",
+							"@base-ui/**"
+						],
+						"message": "A tela é effect/ui e effect/ui/kit, não React, TanStack nem base-ui: veja docs/arquitetura-effect.md."
+					},
+					{
+						"group": [
+							"@earendil-works/**"
+						],
+						"message": "O Pi saiu: os provedores são o Claude e o Codex, em apps/agent/src/claude.ts e apps/agent/src/codex.ts."
+					}
 				]
 			}
 		]
-	}
+	},
+	"overrides": [
+		{
+			"files": [
+				"**/*.config.ts"
+			],
+			"rules": {
+				"import/no-default-export": "off"
+			}
+		}
+	]
 }

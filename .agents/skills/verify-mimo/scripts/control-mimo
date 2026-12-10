@@ -14,17 +14,18 @@ SEND_DEFAULT_SECONDS=300
 STOP_GRACE_SECONDS=10
 PORT_FIRST=9340
 PORT_LAST=9399
-AUTH_PATHS=(".codex/auth.json" ".local/share/opencode/auth.json")
+AUTH_PATHS=(".claude/.credentials.json" ".codex/auth.json")
+STATE_PATHS=(".claude.json")
 ENV_PATH=".mimo/.env"
-CODEX_CACHE_PATH=".codex/models_cache.json"
-MAIN_SOURCES=("apps/desktop/src/main" "apps/desktop/src/preload" "apps/desktop/electron.vite.config.ts" "apps/agent/src")
+HEADLESS_FLAG="--ozone-platform=headless"
+MAIN_SOURCES=("apps/desktop/src/main" "apps/desktop/src/preload" "apps/desktop/electron.vite.config.ts" "apps/agent/src" "packages/contracts/src" "packages/codex-app-server/src")
 
 usage() {
 	cat <<'EOF'
 uso: control-mimo <comando> [argumentos]
 
 comandos:
-  launch [--data <dir>]      sobe o app desktop com CDP; dados e HOME em sandbox por padrão
+  launch [--data <dir>]      sobe o app desktop sem janela (headless) com CDP; dados e HOME em sandbox por padrão
   db <sql>                   consulta SQLite em modo somente leitura
   doctor                     checagem somente leitura da instância
   data | home | port | log   imprime o diretório de dados, o HOME, a porta CDP ou o log do app
@@ -90,39 +91,58 @@ free_port() {
 	return 1
 }
 
+linked_paths() {
+	printf '%s\n' "${AUTH_PATHS[@]}" "${STATE_PATHS[@]}"
+}
+
 prepare_home() {
 	local home_dir="$1/home"
 	local relative
 	mkdir -p "$home_dir/.config"
-	for relative in "${AUTH_PATHS[@]}"; do
-		mkdir -p "$home_dir/$(dirname "$relative")"
+	: >"$1/linked.sha256"
+	while IFS= read -r relative; do
 		if [ -f "$HOME/$relative" ] && [ ! -e "$home_dir/$relative" ]; then
+			mkdir -p "$home_dir/$(dirname "$relative")"
 			ln -s "$HOME/$relative" "$home_dir/$relative"
+			printf '%s  %s\n' "$(sha256sum "$HOME/$relative" | cut -d' ' -f1)" "$relative" >>"$1/linked.sha256"
 		fi
-	done
+	done < <(linked_paths)
 	if [ -f "$HOME/$ENV_PATH" ]; then
 		mkdir -p "$home_dir/$(dirname "$ENV_PATH")"
 		ln -s "$HOME/$ENV_PATH" "$home_dir/$ENV_PATH"
-	fi
-	if [ -f "$HOME/$CODEX_CACHE_PATH" ]; then
-		ln -s "$HOME/$CODEX_CACHE_PATH" "$home_dir/$CODEX_CACHE_PATH"
 	fi
 	printf '%s' "$home_dir"
 }
 
 report_auth_writes() {
-	local home_dir="$1"
-	[ -n "$home_dir" ] && [ -d "$home_dir" ] || return 0
-	local relative wrote=0
+	local run_dir="$1"
+	local home_dir="$run_dir/home"
+	[ -d "$home_dir" ] || return 0
+	local relative recorded wrote=0
 	for relative in "${AUTH_PATHS[@]}"; do
 		if [ -f "$home_dir/$relative" ] && [ ! -L "$home_dir/$relative" ]; then
-			echo "atenção: esta execução escreveu credencial em $relative; ficou só na sandbox"
+			echo "atenção: esta execução escreveu credencial em $relative; a cópia ficou só na sandbox"
 			wrote=1
 		fi
 	done
-	if [ "$wrote" -eq 0 ]; then
-		echo "credenciais reais intactas (só leitura por symlink)"
+	if [ -f "$run_dir/linked.sha256" ]; then
+		while read -r recorded relative; do
+			if [ -f "$HOME/$relative" ] && [ "$(sha256sum "$HOME/$relative" | cut -d' ' -f1)" != "$recorded" ]; then
+				echo "atenção: o arquivo real ~/$relative mudou durante esta execução (escrita atravessou o symlink)"
+				wrote=1
+			fi
+		done <"$run_dir/linked.sha256"
 	fi
+	if [ "$wrote" -eq 0 ]; then
+		echo "credenciais reais intactas"
+	fi
+}
+
+headless_up() {
+	local pid
+	pid="$(run_value "$1" pid)"
+	[ -n "$pid" ] || return 1
+	pgrep -g "$pid" -f -- "electron/dist/electron .*$HEADLESS_FLAG" >/dev/null 2>&1
 }
 
 browser() {
@@ -200,16 +220,22 @@ launch() {
 	printf '%s' "$run_dir" >"$CURRENT_RUN_FILE"
 	(
 		cd "$APP_DIR"
-		exec setsid env "MIMO_DATA_DIR=$data_dir" "HOME=$home_dir" "XDG_CONFIG_HOME=$home_dir/.config" "REMOTE_DEBUGGING_PORT=$port" "$ELECTRON_VITE" dev
+		exec setsid env -u DISPLAY -u WAYLAND_DISPLAY "MIMO_DATA_DIR=$data_dir" "HOME=$home_dir" "XDG_CONFIG_HOME=$home_dir/.config" "REMOTE_DEBUGGING_PORT=$port" "$ELECTRON_VITE" dev -- "$HEADLESS_FLAG"
 	) >"$run_dir/app.log" 2>&1 &
 	printf '%s' "$!" >"$run_dir/pid.txt"
 	local deadline=$((SECONDS + LAUNCH_TIMEOUT_SECONDS))
 	while [ "$SECONDS" -le "$deadline" ]; do
 		if grep -q "DevTools listening" "$run_dir/app.log" && tree | grep -q 'complementary "Bots"'; then
+			if ! headless_up "$run_dir"; then
+				echo "o Electron subiu sem $HEADLESS_FLAG; encerrando a instância" >&2
+				stop_instance >&2
+				return 1
+			fi
 			echo "run dir: $run_dir"
 			echo "dados: $data_dir"
 			echo "home: $home_dir"
 			echo "cdp: $port"
+			echo "janela: headless ($HEADLESS_FLAG)"
 			echo "pronto."
 			return 0
 		fi
@@ -238,6 +264,11 @@ doctor() {
 	echo "home: $run_dir/home (sandbox)"
 	if app_up "$run_dir"; then
 		echo "app: no ar (pid $(run_value "$run_dir" pid), iniciado por este launch)"
+		if headless_up "$run_dir"; then
+			echo "janela: headless ($HEADLESS_FLAG)"
+		else
+			echo "janela: ATENÇÃO, o Electron não está com $HEADLESS_FLAG; pode haver janela na sua tela"
+		fi
 	else
 		echo "app: ausente"
 	fi
@@ -258,16 +289,14 @@ doctor() {
 		echo "main: igual ao do launch (o renderer recarrega sozinho)"
 	fi
 	local relative
-	for relative in "${AUTH_PATHS[@]}"; do
+	for relative in "${AUTH_PATHS[@]}" "${STATE_PATHS[@]}"; do
 		if [ -f "$HOME/$relative" ]; then
 			echo "credencial: ~/$relative presente"
 		else
 			echo "credencial: ~/$relative ausente"
 		fi
 	done
-	report_auth_writes "$run_dir/home"
-	local data_dir
-	data_dir="$(run_value "$run_dir" data-dir)"
+	report_auth_writes "$run_dir"
 	echo "bots: $(read_database 'select count(*) as count from bots')"
 }
 
@@ -355,7 +384,7 @@ stop_instance() {
 		fi
 	fi
 	agent-browser --session "$(run_value "$run_dir" session)" close >/dev/null 2>&1 || true
-	report_auth_writes "$run_dir/home"
+	report_auth_writes "$run_dir"
 	rm -f "$CURRENT_RUN_FILE"
 	echo "evidência em: $run_dir"
 	echo "parado."

@@ -1,6 +1,6 @@
 {
 	"ignoreIssues": {
-		"apps/desktop/src/renderer/components/ui/**": [
+		"packages/codex-app-server/**": [
 			"exports",
 			"types"
 		]

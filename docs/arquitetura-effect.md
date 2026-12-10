@@ -1,20 +1,24 @@
 # O mimo em Effect
 
-Este documento descreve para onde o mimo vai: todo o código que tem efeito colateral passa a ser Effect, os provedores passam a ser as assinaturas que a pessoa já tem nas CLIs do Claude e do Codex, a ponte entre o processo principal e a tela passa a ser o RPC do Effect, e a tela passa a ser `effect/ui`. As regras de como escrever esse código estão em [CODE_STANDARDS.md](../CODE_STANDARDS.md); aqui fica o desenho.
+Este documento descreve como o mimo é construído: todo o código que tem efeito colateral é Effect, os provedores são as assinaturas que a pessoa já tem nas CLIs do Claude e do Codex, a ponte entre o processo principal e a tela é o RPC do Effect, e a tela é `effect/ui`. As regras de como escrever esse código estão em [CODE_STANDARDS.md](../CODE_STANDARDS.md); o dono de cada palavra do domínio está em [CONTEXT.md](../CONTEXT.md); aqui fica o desenho.
 
-## Decisões fechadas
+O documento nasceu como plano e agora descreve o que foi feito. Onde o código seguiu outro caminho que o plano, a seção [O que mudou do plano](#o-que-mudou-do-plano) diz qual e por quê.
 
-| Assunto | Decisão |
-| --- | --- |
-| Alcance | Agente, processo principal e tela, tudo em Effect 4 |
-| Ponte main ↔ tela | RPC do Effect (`effect/rpc`) sobre `MessagePort`; o oRPC sai |
-| Tela | `effect/ui` e `effect/ui/kit`; React, TanStack Query e base-ui saem |
-| Motor dos Turnos | Pi sai; entram um adaptador do Claude (`@anthropic-ai/claude-agent-sdk`) e um do Codex (`codex app-server`), no modelo do t3code |
-| Dono da memória | O mimo. O Registro é a verdade; a sessão do provedor é cache |
-| Provedores | Claude e Codex, pelas assinaturas já autenticadas nas CLIs. OpenCode Zen e Go saem |
-| Banco | `effect/sql` com `@effect/sql-sqlite-node`; Drizzle sai |
-| Validação | `Schema` em todo lugar; zod sai |
-| Entrega | Em etapas, uma branch por etapa, entregues juntas no fim |
+## Decisões
+
+| Assunto | Decisão | Onde está |
+| --- | --- | --- |
+| Alcance | Agente, processo principal e tela, tudo em Effect 4 | `apps/agent`, `apps/desktop`, `packages/*` |
+| Ponte main ↔ tela | RPC do Effect (`effect/rpc`) sobre um socket cujo transporte é uma `MessagePort`; o oRPC saiu | `packages/contracts/src/rpcs.ts`, `apps/desktop/src/main/server.ts` e `port.ts`, `apps/desktop/src/renderer/client.ts` |
+| Tela | `effect/ui` e `effect/ui/kit`; React, TanStack Query, base-ui, shadcn e lucide-react saíram | `apps/desktop/src/renderer` |
+| Motor dos Turnos | O Pi saiu. O Claude entra por `@anthropic-ai/claude-agent-sdk`; o Codex, por `codex app-server` com o cliente do pacote `@mimo/codex-app-server` | `apps/agent/src/claude.ts`, `codex.ts`, `packages/codex-app-server` |
+| Dono da memória | O mimo. O Registro é a verdade; a sessão do provedor é cache | `records.ts`, tabela `provider_sessions` |
+| Provedores | Claude e Codex, pelas assinaturas já autenticadas nas CLIs. OpenCode Zen e Go saíram | `providers.ts` |
+| Tools do mimo | Um `Toolkit` do Effect AI com 21 tools, servido aos dois provedores por um servidor MCP local | `toolkit.ts`, `gateway.ts` |
+| Busca na web | A busca nativa do provedor. A Exa saiu | `claude.ts` (`WebSearch`, `WebFetch`), `codex.ts` (`webSearch`) |
+| Banco | `effect/sql` com `@effect/sql-sqlite-node`; Drizzle, better-sqlite3 e o `electron-rebuild` saíram | `database.ts`, `migrations.ts` |
+| Validação | `Schema` em todo lugar; zod saiu | |
+| Lint | `.oxlintrc.json` proíbe importar o que saiu, com a mensagem de qual é o substituto | `.oxlintrc.json` |
 
 ## As três partes
 
@@ -27,7 +31,8 @@ flowchart LR
     RS[RpcServer] --> AG[Agente: services e layers]
     AG --> PV[Provedores]
     AG --> DB[(mimo.sqlite)]
-    EL[Electron: janela, Navegador, imagens] --> AG
+    AG --> GW[Gateway MCP]
+    EL[Electron: janela, Page, Pictures] --> AG
   end
   subgraph CLIs [Assinaturas da pessoa]
     CL[claude]
@@ -36,156 +41,197 @@ flowchart LR
   RC <-->|MessagePort| RS
   PV --> CL
   PV --> CX
+  CL -->|HTTP 127.0.0.1| GW
+  CX -->|HTTP 127.0.0.1| GW
 ```
 
-- `packages/contracts`: só `Schema` e o `RpcGroup`. É o que a tela e o processo principal combinam; nada de Node nem de Electron entra aqui, então a tela importa sem arrastar o agente.
-- `apps/agent`: o agente. Núcleo puro mais services, sem saber de Electron. Roda em Node.
-- `apps/desktop/src/main`: a borda do Electron. Monta o `ManagedRuntime` do processo, fornece as layers que só existem no Electron (a vista do Navegador, o protocolo de imagens, a janela) e serve o `RpcGroup`.
+- `packages/contracts`: só `Schema` e o `RpcGroup`. É o que a tela e o processo principal combinam; nada de Node nem de Electron entra aqui, então a tela importa sem arrastar o agente. `Rpcs` é a união de `AgentRpcs` (o que o agente atende) e `WindowRpcs` (minimizar, maximizar, fechar e o `watch` da janela maximizada, que só o Electron atende).
+- `packages/codex-app-server`: o cliente do protocolo do `codex app-server`, vindo do `effect-codex-app-server` do t3code (MIT, com o aviso de licença no pacote). O lint e o knip ignoram os exports dele.
+- `apps/agent`: o agente. Núcleo puro mais services, sem saber de Electron. Roda em Node (`engines.node >= 24`).
+- `apps/desktop/src/main`: a borda do Electron. `index.ts` monta as layers e as roda numa fiber só; `window.ts` é o `BrowserWindow` como recurso mais os handlers do `WindowRpcs`; `page.ts` implementa as vistas do Navegador; `pictures.ts` serve o esquema `mimo-image:`; `server.ts` e `port.ts` são o `RpcServer`.
 - `apps/desktop/src/renderer`: a tela em `effect/ui`, com um `RpcClient` sobre a `MessagePort`.
+- `apps/site`: a landing page; importa só o rosto dos Bots de `renderer/face.ts`.
+
+### O processo principal
+
+`index.ts` espera `app.whenReady()`, constrói as layers com `Layer.build` e só então carrega a tela. A ordem importa: a janela é criada primeiro (`Window.layer`), o `RpcServer` fica de pé e escutando as portas, e só depois `Window.show` manda a janela carregar o `index.html` (ou o servidor do Vite, quando `ELECTRON_RENDERER_URL` existe). Assim a tela nunca abre uma `MessagePort` que ninguém atende.
+
+Fechar o app interrompe a fiber principal (`before-quit`), e o escopo fecha na ordem inversa: as Conversas abertas interrompem seus Turnos, os logins em andamento são cancelados, o `codex app-server` é encerrado, o servidor do gateway fecha e o SQLite fecha por último. Uma falha ao abrir mostra um diálogo de erro e sai com a mensagem no `stderr`.
+
+### O transporte
+
+O `RpcServer` usa `RpcServer.layerProtocolSocketServer` com `RpcSerialization.layerJson`. O `SocketServer` do mimo (`port.ts`) não escuta rede: cada `MessagePort` que o preload entrega vira um `Socket` por `Socket.fromWebSocket`, com um adaptador que dá à porta a forma de um `WebSocketLike`. O caminho de uma porta:
+
+1. a tela cria um `MessageChannel`, guarda a `port1` e faz `window.postMessage("rpc", "*", [port2])`;
+2. o preload (`preload/index.ts`) repassa as portas por `ipcRenderer.postMessage("rpc", null, ports)`;
+3. o main só aceita portas vindas do `webContents` da própria janela (`event.sender !== window.webContents` descarta) e as põe numa `Queue`;
+4. o `SocketServer` tira cada porta da fila e roda o protocolo do RPC sobre ela, num escopo próprio que fecha quando a porta fecha.
+
+O cliente (`renderer/client.ts`) monta o `RpcClient` com `RpcClient.layerProtocolSocket` sobre o mesmo adaptador, e `renderer/api.ts` expõe cada RPC como um serviço `UiRpc` (`QueryService`, `StreamService` ou `CommandService`) que os componentes usam. Os `watch` de hoje (Bots, Conversa, logins, Navegador, janela maximizada) são RPCs de `Stream`.
+
+Um erro com nome do agente chega à tela com o mesmo `_tag`. A tela decide o que mostrar por ele, e não lendo a mensagem.
 
 ## Núcleo puro e borda
 
 O núcleo decide e a borda executa. São núcleo, sem o tipo `Effect`, só `Schema`, `Result` e `Option`:
 
-- as marcas do Registro (`[resumo]`, `[rotina: x]`, `[pergunta de x]`, `[imagem: h.png]`) e a leitura delas;
-- o Selo: quais chamadas ficaram sem resultado;
-- a Compactação: onde cortar a Janela, quando está cheia, quando o prompt passa da metade;
-- a tradução de um evento do provedor em fatos do Registro;
-- a agenda das Rotinas: quando é o próximo disparo;
-- o catálogo: quais esforços um modelo aceita e qual é o padrão;
-- a Passagem: como a Janela vira texto para abrir uma sessão nova num provedor.
+| Decisão | Módulo |
+| --- | --- |
+| as marcas do Registro (`[resumo]`, `[rotina: x]`, `[pergunta de x]`, `[imagem: h.png]`), a leitura delas e o Selo (quais chamadas ficaram sem resultado) | `transcript.ts` |
+| a tradução do que o provedor fez em fatos do Registro | `facts.ts` |
+| a Passagem (a Janela vira texto) e a Compactação (quando está cheia, onde cortar, quanto sobra) | `passage.ts` |
+| a busca no que saiu da Janela | `history.ts` |
+| a agenda das Rotinas: quando é o próximo disparo e se está vencida | `routines.ts` (`later`, `isDue`) |
+| o prompt de sistema: os blocos de `instructions/*.md` mais Propósito, Regras e Memória | `prompt.ts` |
+| o e-mail: cabeçalhos, corpo, HTML para texto, mensagem crua | `mail.ts` |
 
-Todo o resto é borda e é Effect: o banco, os arquivos, o Gmail, a Exa, o processo do `claude` e do `codex`, o Navegador, as Rotinas, as Aprovações, a Conversa, a janela e a ponte com a tela.
+O catálogo de modelos deixou de ser núcleo: ele é lido ao vivo de cada provedor (veja [Provedores](#provedores)).
+
+Todo o resto é borda e é Effect: o banco, os arquivos, o Gmail, o processo do `claude` e do `codex`, o gateway, o Navegador, as Rotinas, as Aprovações, a Conversa, a janela e a ponte com a tela.
 
 ## Os services do agente
 
-Cada service é um módulo com `Interface`, `Service` e `layer`, como manda o CODE_STANDARDS. Os principais:
+Cada service é um módulo com `Interface`, `Service` e `layer`, como manda o CODE_STANDARDS. Os que existem:
 
 | Service | Esconde |
 | --- | --- |
-| `Home` | onde fica a Casa, o `.env`, o `MIMO_DATA_DIR` |
-| `Database` | o `SqlClient` do SQLite, os pragmas e as migrações |
-| `Bots` | a tabela de Bots, nomes únicos, apagar com tudo que pertence ao Bot |
-| `Records` | as tabelas do Registro, das entregas, das Falas e das Compactações |
-| `Conversations` | quais Conversas estão abertas; cada uma é um recurso com escopo próprio |
+| `Home` | onde ficam a Casa (`MIMO_DATA_DIR`, padrão `~/.mimo`), a pasta pessoal e o `.env`, que completa o ambiente como um `ConfigProvider` (a variável já definida no ambiente ganha) |
+| `Database` | o `SqlClient` do SQLite (`mimo.sqlite`, modo `0600`, `foreign_keys` ligado, `synchronous = FULL`), o `Migrator` e o `Reactivity` |
+| `Bots` | a tabela `bots`, nomes únicos sem diferenciar maiúsculas, apagar o Bot e a pasta dele |
+| `Records` | as tabelas do Registro, das entregas, das Falas, dos Turnos, das Compactações e das sessões do provedor |
+| `Conversations` | quais Conversas estão abertas, o Turno de cada uma, a Compactação e a Passagem que vai ao provedor |
 | `Providers` | qual adaptador atende um Modelo do Bot, o catálogo de modelos e o estado das contas |
-| `Claude`, `Codex` | o processo da CLI, o protocolo e a tradução dos eventos |
-| `Toolkit` | as tools do mimo, com entrada e saída em `Schema` e erros com nome |
-| `Approvals` | a fila de Aprovações de uma Conversa |
-| `Browser` | as sessões do Navegador; a vista concreta vem do Electron por layer |
-| `Gmail` | o OAuth, os tokens em cache e a API, sobre `HttpClient` |
-| `WebSearch` | a busca na Exa, sobre `HttpClient` |
-| `Memory`, `Routines`, `Images`, `Rules`, `Actions` | cada um a sua tabela ou pasta |
-| `Logins` | os logins em andamento (Gmail e o login do Codex pelo app-server) |
+| `Claude`, `Codex` | o processo da CLI, o protocolo e a tradução dos eventos; cada um cumpre `Provider.Interface` |
+| `Gateway` | o servidor MCP local e os tokens de Turno |
+| `Browser` | as sessões do Navegador; a vista concreta (`Browser.Views`) vem do Electron por layer |
+| `Gmail` | o OAuth com PKCE, os tokens em cache e a API, sobre `HttpClient` |
+| `Logins` | os logins em andamento, o de cada provedor e o do Gmail |
+| `Memory`, `Routines`, `Images`, `Rules`, `Actions`, `Preferences` | cada um a sua tabela ou arquivo |
+| `Dispatcher` | um tick por minuto que dispara as Rotinas vencidas; é um layer sem interface |
+| `Api` | os handlers do `AgentRpcs`, que ligam os services ao RPC |
 
-`AgentLayer` junta todos e é a única coisa que o processo principal precisa conhecer do agente, além do `RpcGroup`.
+Dois nomes do plano não são services. O `Toolkit` é um `Toolkit` do Effect AI (`Tools`) com o layer `handlers` e o service `Toolkit.Turn`, que carrega o Turno em andamento até as tools. As Aprovações são uma fábrica, `Approvals.make`, que cada Conversa chama uma vez.
+
+`Agent.layer` junta tudo e é a única coisa que o processo principal precisa conhecer do agente, além do `RpcGroup`. O processo principal o fornece com `Page.layer`, que dá ao `Browser` a vista do Electron.
 
 ## A Conversa como recurso
 
-Hoje a `Conversation` controla o Turno com `Promise`, `AbortController`, contadores e flags (`stopped`, `closed`, `fault`, `accepting`, `running`). Em Effect, cada uma dessas coisas tem um dono natural:
+Cada Conversa aberta é um `Chat` guardado num mapa por chave (`Records.key`: o id do Bot, ou `bot:perguntou` numa Conversa entre bots). O que antes era `Promise`, `AbortController`, contadores e flags tem agora um dono:
 
-| Hoje | Em Effect |
+| Antes | Agora |
 | --- | --- |
-| `openOnce` com dois `Map` | `LayerMap` com chave na Conversa, ou um `RcMap`: abrir duas vezes devolve a mesma, fechar libera |
-| `running: Promise` e `execution.cancel()` | o Turno é uma fiber num `FiberHandle`; parar é `Fiber.interrupt` |
-| `accepting` encadeado à mão | um `Semaphore` de uma licença em volta de aceitar uma entrega |
-| `watchers` e `watch()` com `Promise.withResolvers` | um `PubSub` de mudanças; `watch` é um `Stream` da fotografia seguida dos fatos novos |
-| `Approvals` com `resolve` guardado | uma fila de `Deferred`; interromper o Turno recusa todas no finalizador |
-| `close()` | fechar o `Scope` da Conversa interrompe o Turno, as perguntas a outros Bots e o Navegador, na ordem inversa |
-| `fault` | uma falha de gravação vira um erro com nome (`Records.Failed`) que derruba a Conversa e aparece na tela |
+| `openOnce` com dois `Map` | um `Ref` com o mapa das Conversas abertas e um `Semaphore` de uma licença em volta de abrir: abrir duas vezes devolve a mesma, e um Bot que está sendo apagado (`Bot.Deleting`) não abre |
+| `running: Promise` e `execution.cancel()` | o Turno é uma fiber forkada no escopo da Conversa (`Effect.forkIn(chat.scope)`); parar é interromper essa fiber depois de gravar o motivo |
+| `accepting` encadeado à mão | um `Semaphore` de uma licença em volta de aceitar uma entrega, mais um contador de paradas (`stops`) que descobre um cancelamento ocorrido enquanto a entrega esperava a vez |
+| `watchers` e `watch()` com `Promise.withResolvers` | `Records.watch`: um `Stream` da fotografia (`reset: true`) seguida dos lotes novos, acordado pelas invalidações do `Reactivity` |
+| `Approvals` com `resolve` guardado | uma fila de `Deferred`; só a primeira pendente aparece na tela, e interromper o Turno recusa todas |
+| `close()` | fechar o `Scope` da Conversa interrompe o Turno, as perguntas a outros Bots e o relé das respostas |
+| `fault` | uma falha de gravação (`Records.Failed`) vira o `fault` da Conversa: novas entregas viram `Conversation.Broken` e o Bot aparece como `failed` |
 
-O motivo de uma interrupção (`user`, `message`, `closed`) continua gravado no Turno antes de interromper a fiber, porque é fato do Registro e não do runtime.
+O motivo de uma interrupção (`user`, `message`, `closed`) é gravado no Turno (`turns.interruptedBy`) antes de interromper a fiber, porque é fato do Registro e não do runtime. Cada Turno tem também um `Deferred` de parada que o gateway ouve, para abortar as chamadas de tool em voo.
 
-Uma pergunta a outro Bot (`ask_bot`) abre a Conversa entre bots no escopo de quem perguntou. Quando a pessoa muda o pedido, interromper o Turno interrompe a fiber da pergunta, e a resposta que chega depois só vira Turno novo se o pedido de origem ainda é o atual, como hoje.
+Uma pergunta a outro Bot (`ask_bot`) abre a Conversa entre bots, aponta o `host` dela para a de quem perguntou (as Aprovações dela sobem para quem perguntou) e carrega a corrente de Bots (`chain`, no máximo três). Com `wait: false`, a resposta volta por um relé forkado no escopo de quem perguntou, e só vira Turno novo se o pedido de origem ainda é o atual (`request`). Parar o Turno interrompe as perguntas pendentes.
 
 ## Provedores
 
 ```mermaid
 sequenceDiagram
-  participant T as Turno
+  participant T as Turno (Conversations)
+  participant G as Gateway
   participant P as Providers
   participant A as Adaptador
   participant C as CLI
-  T->>P: run(bot, janela, tools)
-  P->>A: sessão para (Conversa, modelo)
-  alt sessão viva e mesmo modelo
-    A->>C: retoma e manda só a entrega nova
+  T->>G: register(turn): URL e token
+  T->>P: turn(modelo, instruções, sessão, Passagem, texto, tools)
+  P->>A: provedor do Bot
+  alt sessão guardada, mesmo provedor e mesmo modelo
+    A->>C: retoma e manda só o que a sessão perdeu
   else sessão nova
-    A->>C: abre com prompt de sistema e a Passagem
+    A->>C: abre com as instruções e a Passagem antes da mensagem
   end
   C-->>A: eventos nativos
   A-->>T: Stream de Provider.Event
-  C->>A: chamada de tool do mimo
-  A->>T: Toolkit executa e devolve
+  C->>G: chamada de tool do mimo (Bearer)
+  G->>T: Toolkit executa com o Turno do token
 ```
 
 `Provider.Interface` é o contrato que os dois adaptadores cumprem:
 
 - `models`: o catálogo do provedor, cada modelo com nome, janela de contexto, se lê imagem e os esforços que aceita;
 - `account`: se a CLI está autenticada e em qual conta;
-- `turn(input)`: um `Stream<Provider.Event, Provider.Failed, Scope>` com texto de rascunho, chamada de tool, resultado de tool, uso de tokens e o fim. Interromper o stream interrompe o Turno no provedor;
-- `complete(input)`: uma resposta sem tools, para escrever o Resumo.
+- `turn(input)`: um `Stream<Provider.Event, Provider.Failed, Scope>`. Interromper o stream interrompe o Turno no provedor;
+- `complete(input)`: uma resposta sem tools, para escrever o Resumo;
+- `login(interaction)`: o login da conta, que fala com a tela por `Logins`.
 
-`Provider.Event` é do mimo, não do Claude nem do Codex. O Registro grava esses eventos e nunca o formato nativo de um provedor, e é isso que deixa trocar de modelo no meio da conversa.
+`Provider.Event` é do mimo, não do Claude nem do Codex: `session` (o id da sessão), `draft` (texto do modelo), `call` e `result` (uma tool, com nome puro, sem o prefixo `mcp__mimo__`) e `usage` (tokens de contexto). O Registro grava esses eventos e nunca o formato nativo de um provedor, e é isso que deixa trocar de modelo no meio da conversa.
 
-**Claude.** O adaptador usa `query()` do `@anthropic-ai/claude-agent-sdk`, que roda a CLI `claude` com o login que a pessoa já tem. As tools do mimo entram por `createSdkMcpServer`, no mesmo processo. O prompt de sistema é o do mimo, inteiro. A sessão é retomada por `resume` enquanto o modelo não muda.
+`Providers` escolhe o adaptador, lê o catálogo e responde `describe` e `initial`. O catálogo vem ao vivo de cada provedor, com um `Cache` de 10 minutos para o que deu certo e de 30 segundos para o que falhou; quando o provedor não responde em 30 segundos, vale o último catálogo guardado em `model_catalogs`, e a falha aparece como um problema do provedor. Um Bot novo nasce com `MIMO_MODEL` (`provedor/modelo`) e `MIMO_EFFORT`, quando definidos, ou com o primeiro modelo do primeiro provedor conectado.
 
-**Codex.** O adaptador abre `codex app-server` como processo filho, fala JSON-RPC por stdio e usa `thread/start` com `baseInstructions` e `dynamicTools` para as tools do mimo. A Passagem entra por `thread/inject_items`. O cliente do protocolo vem do pacote `effect-codex-app-server` do t3code, que é MIT; ele entra em `packages/codex-app-server` com o aviso de licença.
+**Claude.** `claude.ts` chama `query()` do `@anthropic-ai/claude-agent-sdk`, que roda a CLI `claude` com o login que a pessoa já tem. Cada Turno abre um `Query` num escopo e o fecha ao terminar ou ser interrompido. O prompt de sistema é o do mimo, inteiro (`systemPrompt`), e o Claude não lê as configurações da pessoa (`settingSources: []`) nem usa a memória automática dele. As tools nativas habilitadas são `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch` e `WebFetch`, com `permissionMode: "bypassPermissions"`, a partir da pasta pessoal. As tools do mimo entram como um servidor MCP HTTP apontando para o gateway, com o token do Turno no cabeçalho `Authorization`. A sessão é retomada por `resume` enquanto o provedor e o modelo não mudam. O catálogo vem de `supportedModels()`, a conta de `claude auth status --json` e o login de `claude auth login --claudeai`, que devolve o link e espera o código que a pessoa cola.
 
-**Tools nativas e tools do mimo.** O que o provedor já faz bem e não é do domínio do mimo vem do provedor: o computador (bash, ler, escrever e editar arquivos) e a busca na web. O que é do domínio do mimo vem do `Toolkit`: `send_message`, Memória, `search_history`, Rotinas, `list_bots`, `set_purpose`, `ask_bot`, Gmail e `browse`. As tools nativas rodam sem pedir permissão, a partir da pasta pessoal, como o computador roda hoje. A Aprovação continua só no `send_email`, dentro do `Toolkit`.
+**Codex.** `codex.ts` abre `codex app-server` como processo filho, atrás de um `RcRef` com dez minutos de ociosidade, e fala JSON-RPC por stdio pelo cliente de `@mimo/codex-app-server`. O app-server do mimo roda com um `CODEX_HOME` próprio dentro da Casa (`<Casa>/codex`), onde o mimo escreve um `config.toml` que desliga os recursos que não fazem parte do mimo (navegador, computer use, memórias, plugins, multiagente e geração de imagem). Ele entra na conta da pessoa com os tokens de `~/.codex/auth.json` (`account/login/start` com `chatgptAuthTokens`); quando o app-server pede renovação, o mimo abre outro `codex app-server` sobre o `CODEX_HOME` da pessoa, deixa a CLI renovar e devolve os tokens novos. Cada Turno usa `thread/start` ou `thread/resume` com `baseInstructions` (o prompt do mimo), `approvalPolicy: "never"`, `sandbox: "danger-full-access"` e o gateway declarado em `config.mcp_servers`, também com o token do Turno em `http_headers`. O que é nativo do Codex (`commandExecution`, `fileChange`, `webSearch`) aparece como as tools `bash`, `edit` e `web_search`. Interromper o stream manda `turn/interrupt`.
 
-**A Passagem.** Quando o mimo abre uma sessão nova (primeiro Turno, troca de modelo, sessão perdida ou depois de um Resumo), ele transforma a Janela em texto: o Resumo mais novo e os Turnos seguintes, com as entregas, as Falas e as tools resumidas, dentro de um limite de tokens. É a mesma ideia do `ContextHandoffService` do t3code. O Claude recebe a Passagem no começo da primeira mensagem; o Codex, por `thread/inject_items`.
+**O gateway.** `gateway.ts` sobe um `McpServer` sobre HTTP em `127.0.0.1`, numa porta efêmera, com as 21 tools de `Toolkit.Tools`. Cada Turno chama `Gateway.register`, que gera um token aleatório de 32 bytes, guarda o Turno nele e o solta quando o escopo do Turno fecha. O middleware de autenticação lê o `Bearer`, entrega o `Toolkit.Turn` do token aos handlers e corre contra o `Deferred` de parada do Turno. Um token que já não vale responde que o Turno terminou, e uma chamada em voo quando o Turno é interrompido falha na hora.
 
-**A Compactação.** Continua do mimo. Quando o uso de tokens que o provedor informa passa de 80% da janela do modelo, o mimo pede o Resumo por `complete`, grava no Registro e descarta a sessão do provedor. O Turno seguinte abre outra com a Passagem. O mimo compacta antes que o provedor chegue ao limite dele.
+**Tools nativas e tools do mimo.** O que o provedor já faz bem e não é do domínio do mimo vem do provedor: o computador (shell, ler, escrever e editar arquivos) e a busca na web. O que é do domínio do mimo vem do `Toolkit`: `send_message`, `current_time`, Memória (`save_memory`, `remove_memory`), `search_history` e `read_history`, Rotinas (`create_routine`, `list_routines`, `update_routine`, `delete_routine`), `list_bots`, `set_purpose`, `ask_bot`, Gmail (`list_accounts`, `connect_gmail`, `disconnect_gmail`, `list_unread`, `read_thread`, `create_draft`, `send_email`) e `browse`. As tools nativas rodam sem pedir permissão, a partir da pasta pessoal, como o computador sempre rodou. A Aprovação continua só no `send_email`, dentro do `Toolkit`.
 
-**Fala e fim do Turno.** `send_message` com `done: true` grava a Fala e marca o Turno para terminar. O adaptador encerra o Turno no provedor depois que essa tool responde. Se o provedor terminar sem uma Fala final, o Turno falha com o aviso de hoje.
+**A Passagem.** Quando o mimo abre uma sessão nova (primeiro Turno, troca de provedor ou de modelo, sessão perdida ou depois de um Resumo), ele transforma a Janela em texto com `Passage.render`: o Resumo mais novo e os Turnos seguintes, com as entregas, as Falas e as tools resumidas e cortadas (600 caracteres a chamada, 1.500 o resultado). Nos dois provedores a Passagem vai na frente da primeira mensagem da sessão nova, sob o título "A conversa até aqui". Quando o mimo retoma uma sessão que perdeu o que aconteceu depois do último Turno (uma Rotina, uma resposta de outro Bot), o texto "Enquanto isso" leva só o que passou de `covered` na frente da mensagem. Se retomar a sessão falha antes de o provedor dizer qualquer coisa, o mimo descarta a sessão e abre uma nova com a Passagem.
+
+**A sessão do provedor.** Ao fim de cada Turno o mimo guarda em `provider_sessions` o id da sessão, o provedor, o modelo e `covered`, a última linha da transcrição que a sessão já viu. É cache: sem ela, tudo continua no Registro. Uma falha do provedor descarta a sessão.
+
+**A Compactação.** Continua do mimo. Antes de cada Turno, quando o maior entre o tamanho estimado da Janela com o prompt e o último uso de tokens que o provedor informou passa de 80% da janela do modelo (`Passage.COMPACT_AT`), o mimo corta o Registro de modo a guardar um quarto do espaço que sobra depois do prompt, pede o Resumo por `complete` e grava a Compactação, descartando a sessão do provedor na mesma transação. O Turno seguinte abre outra com a Passagem. Um Resumo que ficou maior que o trecho que ele substitui, ou uma falha do provedor, vira um aviso na conversa e o Turno segue. Um prompt de sistema que passa de metade da janela também vira aviso.
+
+**Fala e fim do Turno.** `send_message` grava a Fala e, com `done: true`, marca o Turno como terminado: o texto que o modelo escrever depois disso é descartado. O mimo não corta a CLI; quem encerra é o próprio provedor, quando o modelo para depois da tool. Se o provedor termina sem uma Fala final mas com texto depois da última tool, esse texto vira a Fala final do Turno; se não há nem texto, o Turno falha com "O bot terminou sem enviar uma resposta final".
 
 ## O Registro
 
-As tabelas do Registro continuam: o que a tela mostra (`records`), as entregas, as Falas, os Turnos e as Compactações. Muda o formato da transcrição técnica: a tabela `messages` deixa de guardar o `AgentMessage` do Pi e passa a guardar `Transcript.Item`, um `Schema.Union` do mimo:
+As tabelas do Registro continuam: o que a tela mostra (`records`), as entregas, as Falas, os Turnos e as Compactações. Muda o formato da transcrição técnica: a tabela `messages` deixou de guardar o `AgentMessage` do Pi e guarda `Transcript.Item`, um `Schema.Union` do mimo:
 
 | `kind` | O que guarda |
 | --- | --- |
 | `entry` | a entrega (pessoa, pergunta, resposta, Rotina, Resumo), com as marcas de hoje |
-| `draft` | o texto do modelo fora de `send_message`; não aparece na tela, mas entra na Passagem |
-| `call` | uma chamada de tool: id, nome e entrada |
-| `result` | o resultado de uma chamada: id, saída e se falhou |
+| `assistant` | o que o modelo fez numa passada: o texto de rascunho que veio antes, as chamadas de tool (id, nome e entrada) e `cut`, que diz se a resposta foi cortada |
+| `result` | o resultado de uma chamada: id da chamada, nome, saída e se falhou |
 
-O banco que já está em `~/.mimo` é um contrato. Uma migração converte as linhas de `AgentMessage` em `Transcript.Item`, e as linhas que ela não entende ficam como `entry` com o texto que tiverem, sem apagar nada. As migrações passam do Drizzle para o `Migrator` do `effect/sql`. A primeira migração do `Migrator` reconhece um banco que já veio do Drizzle e não recria nada que já existe.
+O texto que o modelo escreve fora de `send_message` não aparece na tela, mas fica no item `assistant` e entra na Passagem.
 
-## A ponte com a tela
+O banco que já está em `~/.mimo` é um contrato. As migrações passam pelo `Migrator` do `effect/sql`, que guarda o que já rodou em `effect_sql_migrations`:
 
-O `RpcGroup` em `packages/contracts` define cada chamada com `Schema` de entrada, saída e erro. Os `watch` de hoje (conversa, logins, Navegador, janela maximizada) viram RPCs de `Stream`. O transporte é uma `MessagePort` por janela, aberta pelo preload como hoje. Como `MessagePort` copia por clone estruturado, o protocolo usa o RPC sem serialização, igual ao protocolo de workers do Effect.
+1. `1_baseline` cria o schema num banco novo e, num banco que veio do Drizzle (reconhecido pela tabela `bots`), só completa o que faltava (`interruptedBy`, `model_catalogs`, `bots.purpose`), sem recriar nada;
+2. `2_transcript` converte cada linha de `AgentMessage` em `Transcript.Item` e deixa como `entry`, com o texto que tiverem, as que não entende; tira o prefixo `[resumo]` dos Resumos; troca o provedor `openai-codex` por `codex`, o esforço `off` por `none` e a coluna `bots.reasoning` por `bots.effort`; e esvazia `model_catalogs`, que se refaz ao vivo;
+3. `3_provider_sessions` cria `provider_sessions`.
 
-Um erro com nome do agente chega à tela com o mesmo nome. A tela decide o que mostrar por `_tag`, e não lendo a mensagem.
+Nada do que a pessoa escreveu é apagado.
 
 ## A tela em effect/ui
 
-Cada parte da tela vira um componente com `Schema` de props, Model, mensagens e eventos, e `init`, `update` e `view` puros. O que fala com o processo principal é `Command` ou query sobre o `RpcClient`.
+Cada parte da tela é um componente com `Schema` de props, Model, mensagens e eventos, e `init`, `update` e `view` puros. O que fala com o processo principal é uma query, um stream ou um command sobre o `RpcClient`, declarados em `renderer/api.ts`.
 
-| Hoje (React) | Em effect/ui |
-| --- | --- |
-| `app.tsx` | `App`, que monta a Barra de bots, a conversa e Sobre o bot |
-| `bar.tsx`, `bots.ts`, `avatar.tsx`, `face.ts` | `Bar`; o rosto continua desenhado por `face.ts` |
-| `conversation.ts`, `transcript.tsx`, `prose.tsx` | `Transcript`, com stream query sobre o `watch` e `Markdown` do `effect/ui/html` |
-| `composer.tsx` | `Composer`, com a Imagem colada por `HtmlFiles` |
-| `about.tsx`, `info.tsx`, `preview.tsx` | `About`, com o `Combobox` do kit no Modelo do Bot |
-| `settings.tsx`, `accounts.tsx`, `logins.ts` | `Settings`, com o `Dialog` do kit |
-| `browsing.tsx` | `BrowsingCard` |
-| `components/ui/*` (shadcn sobre base-ui) | componentes do `effect/ui/kit` com as mesmas classes do Tailwind |
+O visual não mudou: o Tailwind e o `styles.css` continuam, e cada componente novo usa as classes do que substituiu. Os componentes do `effect/ui/kit` e os primitivos próprios (`renderer/ui.ts`) ocupam o lugar do shadcn.
 
-O visual não muda: o Tailwind e o `styles.css` continuam, e cada componente novo usa as classes do componente que substitui.
+## O que mudou do plano
+
+1. **A Passagem é texto nos dois provedores.** O plano mandava a do Codex por `thread/inject_items`. O código manda a Passagem na frente da primeira mensagem nos dois: um caminho só, que não depende de um método experimental do protocolo.
+2. **A busca na web é a do provedor.** Não há service `WebSearch`, `HttpClient` para a Exa nem `EXA_API_KEY`.
+3. **As tools do mimo chegam por um gateway MCP local.** O plano previa `createSdkMcpServer` no Claude e `dynamicTools` no Codex. Um servidor MCP HTTP em `127.0.0.1` atende os dois com as mesmas 21 tools e a mesma autenticação por Turno.
+4. **O transporte é um socket sobre `MessagePort`, com JSON.** O plano falava de RPC sem serialização, como no protocolo de workers. O código usa `RpcServer.layerProtocolSocketServer` e `RpcSerialization.layerJson`, com a `MessagePort` no papel de `WebSocket`, e as portas passam pelo preload e por um `ipcMain`.
+5. **A janela carrega depois do servidor.** A tela só começa a carregar quando o `RpcServer` já está escutando.
+6. **`Transcript.Item` tem três variantes, não quatro.** A chamada de tool mora dentro do item `assistant`, e o rascunho é o texto desse mesmo item. Não existem `draft` nem `call` soltos.
+7. **A Conversa usa `Ref`, `Semaphore`, `Scope.fork` e `Deferred`, e não `LayerMap`, `FiberHandle` nem `PubSub`.** O `watch` acorda pelo `Reactivity`, que também alimenta a lista de Bots.
+8. **O catálogo de modelos é vivo.** Em vez de uma tabela pura, cada provedor lista os modelos pelos próprios meios, e o mimo guarda o último resultado.
+9. **O Codex roda com um `CODEX_HOME` próprio.** O plano não dizia isso: é o que permite desligar os recursos que o mimo não usa sem mexer na configuração da pessoa, que entra só pelos tokens.
+10. **O texto final sem `send_message` vira a Fala final.** O plano mandava falhar o Turno.
+11. **A sessão do provedor guarda `covered`.** Isso permite retomar uma sessão e mandar só o que ela perdeu, em vez de descartá-la.
 
 ## Etapas
 
-Cada etapa é uma branch sobre a anterior, com `bun run check` passando no fim. O mimo inteiro roda e é verificado na última.
+O trabalho foi feito em etapas, uma por commit da branch `effect/migracao`.
 
-1. **Fundação.** Effect 4, `@effect/tsgo` com as regras do arbor, `CODE_STANDARDS.md` e o lint que proíbe o índice `"effect"`. O lint que proíbe zod, Drizzle e o oRPC entra quando o último uso de cada um sai.
-2. **Dados.** `Database`, `Migrator`, `Transcript.Item` e a migração do banco que existe; `Bots`, `Records`, `Memory`, `Routines`, `Images`, `Rules` e `Actions` como services.
-3. **Provedores.** `packages/codex-app-server`, os adaptadores do Claude e do Codex, o catálogo e as contas. O Pi sai.
-4. **Agente.** `Toolkit`, `Approvals`, `Browser`, `Gmail`, `WebSearch`, `Logins` e a Conversa como recurso. `AgentLayer`.
-5. **Ponte.** `packages/contracts`, o `RpcGroup`, o protocolo sobre `MessagePort` e o processo principal em `ManagedRuntime`. O oRPC sai.
-6. **Tela.** A tela inteira em `effect/ui`. O React sai. Verificação de ponta a ponta com a skill `verify-mimo`.
+1. **Fundação.** Effect 4, `@effect/tsgo` com as regras do arbor, `CODE_STANDARDS.md`, este documento como plano e o lint que proíbe o índice `"effect"`.
+2. **Dados e provedores.** `Database`, `Migrator`, `Transcript.Item` e a migração do banco que existe; `Bots`, `Records`, `Memory`, `Routines`, `Images`, `Rules` e `Actions` como services; `packages/contracts`; `packages/codex-app-server`; os adaptadores do Claude e do Codex.
+3. **Agente.** `Toolkit` e `Gateway`, `Approvals`, `Browser`, `Gmail`, `Logins`, `Providers`, a Conversa como recurso, o `Dispatcher` e `Agent.layer`.
+4. **Ponte e processo principal.** O `RpcGroup` servido sobre `MessagePort`, o Electron em Effect (`Window`, `Page`, `Pictures`, `Server`) e a saída do agente antigo: Pi, Drizzle, better-sqlite3, zod, oRPC e as dependências do React saem dos `package.json`.
+5. **Tela.** A tela inteira em `effect/ui`, com os módulos, os contratos e as primitivas de visão compartilhadas. O lint passa a proibir importar o que saiu, e o `verify-mimo` passa a dirigir o app headless.
 
 ## O que fica para depois
 
