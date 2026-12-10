@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Transcript from "./transcript.ts";
 
 export const SPEAK = "send_message";
-export const ASK = "ask_bot";
+const ASK = "ask_bot";
 
 const Warning = Schema.fromJsonString(Schema.Struct({ warning: Schema.NonEmptyString }));
 const Asked = Schema.Struct({ bot: Schema.String, prompt: Schema.String });
@@ -15,7 +15,7 @@ const decodeAsked = Schema.decodeUnknownOption(Asked);
 const decodeAnswered = Schema.decodeUnknownOption(Answered);
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 
-export function warningOf(output: string): Option.Option<string> {
+function warningOf(output: string): Option.Option<string> {
 	return Option.map(decodeWarning(output), (parsed) => parsed.warning);
 }
 

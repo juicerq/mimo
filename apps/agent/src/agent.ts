@@ -63,4 +63,3 @@ const core = Conversations.layer.pipe(Layer.provideMerge(tools));
 
 export const layer = Layer.mergeAll(Api.layer, Dispatcher.layer).pipe(Layer.provideMerge(core));
 
-export const headless = layer.pipe(Layer.provide(Browser.unavailable));

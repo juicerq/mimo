@@ -17,7 +17,7 @@ import * as Providers from "./providers.ts";
 const CANCELLED = "Login cancelado.";
 const DECLINED = "Você não conectou a conta agora.";
 
-export class Refused extends Schema.TaggedError<Refused>()("Logins.Refused", {
+class Refused extends Schema.TaggedError<Refused>()("Logins.Refused", {
 	reason: Schema.String,
 }) {
 	override get message(): string {
@@ -25,7 +25,7 @@ export class Refused extends Schema.TaggedError<Refused>()("Logins.Refused", {
 	}
 }
 
-export class Failed extends Schema.TaggedError<Failed>()("Logins.Failed", {
+class Failed extends Schema.TaggedError<Failed>()("Logins.Failed", {
 	reason: Schema.String,
 }) {
 	override get message(): string {

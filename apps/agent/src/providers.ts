@@ -21,7 +21,7 @@ const LIVE_TIMEOUT = Duration.seconds(30);
 
 const Stored = Schema.fromJsonString(Schema.Array(Model.Option));
 
-export class Unavailable extends Schema.TaggedError<Unavailable>()("Providers.Unavailable", {
+class Unavailable extends Schema.TaggedError<Unavailable>()("Providers.Unavailable", {
 	reason: Schema.String,
 }) {
 	override get message(): string {

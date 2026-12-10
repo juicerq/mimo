@@ -55,7 +55,7 @@ function truncate(text: string, max: number): string {
 	return `${text.slice(0, max)}\n[... truncado em ${max} caracteres]`;
 }
 
-export function htmlToText(html: string): string {
+function htmlToText(html: string): string {
 	return html
 		.replaceAll(/<(script|style)\b[\s\S]*?<\/\1>/giu, " ")
 		.replaceAll(/<br\s*\/?>/giu, "\n")

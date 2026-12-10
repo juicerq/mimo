@@ -64,7 +64,7 @@ const Draft = Schema.Struct({
 	message: Schema.optionalKey(Schema.Struct({ id: Schema.String, threadId: Schema.optionalKey(Schema.String) })),
 });
 
-export class Failed extends Schema.TaggedError<Failed>()("Gmail.Failed", {
+class Failed extends Schema.TaggedError<Failed>()("Gmail.Failed", {
 	reason: Schema.String,
 }) {
 	override get message(): string {
@@ -72,7 +72,7 @@ export class Failed extends Schema.TaggedError<Failed>()("Gmail.Failed", {
 	}
 }
 
-export interface Unread {
+interface Unread {
 	readonly account: string;
 	readonly estimatedTotal: number | null;
 	readonly emails: readonly {
@@ -85,7 +85,7 @@ export interface Unread {
 	}[];
 }
 
-export interface Conversation {
+interface Conversation {
 	readonly account: string;
 	readonly threadId: string;
 	readonly subject: string | null;
@@ -99,7 +99,7 @@ export interface Conversation {
 	readonly omittedMessages: number;
 }
 
-export interface Letter {
+interface Letter {
 	readonly threadId?: string | undefined;
 	readonly to?: string | undefined;
 	readonly cc?: string | undefined;
@@ -107,7 +107,7 @@ export interface Letter {
 	readonly body: string;
 }
 
-export interface Drafted {
+interface Drafted {
 	readonly account: string;
 	readonly draftId: string;
 	readonly threadId: string | null;
@@ -115,7 +115,7 @@ export interface Drafted {
 	readonly subject: string;
 }
 
-export interface Sent {
+interface Sent {
 	readonly account: string;
 	readonly messageId: string;
 	readonly threadId: string | null;
@@ -123,7 +123,7 @@ export interface Sent {
 	readonly subject: string;
 }
 
-export interface Interaction {
+interface Interaction {
 	readonly emit: (event: Login.Event) => Effect.Effect<void>;
 	readonly ask: (prompt: Login.Prompt) => Effect.Effect<string>;
 }

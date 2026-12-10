@@ -25,7 +25,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
 	webp: "image/webp",
 };
 
-export class Refused extends Schema.TaggedError<Refused>()("Images.Refused", {
+class Refused extends Schema.TaggedError<Refused>()("Images.Refused", {
 	reason: Schema.String,
 }) {
 	override get message(): string {

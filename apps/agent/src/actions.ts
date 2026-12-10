@@ -14,7 +14,7 @@ export interface Action {
 	readonly detail?: Readonly<Record<string, string>>;
 }
 
-export type Outcome = { readonly result: "ok" } | { readonly result: "failed"; readonly error: string };
+type Outcome = { readonly result: "ok" } | { readonly result: "failed"; readonly error: string };
 
 const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 

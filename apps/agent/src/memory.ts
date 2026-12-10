@@ -8,12 +8,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 const MAX_ENTRY_CHARACTERS = 2_000;
 const MAX_MEMORY_CHARACTERS = 4_000;
 
-export interface Entry {
+interface Entry {
 	readonly index: number;
 	readonly text: string;
 }
 
-export class Refused extends Schema.TaggedError<Refused>()("Memory.Refused", {
+class Refused extends Schema.TaggedError<Refused>()("Memory.Refused", {
 	reason: Schema.String,
 }) {
 	override get message(): string {
@@ -21,7 +21,7 @@ export class Refused extends Schema.TaggedError<Refused>()("Memory.Refused", {
 	}
 }
 
-export function recalled(entries: readonly Entry[]): string {
+function recalled(entries: readonly Entry[]): string {
 	if (entries.length === 0) {
 		return "# Memórias\n\nNenhuma memória salva.";
 	}

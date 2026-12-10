@@ -9,12 +9,12 @@ export const Entry = Schema.Union([
 ]);
 export type Entry = typeof Entry.Type;
 
-export const Call = Schema.Struct({
+const Call = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	input: Schema.Unknown,
 });
-export type Call = typeof Call.Type;
+type Call = typeof Call.Type;
 
 export const schema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("entry"), text: Schema.String, at: Schema.Number }),
@@ -38,8 +38,6 @@ const IMAGE_MARK = /^\[imagem: (?<name>[a-f0-9]{16}\.[a-z]{3,4})\]\n/u;
 const PEER_MARKS = { ask: "pergunta", answer: "resposta", failure: "erro" } as const;
 const CUT = "Interrompido: o mimo fechou antes desta ação terminar, então ela pode ou não ter acontecido.";
 
-export const SEAL_WARNING = CUT;
-
 export function isImageName(name: string): boolean {
 	return IMAGE_MARK.test(`[imagem: ${name}]\n`);
 }
@@ -51,7 +49,7 @@ export function markImages(names: readonly string[], text: string): string {
 	return [...names.map((name) => `[imagem: ${name}]`), text].join("\n");
 }
 
-export function splitImages(text: string): { names: readonly string[]; text: string } {
+function splitImages(text: string): { names: readonly string[]; text: string } {
 	const names: string[] = [];
 	let rest = text;
 	let mark = IMAGE_MARK.exec(rest);

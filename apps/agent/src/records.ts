@@ -21,12 +21,12 @@ export class Failed extends Schema.TaggedError<Failed>()("Records.Failed", {
 	cause: Schema.Defect(),
 }) {}
 
-export class Refused extends Schema.TaggedError<Refused>()("Records.Refused", {
+class Refused extends Schema.TaggedError<Refused>()("Records.Refused", {
 	reason: Schema.String,
 }) {}
 
-export const Status = Schema.Literals(["running", "stopping", "finished", "failed", "interrupted"]);
-export type Status = typeof Status.Type;
+const Status = Schema.Literals(["running", "stopping", "finished", "failed", "interrupted"]);
+type Status = typeof Status.Type;
 
 export const Turn = Schema.Struct({
 	seq: Schema.Number,
@@ -47,18 +47,18 @@ export const Session = Schema.Struct({
 });
 export type Session = typeof Session.Type;
 
-export interface Speech {
+interface Speech {
 	readonly id: string;
 	readonly text: string;
 	readonly done: boolean;
 }
 
-export interface Window {
+interface Window {
 	readonly summary: Option.Option<string>;
 	readonly rows: readonly Transcript.Row[];
 }
 
-export interface Outcome {
+interface Outcome {
 	readonly failure: string | null;
 	readonly text: string;
 }

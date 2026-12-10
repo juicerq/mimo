@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-export const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
+const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
 export const Key = Schema.Literals(KEYS);
 export type Key = typeof Key.Type;
 
@@ -20,13 +20,13 @@ export type Direction = typeof Direction.Type;
 const SAME_PAGE = "A página continua igual ao último look.";
 const NO_PAGE = "Nenhuma página aberta. Use open com uma url antes.";
 
-export interface Page {
+interface Page {
 	readonly url: string;
 	readonly title: string;
 	readonly snapshot: string;
 }
 
-export interface Shot {
+interface Shot {
 	readonly url: string;
 	readonly title: string;
 	readonly photo: string | null;
@@ -56,10 +56,6 @@ export class Views extends Context.Service<Views, {
 	readonly make: Effect.Effect<View, Failed>;
 }>()("Browser.Views") {}
 
-export const unavailable = Layer.succeed(Views, Views.of({
-	make: Effect.fail(new Failed({ reason: "O navegador não está disponível aqui." })),
-}));
-
 export type Action =
 	| { readonly action: "open"; readonly url: string }
 	| { readonly action: "look" }
@@ -70,7 +66,7 @@ export type Action =
 	| { readonly action: "handoff"; readonly reason: string }
 	| { readonly action: "close" };
 
-export type Result = Page | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
+type Result = Page | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
 
 interface Session {
 	readonly view: View;

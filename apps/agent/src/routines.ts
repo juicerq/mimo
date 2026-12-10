@@ -25,21 +25,21 @@ export interface Routine {
 	readonly enabled: boolean;
 }
 
-export interface Draft {
+interface Draft {
 	readonly name: string;
 	readonly prompt: string;
 	readonly everyMinutes: number;
 	readonly startInMinutes: number;
 }
 
-export interface Patch {
+interface Patch {
 	readonly name?: string;
 	readonly prompt?: string;
 	readonly everyMinutes?: number;
 	readonly enabled?: boolean;
 }
 
-export class Missing extends Schema.TaggedError<Missing>()("Routines.Missing", {
+class Missing extends Schema.TaggedError<Missing>()("Routines.Missing", {
 	routine: Schema.String,
 }) {
 	override get message(): string {
@@ -47,7 +47,7 @@ export class Missing extends Schema.TaggedError<Missing>()("Routines.Missing", {
 	}
 }
 
-export class Taken extends Schema.TaggedError<Taken>()("Routines.Taken", {
+class Taken extends Schema.TaggedError<Taken>()("Routines.Taken", {
 	routine: Schema.String,
 }) {
 	override get message(): string {
@@ -60,11 +60,11 @@ export function view(routine: Routine) {
 	return { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled };
 }
 
-export function later(now: DateTime.Utc, minutes: number): string {
+function later(now: DateTime.Utc, minutes: number): string {
 	return DateTime.formatIso(DateTime.add(now, { minutes }));
 }
 
-export function isDue(routine: Routine, now: DateTime.Utc): boolean {
+function isDue(routine: Routine, now: DateTime.Utc): boolean {
 	return routine.enabled && DateTime.toEpochMillis(DateTime.makeUnsafe(routine.nextRunAt)) <= DateTime.toEpochMillis(now);
 }
 

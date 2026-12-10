@@ -38,12 +38,12 @@ function fromRow(row: Row): Bot.Bot {
 	};
 }
 
-export interface Draft {
+interface Draft {
 	readonly name: string;
 	readonly model: Model.Selection;
 }
 
-export interface Patch {
+interface Patch {
 	readonly model?: Model.Selection;
 	readonly purpose?: string | null;
 }
