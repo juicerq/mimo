@@ -47,6 +47,7 @@ interface Outcome {
 	readonly draft: string;
 	readonly session: Option.Option<string>;
 	readonly seen: boolean;
+	readonly acted: boolean;
 }
 
 interface Running {
@@ -176,6 +177,7 @@ const make = Effect.gen(function* () {
 		const calls = yield* Ref.make(new Map<string, string>());
 		const session = yield* Ref.make(Option.none<string>());
 		const seen = yield* Ref.make(false);
+		const acted = yield* Ref.make(false);
 
 		const handle = Effect.fnUntraced(function* (event: Provider.Event) {
 			yield* Ref.set(seen, true);
@@ -185,6 +187,7 @@ const make = Effect.gen(function* () {
 					yield* Ref.set(session, Option.some(event.id));
 					return;
 				case "draft":
+					yield* Ref.set(acted, true);
 					if (!(yield* Ref.get(finalSpeech))) {
 						yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
 					}
@@ -194,6 +197,7 @@ const make = Effect.gen(function* () {
 					yield* records.emit(chat.key, { type: "usage", contextTokens: event.contextTokens }, turnId);
 					return;
 				case "call": {
+					yield* Ref.set(acted, true);
 					const name = Provider.toolName(event.name);
 					const text = yield* Ref.getAndSet(draft, "");
 					const rowId = yield* records.assistant(chat.key, { kind: "assistant", text, calls: [{ id: event.id, name, input: event.input }], cut: false, at });
@@ -216,7 +220,7 @@ const make = Effect.gen(function* () {
 		});
 
 		const exit = yield* Stream.runForEach(stream, handle).pipe(Effect.scoped, Effect.exit);
-		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen) };
+		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted) };
 	});
 
 	const ask = Effect.fn("Conversations.ask")(function* (chat: Chat, input: Toolkit.AskInput) {
@@ -374,7 +378,8 @@ const make = Effect.gen(function* () {
 			});
 		};
 		let outcome = yield* conversation(start(resumable), chat, turnId, described, finalSpeech);
-		if (Exit.isFailure(outcome.exit) && !outcome.seen && Option.isSome(resumable)) {
+		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
+		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
 			outcome = yield* conversation(start(Option.none()), chat, turnId, described, finalSpeech);
 		}
