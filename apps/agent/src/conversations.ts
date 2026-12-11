@@ -41,6 +41,7 @@ interface Delivery {
 	readonly id: string;
 	readonly entry: Transcript.Entry;
 	readonly afterTurn?: string;
+	readonly resumes?: string;
 }
 
 interface Outcome {
@@ -474,6 +475,9 @@ const make = Effect.gen(function* () {
 			if (delivery.afterTurn !== undefined && !Option.contains(yield* Ref.get(chat.request), delivery.afterTurn)) {
 				return Option.none<string>();
 			}
+			if (delivery.resumes !== undefined && !Option.exists(yield* records.latest(chat.key), (turn) => turn.id === delivery.resumes)) {
+				return Option.none<string>();
+			}
 			const busy = Option.isSome(yield* records.active(chat.key));
 			if ((delivery.entry.kind === "routine" || delivery.entry.kind === "answer" || delivery.entry.kind === "external" || delivery.entry.kind === "resume") && busy) {
 				return Option.none<string>();
@@ -678,10 +682,7 @@ const make = Effect.gen(function* () {
 
 	const resume = Effect.fn("Conversations.resume")(function* (cut: Records.Cut) {
 		const chat = yield* main(cut.botId);
-		if (!Option.exists(yield* records.latest(chat.key).pipe(Effect.mapError(broken)), (turn) => turn.id === cut.turnId)) {
-			return;
-		}
-		yield* submit(chat, { id: `resume:${cut.turnId}`, entry: { kind: "resume", images: Transcript.entryImages(cut.entry) } });
+		yield* submit(chat, { id: `resume:${cut.turnId}`, entry: { kind: "resume", images: Transcript.entryImages(cut.entry) }, resumes: cut.turnId });
 	}, (effect, cut) => effect.pipe(
 		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error).pipe(Effect.annotateLogs({ botId: cut.botId }))),
 	));

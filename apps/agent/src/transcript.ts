@@ -1,4 +1,5 @@
 import * as Conversation from "@mimo/contracts/conversation";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const Entry = Schema.Union([
@@ -8,7 +9,7 @@ export const Entry = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
-	Schema.Struct({ kind: Schema.Literal("resume"), images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("resume"), images: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
 ]);
 export type Entry = typeof Entry.Type;
 

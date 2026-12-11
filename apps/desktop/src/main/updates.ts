@@ -15,7 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as PlatformError from "effect/PlatformError";
 import { app } from "electron";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 class Failed extends Schema.TaggedError<Failed>()("Updates.Failed", {
 	step: Schema.String,
@@ -43,7 +43,7 @@ const decodeCount = Schema.decodeUnknownEffect(Schema.NumberFromString.check(Sch
 
 const inside = (root: string, path: string): boolean => {
 	const rest = relative(root, path);
-	return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+	return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
 };
 
 const shown = (state: State): Update.Update => {
@@ -82,32 +82,32 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 	const git = (cwd: string, ...args: readonly string[]) => run(cwd, "git", args);
 
 	const installed = (root: string) => Effect.gen(function* () {
-		if (inside(root, home.data())) {
+		if ([root, `${root}.next`, `${root}.prev`].some((dir) => inside(dir, home.data()))) {
 			return false;
 		}
-		return (yield* git(root, "symbolic-ref", "--short", "HEAD")) === BRANCH && (yield* git(root, "status", "--porcelain", "--untracked-files=no")) === "";
+		return (yield* git(root, "rev-parse", "--abbrev-ref", "HEAD")) === BRANCH && (yield* git(root, "status", "--porcelain", "--untracked-files=no")) === "";
 	});
 
 	const prepare = (root: string, next: string) => Effect.gen(function* () {
 		if (!(yield* installed(root))) {
-			return;
+			return yield* SubscriptionRef.set(state, { kind: "current" });
 		}
 		yield* git(root, "fetch", "--quiet", "origin", BRANCH);
 		const head = yield* git(root, "rev-parse", "HEAD");
 		const target = yield* git(root, "rev-parse", UPSTREAM);
 		const current = yield* SubscriptionRef.get(state);
-		if (head === target || (current.kind === "ready" && current.from === head && current.to === target)) {
-			return;
-		}
-		if ((yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
+		if (current.kind === "ready" && current.from === head && current.to === target) {
 			return;
 		}
 		yield* SubscriptionRef.set(state, { kind: "current" });
+		if (head === target || (yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
+			return;
+		}
 		yield* fs.remove(next, { recursive: true, force: true });
 		yield* fs.makeDirectory(next, { recursive: true });
 		yield* git(next, "init", "--quiet");
-		yield* git(next, "fetch", "--quiet", root, `refs/remotes/${UPSTREAM}:refs/heads/${BRANCH}`);
-		yield* git(next, "checkout", "--quiet", BRANCH);
+		yield* git(next, "fetch", "--quiet", root, `refs/remotes/${UPSTREAM}`);
+		yield* git(next, "checkout", "--quiet", "-B", BRANCH, "FETCH_HEAD");
 		if ((yield* git(next, "rev-parse", "HEAD")) !== target) {
 			return yield* new Failed({ step: "fetch", output: `${UPSTREAM} mudou durante a preparação` });
 		}
