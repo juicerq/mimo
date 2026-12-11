@@ -100,6 +100,7 @@ interface External {
 
 export interface Interface {
 	readonly watch: (chat: Conversation.Chat) => Stream.Stream<Conversation.Batch, Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly earlier: (chat: Conversation.Chat, range: Records.Range) => Effect.Effect<Conversation.Page, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly preparing: (chat: Conversation.Chat) => Stream.Stream<Conversation.Preparing, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly send: (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly answer: (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
@@ -673,6 +674,11 @@ const make = Effect.gen(function* () {
 		Effect.map((opened) => records.watch(opened.key).pipe(Stream.mapError(broken))),
 	));
 
+	const earlier = Effect.fn("Conversations.earlier")(function* (chat: Conversation.Chat, range: Records.Range) {
+		const opened = yield* open(chat);
+		return yield* records.earlier(opened.key, range).pipe(Effect.mapError(broken));
+	});
+
 	const preparing = (chat: Conversation.Chat) => Stream.unwrap(open(chat).pipe(
 		Effect.map((opened) => SubscriptionRef.changes(opened.preparing).pipe(
 			Stream.map(Option.match({ onNone: () => null, onSome: ({ value }) => value })),
@@ -823,6 +829,7 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		watch,
+		earlier,
 		preparing,
 		send,
 		answer,

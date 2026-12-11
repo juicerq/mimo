@@ -1,4 +1,5 @@
 import * as Home from "@agent/home.ts";
+import * as Startup from "@agent/startup.ts";
 import { UpdateRpcs } from "@mimo/contracts/rpcs";
 import type * as Update from "@mimo/contracts/update";
 import * as Config from "effect/Config";
@@ -179,22 +180,28 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		});
 	})).pipe(Effect.catch((error) => Effect.logWarning("update.apply_failed", error)));
 
-	const root = Option.isSome(devServer)
-		? Option.none<string>()
-		: yield* git(import.meta.dirname, "rev-parse", "--show-toplevel").pipe(
+	const root = yield* Effect.cached(Option.isSome(devServer)
+		? Effect.succeed(Option.none<string>())
+		: git(import.meta.dirname, "rev-parse", "--show-toplevel").pipe(
 			Effect.asSome,
 			Effect.catch((error) => Effect.logInfo("update.unavailable", error).pipe(Effect.as(Option.none<string>()))),
-		);
+		));
 
-	if (Option.isSome(root)) {
-		yield* prepare(root.value, `${root.value}.next`).pipe(Effect.repeat(Schedule.spaced("5 minutes")), Effect.delay("30 seconds"), Effect.forkScoped);
-	} else {
-		yield* SubscriptionRef.set(state, { kind: "unavailable" });
-	}
+	const startup = yield* Startup.Service;
+
+	yield* startup.after(root, { stagger: "800 millis" }).pipe(
+		Effect.flatMap(Option.match({
+			onNone: () => SubscriptionRef.set(state, { kind: "unavailable" }),
+			onSome: (found) => prepare(found, `${found}.next`).pipe(Effect.repeat(Schedule.spaced("5 minutes")), Effect.delay("30 seconds"), Effect.asVoid),
+		})),
+		Effect.forkScoped,
+	);
+
+	const withRoot = (use: (found: string) => Effect.Effect<void>) => root.pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: use })));
 
 	return UpdateRpcs.of({
 		"Update.watch": () => SubscriptionRef.changes(state).pipe(Stream.map(shown)),
-		"Update.check": () => Option.match(root, { onNone: () => Effect.void, onSome: (found) => check(found, `${found}.next`) }),
-		"Update.apply": () => Option.match(root, { onNone: () => Effect.void, onSome: (found) => apply(found, `${found}.next`) }),
+		"Update.check": () => withRoot((found) => check(found, `${found}.next`)),
+		"Update.apply": () => withRoot((found) => apply(found, `${found}.next`)),
 	});
 }));

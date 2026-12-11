@@ -27,6 +27,7 @@ export class SetPurpose extends UiRpc.CommandService<SetPurpose>()("mimo/SetPurp
 	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
 }) {}
 
+export class Earlier extends UiRpc.CommandService<Earlier>()("mimo/Earlier", { ...target, tag: "Conversation.earlier" }) {}
 export class Send extends UiRpc.CommandService<Send>()("mimo/Send", { ...target, tag: "Conversation.send" }) {}
 export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...target, tag: "Conversation.answer" }) {}
 export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
@@ -63,6 +64,12 @@ export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconn
 export class Present extends UiRpc.CommandService<Present>()("mimo/Present", { ...target, tag: "Browser.present" }) {}
 export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer" }) {}
 
+export class Settle extends UiRpc.CommandService<Settle>()("mimo/Settle", {
+	...target,
+	tag: "Startup.settle",
+	invalidates: () => [Accounts, Models],
+}) {}
+
 export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
 export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {
 	...target,
@@ -98,7 +105,7 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mi
 export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
 	Memories.layer, ChangeMemory.layer, ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
-	Send.layer, Answer.layer, Cancel.layer,
+	Earlier.layer, Send.layer, Answer.layer, Cancel.layer,
 	Search.layer, Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
@@ -107,4 +114,5 @@ export const layer = Layer.mergeAll(
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer, OpenFile.layer, RevealFile.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,
+	Settle.layer,
 );

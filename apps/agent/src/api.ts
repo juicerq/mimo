@@ -19,6 +19,7 @@ import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Search from "./search.ts";
+import * as Startup from "./startup.ts";
 
 const DAY = 86_400_000;
 
@@ -36,6 +37,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const browser = yield* Browser.Service;
 	const profiles = yield* Profiles.Service;
 	const actions = yield* Actions.Service;
+	const startup = yield* Startup.Service;
 	const reactivity = yield* Reactivity.Reactivity;
 
 	const found = Effect.fn("Api.found")(function* (botId: Bot.Id) {
@@ -66,6 +68,8 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	});
 
 	return AgentRpcs.of({
+		"Startup.settle": () => startup.settle,
+
 		"Preferences.read": () => preferences.read,
 		"Preferences.save": (changes) => preferences.save(changes),
 
@@ -106,6 +110,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Bot.setPurpose": ({ botId, purpose }) => bots.update(botId, { purpose: purpose || null }),
 
 		"Conversation.watch": (chat) => conversations.watch(chat),
+		"Conversation.earlier": ({ chat, before, until }) => conversations.earlier(chat, { before, ...until !== undefined && { until } }),
 		"Conversation.preparing": (chat) => conversations.preparing(chat),
 		"Conversation.send": Effect.fn("Api.send")(function* ({ botId, id, text, images }) {
 			if (text.length === 0 && images.length === 0) {

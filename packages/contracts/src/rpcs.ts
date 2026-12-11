@@ -15,6 +15,8 @@ const BotInput = { botId: Bot.Id };
 const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
 
 export const AgentRpcs = RpcGroup.make(
+	Rpc.make("Startup.settle"),
+
 	Rpc.make("Preferences.read", { success: Preferences.schema }),
 	Rpc.make("Preferences.save", { payload: Preferences.schema }),
 
@@ -42,6 +44,11 @@ export const AgentRpcs = RpcGroup.make(
 		success: Conversation.Batch,
 		error: Schema.Union([BotErrors, Conversation.Broken]),
 		stream: true,
+	}),
+	Rpc.make("Conversation.earlier", {
+		payload: { chat: Conversation.Chat, before: Schema.Int, until: Schema.optionalKey(Schema.Int) },
+		success: Conversation.Page,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
 	}),
 	Rpc.make("Conversation.preparing", {
 		payload: Conversation.Chat,

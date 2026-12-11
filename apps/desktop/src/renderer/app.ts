@@ -50,6 +50,7 @@ const ShellModel = Schema.Struct({
 	overlaid: Schema.Boolean,
 	tight: Schema.Boolean,
 	found: Schema.NullOr(Schema.Struct({ botId: Bot.Id, seq: Schema.Number, nonce: Schema.Number })),
+	settled: Schema.Boolean,
 	seen: Schema.Record(Schema.String, Schema.Number),
 	dismissed: Schema.Record(Schema.String, Schema.Number),
 	beside: Schema.NullOr(Shown),
@@ -74,6 +75,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ToggledInfo: {},
 	ClosedInfo: {},
 	PressedEscape: {},
+	Painted: {},
 	OpenedVisual: { botId: Bot.Id, name: Schema.String, mode: Mode },
 	Followed: { botId: Bot.Id, name: Schema.String },
 	ClosedBeside: {},
@@ -153,6 +155,7 @@ const conversationView = (
 				beside: null,
 			},
 			onEmit: {
+				Painted: () => ShellMessage.Painted(),
 				OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }),
 				OpenedVisual: ({ name, mode }) => ShellMessage.OpenedVisual({ botId: thread.botId, name, mode }),
 				Followed: () => {},
@@ -176,6 +179,7 @@ const conversationView = (
 				beside: beside !== null && beside.botId === bot.id ? beside.name : null,
 			},
 			onEmit: {
+				Painted: () => ShellMessage.Painted(),
 				OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }),
 				OpenedVisual: ({ name, mode }) => ShellMessage.OpenedVisual({ botId: bot.id, name, mode }),
 				Followed: ({ name }) => ShellMessage.Followed({ botId: bot.id, name }),
@@ -186,7 +190,7 @@ const conversationView = (
 	}
 	if (bots !== null) {
 		return Welcome(h, {
-			onEmit: { Starting: () => ShellMessage.Starting(), Opened: ({ botId }) => ShellMessage.SelectedBot({ botId }) },
+			onEmit: { Painted: () => ShellMessage.Painted(), Starting: () => ShellMessage.Starting(), Opened: ({ botId }) => ShellMessage.SelectedBot({ botId }) },
 		});
 	}
 	return null;
@@ -218,6 +222,7 @@ const Shell = Html.component({
 		overlaid: false,
 		tight: false,
 		found: null,
+		settled: false,
 		seen: $.props.preferences["mimo:seen"] ?? {},
 		dismissed: $.props.preferences["mimo:dismissed"] ?? {},
 		beside: null,
@@ -273,6 +278,12 @@ const Shell = Html.component({
 			return $.set(next).run(save(next));
 		},
 		ClosedInfo: ($) => $.evolve({ overlaid: false }),
+		Painted: ($) => {
+			if ($.model.settled) {
+				return $.model;
+			}
+			return $.evolve({ settled: true }).run(Api.Settle.make().pipe(silent));
+		},
 		PressedEscape: ($) => $.evolve({ overlaid: false, full: null }),
 		OpenedVisual: ($, { botId, name, mode }) => {
 			if (mode === "full") {
@@ -358,7 +369,7 @@ const Shell = Html.component({
 			Viewer(h, {}),
 		);
 	},
-}).pipe(Component.provide(Layer.mergeAll(Api.Bots.layer, Api.SavePreferences.layer)));
+}).pipe(Component.provide(Layer.mergeAll(Api.Bots.layer, Api.SavePreferences.layer, Api.Settle.layer)));
 
 const reason = (failure: AsyncResult.Failure<unknown, { readonly message: string }>): string =>
 	Option.match(AsyncResult.error(failure), {

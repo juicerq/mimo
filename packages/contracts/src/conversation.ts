@@ -79,12 +79,23 @@ export const Recorded = Schema.Struct({
 });
 export type Recorded = typeof Recorded.Type;
 
+export const PriorAlert = Schema.Struct({ seq: Schema.Number, text: Schema.String, alert: Alert });
+export type PriorAlert = typeof PriorAlert.Type;
+
 export const Batch = Schema.Struct({
+	priorAlert: Schema.optionalKey(PriorAlert),
 	reset: Schema.Boolean,
 	cursor: Schema.Number,
+	earlier: Schema.Boolean,
 	events: Schema.Array(Recorded),
 });
 export type Batch = typeof Batch.Type;
+
+export const Page = Schema.Struct({
+	earlier: Schema.Boolean,
+	events: Schema.Array(Recorded),
+});
+export type Page = typeof Page.Type;
 
 export const Preparing = Schema.NullOr(Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("tool"), toolName: Schema.String }),

@@ -1,4 +1,4 @@
-import * as CodexClient from "@mimo/codex-app-server/client";
+import type * as CodexClient from "@mimo/codex-app-server/client";
 import * as CodexErrors from "@mimo/codex-app-server/errors";
 import type * as CodexRpc from "@mimo/codex-app-server/rpc";
 import type * as Model from "@mimo/contracts/model";
@@ -163,9 +163,9 @@ const make = Effect.gen(function* () {
 	const open = Effect.fnUntraced(function* (codexHome: Option.Option<string>) {
 		const env = Option.match(codexHome, { onNone: () => ({}), onSome: (dir) => ({ CODEX_HOME: dir }) });
 		const handle = yield* spawner.spawn(ChildProcess.make("codex", ["app-server"], { cwd: home.data(), env, extendEnv: true, forceKillAfter: "3 seconds" }));
-		const context = yield* Layer.build(CodexClient.layerChildProcess(handle));
-		const client = Context.get(context, CodexClient.CodexAppServerClient);
-		return client;
+		const { layerChildProcess, CodexAppServerClient } = yield* Effect.promise(() => import("@mimo/codex-app-server/client"));
+		const context = yield* Layer.build(layerChildProcess(handle));
+		return Context.get(context, CodexAppServerClient);
 	});
 
 	const initialize = (client: CodexClient.CodexAppServerClient["Service"]) =>

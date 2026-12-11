@@ -19,6 +19,7 @@ import { Mode } from "./visual.ts";
 import { Watch } from "./watch.ts";
 
 const ConversationEvents = UiSchema.TaggedEnum({
+	Painted: {},
 	OpenedPeer: { peer: Schema.String },
 	OpenedVisual: { name: Schema.String, mode: Mode },
 	Followed: { name: Schema.String },
@@ -29,6 +30,7 @@ const ConversationEvents = UiSchema.TaggedEnum({
 const ConversationMessage = UiSchema.TaggedEnum({
 	FailedComposer: { message: Schema.String },
 	OpenedPeer: { peer: Schema.String },
+	Painted: {},
 	OpenedVisual: { name: Schema.String, mode: Mode },
 	Followed: { name: Schema.String },
 	ChangedFeed: { focused: Schema.Boolean },
@@ -64,10 +66,11 @@ const clipped = (text: string): string => {
 	return `${text.slice(0, ALERT_LENGTH).trimEnd()}…`;
 };
 
-const alertOf = (rows: readonly Feed.Row[], dismissed: number | null): Alerting | null => {
+const alertOf = ({ rows, priorAlert }: Feed.Feed, dismissed: number | null): Alerting | null => {
 	const at = rows.findLastIndex((row) => row.kind === "reply" && row.alert !== null);
-	const row = rows[at];
-	if (row?.kind !== "reply" || row.alert === null || (dismissed !== null && row.seq <= dismissed)) {
+	const latest = rows[at];
+	const row = latest?.kind === "reply" ? latest : priorAlert;
+	if (!row?.alert || (dismissed !== null && row.seq <= dismissed)) {
 		return null;
 	}
 	const action = row.alert.action ?? null;
@@ -129,6 +132,7 @@ export const Conversation = Html.component({
 			return $.evolve({ failures: (failures) => [...failures, { at: feed.rows.length, text: message }] });
 		},
 		OpenedPeer: ($, { peer }) => $.emit(ConversationEvents.OpenedPeer({ peer })),
+		Painted: ($) => $.emit(ConversationEvents.Painted()),
 		OpenedVisual: ($, { name, mode }) => $.emit(ConversationEvents.OpenedVisual({ name, mode })),
 		Followed: ($, { name }) => $.emit(ConversationEvents.Followed({ name })),
 		ChangedFeed: ($, { focused }) => {
@@ -171,7 +175,7 @@ export const Conversation = Html.component({
 	view: (h, model) => {
 		const { botId, askedBy, name, level, note, found, dismissed, beside } = h.props;
 		const feed = feedOf(h.queries.feed);
-		const alert = askedBy === null ? alertOf(feed.rows, dismissed) : null;
+		const alert = askedBy === null ? alertOf(feed, dismissed) : null;
 		return h.div.class("flex min-h-0 flex-1 flex-col").children(
 			alert !== null && alertView(h, alert, model.acting),
 			Transcript(h, {
@@ -187,6 +191,7 @@ export const Conversation = Html.component({
 							: h.p.class("column pt-2 pb-5 text-center text-xs text-muted-foreground short:pb-2.5").children(note ?? ""),
 				},
 				onEmit: {
+					Painted: () => ConversationMessage.Painted(),
 					OpenedPeer: ({ peer }) => ConversationMessage.OpenedPeer({ peer }),
 					OpenedVisual: ({ name: page, mode }) => ConversationMessage.OpenedVisual({ name: page, mode }),
 					Followed: ({ name: page }) => ConversationMessage.Followed({ name: page }),

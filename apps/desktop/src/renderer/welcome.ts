@@ -3,20 +3,23 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
+import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Accounts } from "./accounts.ts";
 import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
 import { Attempt, Composer, FocusComposer } from "./composer.ts";
+import { Painted } from "./paint.ts";
 import { Button } from "./ui.ts";
 
 const DEFAULT_NAME = "Mimo";
 const nameOf = (draft: string) => draft.trim() || DEFAULT_NAME;
 const validName = Schema.is(Bot.Name);
 
-const Events = UiSchema.TaggedEnum({ Starting: {}, Opened: { botId: Bot.Id } });
+const Events = UiSchema.TaggedEnum({ Painted: {}, Starting: {}, Opened: { botId: Bot.Id } });
 const Message = UiSchema.TaggedEnum({
+	Painted: {},
 	FocusMessage: {},
 	Named: { name: Schema.String },
 	First: { attempt: Attempt },
@@ -55,6 +58,7 @@ export const Welcome = Html.component({
 }).make({
 	init: () => ({ name: "", sending: false, botId: null, error: null }),
 	update: {
+		Painted: ($) => $.emit(Events.Painted()),
 		FocusMessage: ($) => $.run(FocusComposer.make({})),
 		Named: ($, { name }) => $.evolve({ name, error: null }),
 		First: ($, { attempt }) => {
@@ -84,7 +88,7 @@ export const Welcome = Html.component({
 		const name = nameOf(model.name);
 		const accounts = AsyncResult.value(h.queries.accounts);
 		const connected = model.botId !== null || Option.exists(accounts, (all) => all.some((account) => account.status === "connected"));
-		return h.div.class("flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-16 text-center").children(
+		return h.div.onMount(Painted().pipe(Mount.map(() => Message.Painted()))).class("flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-16 text-center").children(
 			h.div.class("mx-auto my-auto flex w-full max-w-2xl flex-col items-center gap-5 py-6").children(
 				Avatar(h, { name, state: model.sending ? "working" : "idle", size: 88, look: "pointer" }),
 				connected

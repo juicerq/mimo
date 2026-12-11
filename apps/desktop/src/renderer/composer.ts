@@ -18,6 +18,7 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
+import { afterPaint } from "./paint.ts";
 import { Button, Icon } from "./ui.ts";
 
 export const FocusComposer = Command.make("FocusComposer", {}, () =>
@@ -298,6 +299,17 @@ const remember = (botId: Bot.Id | null, change: Change) => Remember.make({ botId
 
 const refocus = HtmlCommand.focus(Input, () => Component.noop);
 
+const FocusAfterPaint = Command.make("Composer.FocusAfterPaint", { args: { start: Schema.Number } }, ({ start }) =>
+	afterPaint.pipe(
+		Effect.andThen(Effect.sync(() => {
+			const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]');
+			input?.focus({ preventScroll: true });
+			input?.setSelectionRange(start, start);
+		})),
+		Effect.as(Component.noop),
+	),
+);
+
 export const Composer = Html.component({
 	name: "Composer",
 	props: Schema.Struct({ botId: Schema.NullOr(Bot.Id), name: Schema.String, working: Schema.Boolean }),
@@ -328,7 +340,7 @@ export const Composer = Html.component({
 				pictures: $.model.pictures.length === 0 ? saved.pictures : $.model.pictures,
 				attempt: $.model.attempt ?? saved.attempt,
 				sending: $.model.sending,
-			}).run(refocus, HtmlCommand.select(Input, () => Component.noop, { start: draft.length }));
+			}).run(FocusAfterPaint.make({ start: draft.length }));
 		},
 		Highlighted: ($, { index }) => $.evolve({ highlight: index }),
 		Mentioned: ($, { name }) => {
