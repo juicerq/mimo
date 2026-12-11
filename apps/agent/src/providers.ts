@@ -24,6 +24,8 @@ const LIVE_TIMEOUT = Duration.seconds(30);
 const ACCOUNT_TIMEOUT = Duration.seconds(10);
 const LIMITS_TIMEOUT = Duration.seconds(20);
 const LIMITS_FRESH = Duration.seconds(60);
+const PATIENCE = Duration.millis(300);
+const WARMUP_DELAY = Duration.seconds(1);
 
 const Stored = Schema.fromJsonString(Schema.Array(Model.Option));
 const decodeCatalogRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ entry: Schema.String })));
@@ -185,10 +187,23 @@ const make = Effect.gen(function* () {
 		Effect.withSpan("Providers.limits"),
 	);
 
+	const quick = Effect.fnUntraced(function* (account: Model.AccountId) {
+		const running = yield* Effect.forkDetach(Cache.get(listings, account));
+		const ready = yield* Fiber.join(running).pipe(Effect.timeoutOption(PATIENCE));
+		if (Option.isSome(ready)) {
+			return ready.value;
+		}
+		const saved = yield* persisted(account);
+		if (saved.length === 0) {
+			return yield* Fiber.join(running);
+		}
+		return { models: saved, problem: Option.none(), live: false } satisfies Listing;
+	});
+
 	const listed = Effect.gen(function* () {
 		const everyone = yield* accounts;
 		const usable = everyone.filter((entry) => entry.status === "connected");
-		const results = yield* Effect.forEach(usable, (entry) => Cache.get(listings, entry.id).pipe(
+		const results = yield* Effect.forEach(usable, (entry) => quick(entry.id).pipe(
 			Effect.map((listing) => ({ entry, listing })),
 		), { concurrency: "unbounded" });
 		const unreachable = everyone.filter((entry) => entry.status === "missing").map((entry) => ({
@@ -279,6 +294,8 @@ const make = Effect.gen(function* () {
 		yield* place(account);
 		yield* registry.rename(account, name);
 	});
+
+	yield* Effect.sleep(WARMUP_DELAY).pipe(Effect.andThen(catalog), Effect.ignore, Effect.forkDetach);
 
 	return Service.of({ get, place, catalog, refresh, describe, initial, accounts, limits, add, disconnect, rename });
 });

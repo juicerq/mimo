@@ -163,7 +163,11 @@ const Shell = Html.component({
 	props: Schema.Struct({ preferences: Preferences.schema, dark: Schema.Boolean, narrow: Schema.Boolean }),
 	model: ShellModel,
 	message: ShellMessage,
-	queries: { bots: { query: Api.Bots, args: () => ({}) } },
+	queries: {
+		bots: { query: Api.Bots, args: () => ({}) },
+		catalog: { query: Api.Models, args: () => ({}) },
+		accounts: { query: Api.Accounts, args: () => ({}) },
+	},
 }).make({
 	init: ($) => ({
 		theme: $.props.preferences["mimo:theme"] ?? null,
