@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/icon.svg" width="112" alt="Rosto de um Bot do mimo">
+<img src="docs/images/icon.svg" width="112" alt="Gato do miautar, o rosto dos Bots do mimo">
 
 # mimo
 
