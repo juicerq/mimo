@@ -21,7 +21,7 @@ const connect = Effect.sync(() => {
 	});
 });
 
-export class Client extends Context.Service<Client, RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>>()("mimo/Client") {}
+export class Client extends Context.Service<Client, RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>>()("Client.Client") {}
 
 const socket = Layer.effect(Socket.Socket, Socket.fromWebSocket(connect, { disableReconnects: true }));
 

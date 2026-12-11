@@ -27,7 +27,7 @@ export const layer = Layer.effectDiscard(Effect.gen(function* () {
 		const idle = yield* Effect.forEach(due, (routine) => conversations.busy(routine.botId).pipe(Effect.map((busy) => busy ? [] : [routine])));
 		yield* Effect.forEach(idle.flat().slice(0, DISPATCH_LIMIT), (routine) => dispatch(routine).pipe(Effect.forkIn(scope)), { discard: true });
 	}).pipe(
-		Effect.catchCause((cause) => Effect.logError("Routine dispatch failed", cause)),
+		Effect.catchCause((cause) => Effect.logError("routine.dispatch_failed", cause)),
 		Effect.withSpan("Dispatcher.tick"),
 	);
 

@@ -17,7 +17,7 @@ _Dono_: `apps/agent/src/records.ts` (`Records.Service`); as tabelas, `apps/agent
 **Selo**:
 O que fecha uma ação que ficou sem resposta no Registro. Ao abrir o Bot, toda chamada de tool sem resultado ganha um resultado com o aviso de que o mimo fechou antes dela terminar e que ela pode ou não ter acontecido. A chamada de uma resposta cortada no meio fica sem Selo: ela nunca rodou e o modelo não recebe essa resposta de volta. O Bot lê esse aviso como qualquer outro resultado, a pessoa vê a linha `⚠` na tela, e a Janela volta válida para o modelo. O Selo não refaz a ação nem promete que ela falhou.
 _Evitar_: Recuperar, retomar, replay
-_Dono_: `apps/agent/src/transcript.ts` (`unanswered`, `SEAL_WARNING`); gravação, `apps/agent/src/records.ts` (`seal`)
+_Dono_: `apps/agent/src/transcript.ts` (`unanswered`, `CUT`); gravação, `apps/agent/src/records.ts` (`seal`)
 
 **Janela**:
 O trecho do Registro que vai para o modelo. Começa no Resumo mais novo. O prompt de sistema ocupa um piso dentro da janela que a Compactação não corta, então ela mede o que guardar pelo espaço que sobra e avisa quando esse piso passa da metade. Quando o Registro passa do teto do modelo, a Compactação anexa outro Resumo e a Janela encolhe; o resto do Registro continua no lugar, e o Bot alcança ele por `search_history`.

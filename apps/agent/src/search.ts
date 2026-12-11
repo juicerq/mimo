@@ -132,17 +132,35 @@ const around = (text: string, found: readonly Range[], length: number): readonly
 	];
 };
 
+const SPEAKERS: Readonly<Record<Conversation.Event["type"], Search.Speaker | null>> = {
+	user: "you",
+	external: "other",
+	reply: "bot",
+	summary: null,
+	warning: null,
+	routine: null,
+	resumed: null,
+	tool: null,
+	asked: null,
+	answered: null,
+	"tool-result": null,
+	"tool-warned": null,
+	"tool-failed": null,
+	approval: null,
+	"approval-resolved": null,
+	usage: null,
+	"turn-started": null,
+	"turn-finished": null,
+	"turn-failed": null,
+	"turn-cancelled": null,
+};
+
 const spoken = (event: Conversation.Event): { readonly speaker: Search.Speaker; readonly text: string } | null => {
-	switch (event.type) {
-		case "user":
-			return { speaker: "you", text: event.text };
-		case "external":
-			return { speaker: "other", text: event.text };
-		case "reply":
-			return { speaker: "bot", text: event.text };
-		default:
-			return null;
+	const speaker = SPEAKERS[event.type];
+	if (speaker === null || !("text" in event)) {
+		return null;
 	}
+	return { speaker, text: event.text };
 };
 
 const allowed = (bots: readonly Candidate[], query: Query): ReadonlySet<Bot.Id> => {
