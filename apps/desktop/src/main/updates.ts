@@ -82,7 +82,8 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 	const git = (cwd: string, ...args: readonly string[]) => run(cwd, "git", args);
 
 	const installed = (root: string) => Effect.gen(function* () {
-		if ([root, `${root}.next`, `${root}.prev`].some((dir) => inside(dir, home.data()))) {
+		const data = yield* fs.realPath(home.data());
+		if ([root, `${root}.next`, `${root}.prev`].some((dir) => inside(dir, data))) {
 			return false;
 		}
 		return (yield* git(root, "rev-parse", "--abbrev-ref", "HEAD")) === BRANCH && (yield* git(root, "status", "--porcelain", "--untracked-files=no")) === "";
