@@ -19,7 +19,9 @@ const action = (
 	h: Html.H<typeof UpdateMessage.Type>,
 	options: { readonly icon: typeof RotateCw; readonly label: string; readonly title: string; readonly busy: boolean; readonly folded: boolean; readonly click: typeof UpdateMessage.Type },
 ) =>
-	Button(h, { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-[7px] text-foreground" })
+	Button(h, options.folded
+		? { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-[7px] text-foreground" }
+		: { variant: "ghost", size: "icon", class: "no-drag ml-auto rounded-full transition-none text-muted-foreground" })
 		.attr("aria-label", options.label)
 		.attr("title", options.title)
 		.disabled(options.busy)

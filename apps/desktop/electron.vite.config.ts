@@ -13,6 +13,16 @@ const markdownAsText: Plugin = {
 	},
 };
 
+const keepUiRegistrations: Plugin = {
+	name: "keep-effect-ui-registrations",
+	transform(code, id) {
+		if (!id.includes("/effect/dist/ui/")) {
+			return null;
+		}
+		return { code, map: null, moduleSideEffects: true };
+	},
+};
+
 const workspace = (name: string): boolean => name.startsWith("@mimo/");
 
 export default defineConfig({
@@ -32,7 +42,7 @@ export default defineConfig({
 		},
 	},
 	renderer: {
-		plugins: [tailwindcss()],
+		plugins: [tailwindcss(), keepUiRegistrations],
 		resolve: { alias: { "@renderer": fileURLToPath(new URL("src/renderer", import.meta.url)) } },
 	},
 });

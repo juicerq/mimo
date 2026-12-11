@@ -23,12 +23,11 @@ import { UsageDialog } from "./usage.ts";
 import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 
 const AVATAR = 48;
-const PINNED_AVATAR = 40;
 
 const ITEM =
 	"group/item flex w-full flex-wrap items-center gap-3 rounded-lg border border-transparent p-2 text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 const CONTENT = "flex min-w-0 flex-1 flex-col gap-0";
-const PIN_LIMIT_PER_ROW = 3;
+const PIN_LIMIT_PER_ROW = 2;
 const MENU_ROW =
 	"relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 const MENU_ROW_DESTRUCTIVE =
@@ -184,12 +183,12 @@ const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean) =>
 		.attr("aria-current", selected ? "true" : "false")
 		.attr("title", bot.name)
 		.class(
-			"group/tile flex min-w-0 flex-col items-center gap-1 rounded-lg border border-transparent px-1 pt-2 pb-1.5 text-xs transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
+			"group/tile flex w-full min-w-0 flex-col items-center gap-2 rounded-lg border border-transparent px-3 pt-4 pb-3 text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
 		)
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
 		.children(
-			Avatar(h, { name: bot.name, state: bot.state.kind, size: PINNED_AVATAR, look: "sidebar" }),
+			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
 			h.span.class("w-full truncate text-center leading-snug font-medium").children(bot.name),
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
@@ -243,7 +242,7 @@ const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null
 const pinnedGrid = (h: View, bots: readonly Bot.Listed[], selected: Bot.Id | null, menu: Bot.Id | null) =>
 	h.ul
 		.attr("aria-label", "Bots fixados")
-		.class("grid gap-1")
+		.class("grid gap-2")
 		.style({ gridTemplateColumns: `repeat(${PIN_LIMIT_PER_ROW}, minmax(0, 1fr))` })
 		.children(bots.map((bot) => h.li.key(bot.id).class("min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected)))));
 
