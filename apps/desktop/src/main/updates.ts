@@ -1,10 +1,10 @@
+import * as Home from "@agent/home.ts";
 import { UpdateRpcs } from "@mimo/contracts/rpcs";
 import type * as Update from "@mimo/contracts/update";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -12,19 +12,18 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type * as PlatformError from "effect/PlatformError";
 import { app } from "electron";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 
 class Failed extends Schema.TaggedError<Failed>()("Updates.Failed", {
 	step: Schema.String,
 	output: Schema.String,
 }) {}
 
-const ENTRY = join(import.meta.dirname, "index.js");
-const ROOT = resolve(import.meta.dirname, "../../../..");
-const NEXT = `${ROOT}.next`;
 const BRANCH = "main";
+const UPSTREAM = `origin/${BRANCH}`;
 
 const SWAP = `pid=$1 root=$2 next=$3
 shift 3
@@ -33,85 +32,127 @@ rm -rf "$root.prev"
 if mv "$root" "$root.prev"; then
 	mv "$next" "$root" || mv "$root.prev" "$root"
 fi
-exec "$root/apps/desktop/bin/mimo" "$@"`;
+exec "$@"`;
+
+type State =
+	| { readonly kind: "current" }
+	| { readonly kind: "ready"; readonly from: string; readonly to: string; readonly commits: number }
+	| { readonly kind: "restarting" };
+
+const decodeCount = Schema.decodeUnknownEffect(Schema.NumberFromString.check(Schema.isInt()));
+
+const inside = (root: string, path: string): boolean => {
+	const rest = relative(root, path);
+	return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+};
+
+const shown = (state: State): Update.Update => {
+	switch (state.kind) {
+		case "current":
+			return { kind: "current" };
+		case "ready":
+			return { kind: "ready", commits: state.commits };
+		case "restarting":
+			return { kind: "restarting" };
+	}
+};
 
 export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 	const fs = yield* FileSystem.FileSystem;
-	const state = yield* SubscriptionRef.make<Update.Update>({ kind: "current" });
-	const prepared = yield* Ref.make(Option.none<string>());
+	const home = yield* Home.Service;
+	const state = yield* SubscriptionRef.make<State>({ kind: "current" });
 	const lock = yield* Semaphore.make(1);
 	const devServer = yield* Config.option(Config.String("ELECTRON_RENDERER_URL"));
 	const bunHome = yield* Config.String("BUN_INSTALL").pipe(Config.withDefault(join(homedir(), ".bun")));
 	const path = yield* Config.String("PATH").pipe(Config.withDefault(""));
 	const env = { PATH: [join(bunHome, "bin"), path].filter((part) => part !== "").join(":") };
 
+	const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => stream.pipe(Stream.decodeText(), Stream.mkString);
+
 	const run = (cwd: string, command: string, args: readonly string[]) => Effect.scoped(Effect.gen(function* () {
 		const handle = yield* spawner.spawn(ChildProcess.make(command, args, { cwd, env, extendEnv: true }));
-		const [output, code] = yield* Effect.all([handle.all.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode], { concurrency: "unbounded" });
+		const [output, errors, code] = yield* Effect.all([text(handle.stdout), text(handle.stderr), handle.exitCode], { concurrency: "unbounded" });
 		if (code !== 0) {
-			return yield* new Failed({ step: [command, ...args].join(" "), output: output.slice(-2000) });
+			return yield* new Failed({ step: [command, ...args].join(" "), output: `${output}${errors}`.slice(-2000) });
 		}
 		return output.trim();
-	})).pipe(Effect.mapError((error) => error._tag === "Updates.Failed" ? error : new Failed({ step: command, output: error.message })));
+	})).pipe(Effect.catchTag("PlatformError", (error) => Effect.fail(new Failed({ step: command, output: error.message }))));
 
 	const git = (cwd: string, ...args: readonly string[]) => run(cwd, "git", args);
 
-	const prepare = Effect.gen(function* () {
-		if (!(yield* fs.exists(join(ROOT, ".git")))) {
+	const installed = (root: string) => Effect.gen(function* () {
+		if (inside(root, home.data())) {
+			return false;
+		}
+		return (yield* git(root, "symbolic-ref", "--short", "HEAD")) === BRANCH && (yield* git(root, "status", "--porcelain", "--untracked-files=no")) === "";
+	});
+
+	const prepare = (root: string, next: string) => Effect.gen(function* () {
+		if (!(yield* installed(root))) {
 			return;
 		}
-		if ((yield* git(ROOT, "symbolic-ref", "--short", "HEAD")) !== BRANCH || (yield* git(ROOT, "status", "--porcelain", "--untracked-files=no")) !== "") {
+		yield* git(root, "fetch", "--quiet", "origin", BRANCH);
+		const head = yield* git(root, "rev-parse", "HEAD");
+		const target = yield* git(root, "rev-parse", UPSTREAM);
+		const current = yield* SubscriptionRef.get(state);
+		if (head === target || (current.kind === "ready" && current.from === head && current.to === target)) {
 			return;
 		}
-		yield* git(ROOT, "fetch", "--quiet", "origin", BRANCH);
-		const head = yield* git(ROOT, "rev-parse", "HEAD");
-		const target = yield* git(ROOT, "rev-parse", `origin/${BRANCH}`);
-		if (head === target || Option.contains(yield* Ref.get(prepared), target)) {
-			return;
-		}
-		const ahead = yield* git(ROOT, "merge-base", "--is-ancestor", "HEAD", `origin/${BRANCH}`).pipe(
-			Effect.as(true),
-			Effect.catchTag("Updates.Failed", () => Effect.succeed(false)),
-		);
-		if (!ahead) {
+		if ((yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
 			return;
 		}
 		yield* SubscriptionRef.set(state, { kind: "current" });
-		yield* Ref.set(prepared, Option.none());
-		yield* fs.remove(NEXT, { recursive: true, force: true });
-		const url = yield* git(ROOT, "remote", "get-url", "origin");
-		yield* git(ROOT, "clone", "--quiet", "--reference-if-able", ROOT, "--dissociate", "--branch", BRANCH, url, NEXT);
-		yield* run(NEXT, "bun", ["install", "--frozen-lockfile"]);
-		yield* run(NEXT, "bun", ["run", "build"]);
-		const built = yield* git(NEXT, "rev-parse", "HEAD");
-		const commits = Number(yield* git(NEXT, "rev-list", "--count", `${head}..HEAD`));
-		yield* Ref.set(prepared, Option.some(built));
-		yield* SubscriptionRef.set(state, { kind: "ready", commits });
-		yield* Effect.logInfo("update.ready").pipe(Effect.annotateLogs({ from: head, to: built, commits }));
+		yield* fs.remove(next, { recursive: true, force: true });
+		yield* fs.makeDirectory(next, { recursive: true });
+		yield* git(next, "init", "--quiet");
+		yield* git(next, "fetch", "--quiet", root, `refs/remotes/${UPSTREAM}:refs/heads/${BRANCH}`);
+		yield* git(next, "checkout", "--quiet", BRANCH);
+		if ((yield* git(next, "rev-parse", "HEAD")) !== target) {
+			return yield* new Failed({ step: "fetch", output: `${UPSTREAM} mudou durante a preparação` });
+		}
+		yield* git(next, "remote", "add", "origin", yield* git(root, "remote", "get-url", "origin"));
+		yield* run(next, "bun", ["install", "--frozen-lockfile"]);
+		yield* run(next, "bun", ["run", "build"]);
+		const commits = yield* git(root, "rev-list", "--count", `${head}..${target}`).pipe(
+			Effect.flatMap((count) => decodeCount(count).pipe(Effect.mapError((error) => new Failed({ step: "rev-list --count", output: error.message })))),
+		);
+		yield* SubscriptionRef.set(state, { kind: "ready", from: head, to: target, commits });
+		yield* Effect.logInfo("update.ready").pipe(Effect.annotateLogs({ from: head, to: target, commits }));
 	}).pipe(
 		lock.withPermits(1),
 		Effect.catch((error) => Effect.logWarning("update.prepare_failed", error)),
 	);
 
-	const apply = lock.withPermits(1)(Effect.gen(function* () {
-		if ((yield* SubscriptionRef.get(state)).kind !== "ready") {
+	const apply = (root: string, next: string) => lock.withPermits(1)(Effect.gen(function* () {
+		const current = yield* SubscriptionRef.get(state);
+		if (current.kind !== "ready") {
+			return;
+		}
+		if (!(yield* installed(root)) || (yield* git(root, "rev-parse", "HEAD")) !== current.from) {
+			yield* SubscriptionRef.set(state, { kind: "current" });
 			return;
 		}
 		yield* SubscriptionRef.set(state, { kind: "restarting" });
 		yield* Effect.sync(() => {
-			const args = process.argv.slice(1).filter((arg) => resolve(arg) !== ENTRY);
-			app.relaunch({ execPath: "/bin/sh", args: ["-c", SWAP, "mimo-update", String(process.pid), ROOT, NEXT, ...args] });
+			app.relaunch({ execPath: "/bin/sh", args: ["-c", SWAP, "mimo-update", String(process.pid), root, next, process.execPath, ...process.argv.slice(1)] });
 			app.quit();
 		});
-	}));
+	})).pipe(Effect.catch((error) => Effect.logWarning("update.apply_failed", error)));
 
-	if (Option.isNone(devServer)) {
-		yield* prepare.pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.delay("30 seconds"), Effect.forkScoped);
+	const root = Option.isSome(devServer)
+		? Option.none<string>()
+		: yield* git(import.meta.dirname, "rev-parse", "--show-toplevel").pipe(
+			Effect.asSome,
+			Effect.catch((error) => Effect.logInfo("update.unavailable", error).pipe(Effect.as(Option.none<string>()))),
+		);
+
+	if (Option.isSome(root)) {
+		yield* prepare(root.value, `${root.value}.next`).pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.delay("30 seconds"), Effect.forkScoped);
 	}
 
 	return UpdateRpcs.of({
-		"Update.watch": () => SubscriptionRef.changes(state),
-		"Update.apply": () => apply,
+		"Update.watch": () => SubscriptionRef.changes(state).pipe(Stream.map(shown)),
+		"Update.apply": () => Option.match(root, { onNone: () => Effect.void, onSome: (found) => apply(found, `${found}.next`) }),
 	});
 }));

@@ -383,7 +383,7 @@ const make = Effect.gen(function* () {
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
 		const kept = yield* records.session(chat.key);
 		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id);
-		const attached = entry.kind === "user" || entry.kind === "external" ? entry.images : [];
+		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
 		const text = [Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
@@ -676,23 +676,22 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const resume = Effect.fn("Conversations.resume")(function* (botId: Bot.Id) {
-		const chat = yield* main(botId);
-		const cut = Option.filter(yield* records.latest(chat.key).pipe(Effect.mapError(broken)), (turn) => turn.status === "interrupted" && turn.interruptedBy === "shutdown");
-		if (Option.isNone(cut)) {
+	const resume = Effect.fn("Conversations.resume")(function* (cut: Records.Cut) {
+		const chat = yield* main(cut.botId);
+		if (!Option.exists(yield* records.latest(chat.key).pipe(Effect.mapError(broken)), (turn) => turn.id === cut.turnId)) {
 			return;
 		}
-		yield* submit(chat, { id: `resume:${cut.value.id}`, entry: { kind: "resume" } });
-	}, (effect, botId) => effect.pipe(
-		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error).pipe(Effect.annotateLogs({ botId }))),
+		yield* submit(chat, { id: `resume:${cut.turnId}`, entry: { kind: "resume", images: Transcript.entryImages(cut.entry) } });
+	}, (effect, cut) => effect.pipe(
+		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error).pipe(Effect.annotateLogs({ botId: cut.botId }))),
 	));
 
 	yield* Effect.addFinalizer(() => Ref.get(chats).pipe(
-		Effect.flatMap((map) => Effect.forEach([...map.values()], (chat) => close(chat, "shutdown"), { discard: true })),
+		Effect.flatMap((map) => Effect.forEach([...map.values()], (chat) => close(chat, "shutdown"), { concurrency: "unbounded", discard: true })),
 	));
 
 	yield* records.unfinished.pipe(
-		Effect.flatMap((botIds) => Effect.forEach(botIds, resume, { concurrency: "unbounded", discard: true })),
+		Effect.flatMap((cuts) => Effect.forEach(cuts, resume, { concurrency: "unbounded", discard: true })),
 		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error)),
 		Effect.forkIn(scope),
 	);

@@ -8,7 +8,7 @@ export const Entry = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
-	Schema.Struct({ kind: Schema.Literal("resume") }),
+	Schema.Struct({ kind: Schema.Literal("resume"), images: Schema.Array(Schema.String) }),
 ]);
 export type Entry = typeof Entry.Type;
 
@@ -83,6 +83,20 @@ function peerMark(entry: Extract<Entry, { kind: "ask" | "answer" }>): string {
 	return PEER_MARKS.answer;
 }
 
+export function entryImages(entry: Entry): readonly string[] {
+	switch (entry.kind) {
+		case "user":
+		case "external":
+		case "resume":
+			return entry.images;
+		case "ask":
+		case "answer":
+		case "routine":
+		case "summary":
+			return [];
+	}
+}
+
 export function entryText(entry: Entry): string {
 	switch (entry.kind) {
 		case "routine":
@@ -131,7 +145,7 @@ export function entryOf(text: string): Entry {
 		return { kind: "summary", text: text.slice(SUMMARY_MARK.length + 1) };
 	}
 	if (text.startsWith(`${RESUME_MARK}\n`)) {
-		return { kind: "resume" };
+		return { kind: "resume", images: [] };
 	}
 	const pasted = splitMedia(text);
 	return { kind: "user", text: pasted.text, images: pasted.names };

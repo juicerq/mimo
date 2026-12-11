@@ -78,6 +78,12 @@ const Spending = Schema.Struct({
 });
 type Spending = typeof Spending.Type;
 
+export interface Cut {
+	readonly botId: Bot.Id;
+	readonly turnId: string;
+	readonly entry: Transcript.Entry;
+}
+
 export interface Outcome {
 	readonly failure: string | null;
 	readonly text: string;
@@ -112,7 +118,7 @@ export interface Interface {
 	readonly cancel: (key: string, reason: Conversation.Interruption) => Effect.Effect<void, Failed>;
 	readonly finish: (key: string, turnId: string, failure: Option.Option<string>) => Effect.Effect<void, Failed>;
 	readonly recover: (key: string) => Effect.Effect<void, Failed>;
-	readonly unfinished: Effect.Effect<readonly Bot.Id[], Failed>;
+	readonly unfinished: Effect.Effect<readonly Cut[], Failed>;
 	readonly spend: (key: string, turnId: string, spend: Spend) => Effect.Effect<void, Failed>;
 	readonly spent: (since: number) => Effect.Effect<readonly Spending[], Failed>;
 	readonly answerFor: (key: string, id: string) => Effect.Effect<Option.Option<Outcome>, Failed>;
@@ -146,6 +152,16 @@ function refusing(operation: string) {
 		Effect.mapError(effect, (error) => error._tag === "Records.Refused" ? error : new Failed({ operation, cause: error }));
 }
 
+function interruption(current: Conversation.Interruption | null, reason: Conversation.Interruption): Conversation.Interruption {
+	if (current === "user") {
+		return "user";
+	}
+	if (reason === "shutdown" && current !== null) {
+		return current;
+	}
+	return reason;
+}
+
 function completion(turn: Turn, failure: Option.Option<string>): { status: "interrupted" | "failed" | "finished"; event: Conversation.Event } {
 	if (turn.status === "stopping") {
 		return { status: "interrupted", event: { type: "turn-cancelled", reason: turn.interruptedBy ?? "closed" } };
@@ -174,7 +190,7 @@ const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
 const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
 const decodeSpending = Schema.decodeUnknownEffect(Schema.Array(Spending));
 const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
-const decodeBotIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id })));
+const decodeCuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id, turnId: Schema.String, entry: EntryJson })));
 
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
@@ -424,7 +440,7 @@ const make = Effect.gen(function* () {
 			if (Option.isNone(running)) {
 				return;
 			}
-			const by = running.value.interruptedBy === "user" ? "user" : reason;
+			const by = interruption(running.value.interruptedBy, reason);
 			yield* sql`UPDATE turns SET status = 'stopping', interruptedBy = ${by} WHERE id = ${running.value.id}`;
 		}));
 	}, failing("cancel"));
@@ -444,8 +460,9 @@ const make = Effect.gen(function* () {
 	const recover = Effect.fn("Records.recover")(function* (conversationId: string) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
 			const running = yield* turnOf(conversationId, true);
-			if (Option.isSome(running)) {
-				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${running.value.interruptedBy ?? "shutdown"} WHERE id = ${running.value.id}`;
+			const by = Option.map(running, (turn) => ({ id: turn.id, reason: turn.interruptedBy ?? "shutdown" }));
+			if (Option.isSome(by)) {
+				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${by.value.reason} WHERE id = ${by.value.id}`;
 			}
 			const approvals = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND kind IN ('approval', 'approval-resolved') ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 			const events = approvals.flatMap((row) => Option.toArray(decodeEvent(row.event)));
@@ -461,22 +478,22 @@ const make = Effect.gen(function* () {
 			for (const id of pending) {
 				yield* appendRecord({ conversationId, event: { type: "approval-resolved", id, outcome: "denied" } });
 			}
-			if (Option.isSome(running)) {
-				yield* appendRecord({ conversationId, turnId: running.value.id, event: { type: "turn-cancelled", reason: running.value.interruptedBy ?? "shutdown" } });
+			if (Option.isSome(by)) {
+				yield* appendRecord({ conversationId, turnId: by.value.id, event: { type: "turn-cancelled", reason: by.value.reason } });
 			}
 		})));
 	}, failing("recover"));
 
-	const unfinished = Effect.gen(function* () {
-		const rows = yield* sql`
-			SELECT c.botId AS botId FROM conversations c
+	const unfinished = sql`
+			SELECT c.botId AS botId, t.id AS turnId, d.entry AS entry FROM conversations c
 			JOIN turns t ON t.seq = (SELECT max(seq) FROM turns WHERE conversationId = c.id)
-			WHERE c.askedBy IS NULL AND (
-				(t.status IN ('running', 'stopping') AND (t.interruptedBy IS NULL OR t.interruptedBy = 'shutdown'))
-				OR (t.status = 'interrupted' AND t.interruptedBy = 'shutdown')
-			)`.pipe(Effect.flatMap(decodeBotIds));
-		return rows.map((row) => row.botId);
-	}).pipe(failing("unfinished"), Effect.withSpan("Records.unfinished"));
+			JOIN deliveries d ON d.turnId = t.id
+			WHERE c.askedBy IS NULL
+				AND json_extract(d.entry, '$.kind') <> 'routine'
+				AND (
+					(t.status IN ('running', 'stopping') AND (t.interruptedBy IS NULL OR t.interruptedBy = 'shutdown'))
+					OR (t.status = 'interrupted' AND t.interruptedBy = 'shutdown')
+				)`.pipe(Effect.flatMap(decodeCuts), failing("unfinished"), Effect.withSpan("Records.unfinished"));
 
 	const answerFor = Effect.fn("Records.answerFor")(function* (conversationId: string, id: string) {
 		const turns = yield* sql`SELECT t.* FROM deliveries d JOIN turns t ON t.id = d.turnId WHERE d.conversationId = ${conversationId} AND d.id = ${id}`.pipe(Effect.flatMap(decodeTurns));
