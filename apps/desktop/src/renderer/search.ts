@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
@@ -109,8 +110,14 @@ const picked = (item: Item) => {
 	return SearchEvents.PickedMessage({ botId: item.hit.botId, seq: item.hit.seq });
 };
 
-const ScrollIntoList = Mount.make("ScrollIntoList", {}, (node: HTMLElement) =>
-	Effect.sync(() => node.scrollIntoView({ block: "nearest" })).pipe(Effect.as(Component.noop)),
+const ScrollIntoList = Mount.make("ScrollIntoList", { args: { active: Schema.Boolean } }, (node: HTMLElement, _args, changes) =>
+	Stream.runForEach(changes, ({ active }) =>
+		Effect.sync(() => {
+			if (active) {
+				node.scrollIntoView({ block: "nearest" });
+			}
+		}),
+	).pipe(Effect.as(Component.noop)),
 );
 
 const DAY = 24 * 60 * MINUTE;
@@ -301,11 +308,11 @@ export const SearchDialog = Html.component({
 									const id = item.kind === "bot" ? `bot:${item.botId}` : `message:${item.hit.seq}`;
 									const active = index === selected;
 									const row = h.div
-										.key(active ? `${id}:selected` : id)
 										.attr("role", "option")
 										.attr("aria-selected", active ? "true" : "false")
 										.attr("tabindex", "-1")
 										.class(ROW)
+										.onMount(ScrollIntoList({ active }))
 										.on("mousedown", SearchMessage.ClickedHit({ index }), { preventDefault: "always" })
 										.children(
 											Avatar(h, { name: item.kind === "bot" ? item.label : item.hit.name, state: "idle", size: 28 }),
@@ -316,7 +323,7 @@ export const SearchDialog = Html.component({
 										!blank && item.kind === "bot" && index === 0 && h.div.class(GROUP).children("Bots"),
 										!blank && item.kind === "message" && index === firstMessage &&
 											h.div.class(GROUP).children("Mensagens", h.span.class("font-normal").children(`${messageCount} ${messageCount === 1 ? "resultado" : "resultados"}`)),
-										active ? row.onMount(ScrollIntoList()) : row,
+										row,
 									);
 								}),
 							),

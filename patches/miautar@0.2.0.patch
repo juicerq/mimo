@@ -1,0 +1,494 @@
+diff --git a/dist/live/motion.d.ts b/dist/live/motion.d.ts
+index f6a5d737e418c2333bc6e15bb359a3e80964456f..a7fd2ff58417545b8ed775dea8e2315dccfb7517 100644
+--- a/dist/live/motion.d.ts
++++ b/dist/live/motion.d.ts
+@@ -40,7 +40,7 @@ export interface Pose {
+ }
+ export declare class Motion {
+     private readonly random;
+-    private readonly reduced;
++    private reduced;
+     private readonly springs;
+     private current;
+     private time;
+@@ -49,8 +49,10 @@ export declare class Motion {
+     private phrase;
+     private loud;
+     private queue;
++    private readonly list;
+     private readonly next;
+     constructor(random?: () => number, reduced?: boolean);
++    reduce(reduced: boolean): void;
+     get mood(): Mood;
+     set(mood: Mood): void;
+     blink(): void;
+diff --git a/dist/live/motion.js b/dist/live/motion.js
+index 5f4263a3da400151513df5d42e8413f3f8c822ad..6cf149f6dd7d4e367aeafff9bfc4a27ce104edcd 100644
+--- a/dist/live/motion.js
++++ b/dist/live/motion.js
+@@ -70,6 +70,7 @@ export class Motion {
+     phrase = 0;
+     loud = false;
+     queue = [];
++    list = Object.values(this.springs);
+     next = { saccade: 0.4, blink: 1, twitch: 3, sniff: 6, nod: 2, syllable: 0, think: 1.5 };
+     constructor(random = Math.random, reduced = false) {
+         this.random = random;
+@@ -78,6 +79,9 @@ export class Motion {
+         this.next.twitch = this.between(2, 6);
+         this.next.sniff = this.between(5, 10);
+     }
++    reduce(reduced) {
++        this.reduced = reduced;
++    }
+     get mood() {
+         return this.current;
+     }
+@@ -121,13 +125,20 @@ export class Motion {
+         const shape = shapes[this.current];
+         const since = t - this.reactedAt;
+         const reaction = since < 0.22 ? "squeeze" : since < 1.6 ? "joy" : null;
+-        const base = { ...shape, ...(reaction === "joy" ? shapes.happy : {}), ...(reaction === "squeeze" ? squeeze : {}) };
+-        for (const item of this.queue.filter((entry) => entry.at <= t))
+-            item.run();
+-        this.queue = this.queue.filter((entry) => entry.at > t);
+-        const ears = typeof base.ear === "number" || base.ear === undefined ? [base.ear ?? 0, base.ear ?? 0] : base.ear;
+-        s.ear0.target = (ears[0] ?? 0) - s.roll.velocity * 0.9;
+-        s.ear1.target = (ears[1] ?? 0) + s.roll.velocity * 0.9;
++        const base = reaction === null ? shape : { ...shape, ...(reaction === "joy" ? shapes.happy : squeeze) };
++        if (this.queue.length > 0) {
++            const due = this.queue.filter((entry) => entry.at <= t);
++            if (due.length > 0) {
++                this.queue = this.queue.filter((entry) => entry.at > t);
++                for (const item of due)
++                    item.run();
++            }
++        }
++        const pair = base.ear;
++        const earLeft = typeof pair === "number" ? pair : pair === undefined ? 0 : pair[0];
++        const earRight = typeof pair === "number" ? pair : pair === undefined ? 0 : pair[1];
++        s.ear0.target = earLeft - s.roll.velocity * 0.9;
++        s.ear1.target = earRight + s.roll.velocity * 0.9;
+         s.lid.target = base.lid ?? 0;
+         s.low.target = base.low ?? 0;
+         s.slope.target = base.slope ?? 0;
+@@ -217,7 +228,7 @@ export class Motion {
+         s.squash.target = 0;
+         s.sniff.target = 0;
+         s.whisk.target = 0;
+-        for (const spring of Object.values(s))
++        for (const spring of this.list)
+             spring.step(dt);
+         const breathe = this.reduced ? 0 : Math.sin((t * Math.PI * 2) / (base.sleep ? 4.6 : 3.4)) * (base.breathe ?? 1);
+         return {
+diff --git a/dist/live/view.js b/dist/live/view.js
+index 63f84d7d23576869b2c62a4ec085b36ef70d3289..4eefa0968ba76796c5c365d24150af52969b0d2f 100644
+--- a/dist/live/view.js
++++ b/dist/live/view.js
+@@ -2,6 +2,22 @@ const NS = "http://www.w3.org/2000/svg";
+ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+ const f = (value) => String(Math.round(value * 100) / 100);
+ const num = (el, key) => Number(el.getAttribute(`data-${key}`) ?? 0);
++const writer = () => {
++    const written = new WeakMap();
++    return (el, name, value) => {
++        if (!el)
++            return;
++        let slots = written.get(el);
++        if (!slots) {
++            slots = {};
++            written.set(el, slots);
++        }
++        if (slots[name] === value)
++            return;
++        slots[name] = value;
++        el.setAttribute(name, value);
++    };
++};
+ export const view = (svg) => (svg.querySelector('[data-part="sprite"]') ? sprites(svg) : vector(svg));
+ const vector = (svg) => {
+     const all = (part) => [...svg.querySelectorAll(`[data-part="${part}"]`)];
+@@ -58,7 +74,7 @@ const vector = (svg) => {
+         dots = [...g.querySelectorAll("[data-dot]")];
+         return g;
+     };
+-    const set = (el, name, value) => el?.setAttribute(name, value);
++    const set = writer();
+     return {
+         apply(pose) {
+             const t = pose.time;
+@@ -75,14 +91,14 @@ const vector = (svg) => {
+                 const bend = amount >= 0
+                     ? `rotate(${f(out * amount)} ${ear.x} ${ear.y})`
+                     : `translate(${ear.ix} ${ear.iy}) skewX(${f(-out * amount)}) scale(1 ${f(1 - amount * 0.006)}) translate(${-ear.ix} ${-ear.iy})`;
+-                ear.el.setAttribute("transform", `translate(${f(-pose.yaw * 0.8)} ${f(-pose.pitch * 0.9)}) ${bend}`);
++                set(ear.el, "transform", `translate(${f(-pose.yaw * 0.8)} ${f(-pose.pitch * 0.9)}) ${bend}`);
+             }
+             const [gx, gy] = pose.gaze;
+             for (const eye of eyes) {
+                 const { x, y, rx, ry } = eye;
+                 const shift = eye.pupil ? [gx * 0.9, gy * 0.7] : [gx * rx * 0.3, gy * ry * 0.2];
+-                eye.look.setAttribute("transform", `translate(${f(shift[0] ?? 0)} ${f(shift[1] ?? 0)}) translate(${x} ${y}) scale(${f(pose.eye)}) translate(${-x} ${-y})`);
+-                eye.pupil?.setAttribute("transform", `translate(${f(gx * rx * 0.38)} ${f(gy * ry * 0.3)}) translate(${x} ${y}) scale(${f(1 + pose.dilate * 0.55)} ${f(1 + pose.dilate * 0.15)}) translate(${-x} ${-y})`);
++                set(eye.look, "transform", `translate(${f(shift[0] ?? 0)} ${f(shift[1] ?? 0)}) translate(${x} ${y}) scale(${f(pose.eye)}) translate(${-x} ${-y})`);
++                set(eye.pupil, "transform", `translate(${f(gx * rx * 0.38)} ${f(gy * ry * 0.3)}) translate(${x} ${y}) scale(${f(1 + pose.dilate * 0.55)} ${f(1 + pose.dilate * 0.15)}) translate(${-x} ${-y})`);
+                 const inward = eye.side === 0 ? 1 : -1;
+                 const upper = pose.lid;
+                 const low = pose.low * (1 - upper * 0.6);
+@@ -100,7 +116,7 @@ const vector = (svg) => {
+                     ? ""
+                     : `M${f(x - w)} ${f(top)}L${f(x + w)} ${f(top)}L${f(x + w)} ${f(yr)}Q${f(x)} ${f(ctrl)} ${f(x - w)} ${f(yl)}Z`;
+                 for (const el of eye.lids)
+-                    el.setAttribute("d", lid);
++                    set(el, "d", lid);
+                 const lowCenter = y + ry + 0.6 - 2 * (ry + 0.6) * low;
+                 const lowCorner = lowCenter + ry * 0.55;
+                 const bottom = y + ry + 6;
+@@ -108,19 +124,19 @@ const vector = (svg) => {
+                     ? ""
+                     : `M${f(x - w)} ${f(bottom)}L${f(x + w)} ${f(bottom)}L${f(x + w)} ${f(lowCorner)}Q${f(x)} ${f(2 * lowCenter - lowCorner)} ${f(x - w)} ${f(lowCorner)}Z`;
+                 for (const el of eye.lows)
+-                    el.setAttribute("d", lowPath);
++                    set(el, "d", lowPath);
+                 if (eye.lash) {
+                     const closed = clamp((upper - 0.78) / 0.18, 0, 1);
+                     const ly = y + ry * 0.25;
+                     const curve = (pose.sleeping ? ry * 0.28 : ry * 0.38) * pose.arc;
+                     const lift = pose.arc < 0 ? ry * 0.35 * -pose.arc : 0;
+-                    eye.lash.setAttribute("d", `M${f(x - rx * 1.05)} ${f(ly - 0.4 + lift)}Q${f(x)} ${f(ly + curve * 2 + lift)} ${f(x + rx * 1.05)} ${f(ly - 0.4 + lift)}`);
+-                    eye.lash.setAttribute("opacity", f(closed));
++                    set(eye.lash, "d", `M${f(x - rx * 1.05)} ${f(ly - 0.4 + lift)}Q${f(x)} ${f(ly + curve * 2 + lift)} ${f(x + rx * 1.05)} ${f(ly - 0.4 + lift)}`);
++                    set(eye.lash, "opacity", f(closed));
+                 }
+             }
+             for (const w of whiskers) {
+                 const sign = w.side === 0 ? 1 : -1;
+-                w.el.setAttribute("transform", `rotate(${f(sign * (pose.whisk * 0.12 + pose.open * 5 + pose.smile * 2))} ${w.side === 0 ? 29 : 71} 67)`);
++                set(w.el, "transform", `rotate(${f(sign * (pose.whisk * 0.12 + pose.open * 5 + pose.smile * 2))} ${w.side === 0 ? 29 : 71} 67)`);
+             }
+             const sn = pose.sniff * 0.06;
+             set(nose, "transform", `translate(0 ${f(-sn * 6)}) translate(50 65.6) scale(${f(1 + sn)} ${f(1 - sn * 0.5)}) translate(-50 -65.6)`);
+@@ -143,15 +159,15 @@ const vector = (svg) => {
+                 const round = half * 0.75;
+                 const d = `M${f(50 - half)} ${f(cy)}Q50 ${f(68.1 - smile * 0.3)} ${f(50 + half)} ${f(cy)}C${f(50 + half + 0.3)} ${f(by - 1.5)} ${f(50 + round)} ${f(by)} 50 ${f(by)}C${f(50 - round)} ${f(by)} ${f(50 - half - 0.3)} ${f(by - 1.5)} ${f(50 - half)} ${f(cy)}Z`;
+                 for (const shape of shapes)
+-                    shape.setAttribute("d", d);
++                    set(shape, "d", d);
+                 set(tongue, "cy", f(by - 0.4));
+                 set(tongue, "rx", f(half * 0.75));
+             }
+             const thought = pose.thinking ? ensureBubble() : bubble;
+             if (thought) {
+-                thought.setAttribute("opacity", pose.thinking ? "1" : "0");
++                set(thought, "opacity", pose.thinking ? "1" : "0");
+                 if (pose.thinking)
+-                    dots.forEach((dot, i) => dot.setAttribute("cy", f(15 - Math.max(0, Math.sin(t * 7 - i * 0.9)) * 1.6)));
++                    dots.forEach((dot, i) => set(dot, "cy", f(15 - Math.max(0, Math.sin(t * 7 - i * 0.9)) * 1.6)));
+             }
+             if (pose.sleeping && overlay && t >= nextZ) {
+                 const z = document.createElementNS(NS, "text");
+@@ -173,10 +189,10 @@ const vector = (svg) => {
+                     return false;
+                 }
+                 const k = age / 2.6;
+-                z.el.setAttribute("x", f(64 + k * 12 + Math.sin(age * 3) * 1.5 + z.drift));
+-                z.el.setAttribute("y", f(30 - k * 22));
+-                z.el.setAttribute("font-size", f(6 + k * 6));
+-                z.el.setAttribute("opacity", f(Math.min(1, age * 4) * (1 - k)));
++                set(z.el, "x", f(64 + k * 12 + Math.sin(age * 3) * 1.5 + z.drift));
++                set(z.el, "y", f(30 - k * 22));
++                set(z.el, "font-size", f(6 + k * 6));
++                set(z.el, "opacity", f(Math.min(1, age * 4) * (1 - k)));
+                 return true;
+             });
+         },
+@@ -197,6 +213,7 @@ const sprites = (svg) => {
+     const body = svg.querySelector('[data-part="body"]');
+     const frames = new Map([...svg.querySelectorAll('[data-part="sprite"]')].map((el) => [el.getAttribute("data-pose") ?? "", el]));
+     let shown = "idle";
++    const set = writer();
+     return {
+         apply(pose) {
+             let name = poses[pose.mood];
+@@ -213,7 +230,7 @@ const sprites = (svg) => {
+                 frames.get(name)?.removeAttribute("display");
+                 shown = name;
+             }
+-            body?.setAttribute("transform", `translate(0 ${Math.round(pose.hop / 3.2)})`);
++            set(body, "transform", `translate(0 ${Math.round(pose.hop / 3.2)})`);
+         },
+     };
+ };
+diff --git a/dist/live.d.ts b/dist/live.d.ts
+index 77eadc887229aa7e0b0d62cc7f89e26692b59936..aba5ee47442925c52d224b5586e8cdcb261b7621 100644
+--- a/dist/live.d.ts
++++ b/dist/live.d.ts
+@@ -5,6 +5,7 @@ export interface LiveOptions extends Omit<Options, "expression" | "animate"> {
+     readonly mood?: Mood;
+     readonly follow?: boolean;
+     readonly boop?: boolean;
++    readonly ambientFps?: number;
+ }
+ export type VoiceSource = HTMLMediaElement | MediaStream | AudioNode;
+ export interface Live {
+diff --git a/dist/live.js b/dist/live.js
+index 1afdcf27eb21bd604ddec8b59fdeef1e49230f99..44fffc2c2a731e225e247cdcb8cc843de4be5da1 100644
+--- a/dist/live.js
++++ b/dist/live.js
+@@ -2,11 +2,51 @@ import { MiautarError, run } from "./core.js";
+ import { Motion, moods } from "./live/motion.js";
+ import { view } from "./live/view.js";
+ export { moods };
++const TRACK = 1400;
++const SETTLE = 2500;
++const TAIL = 1500;
+ const active = new Set();
+ const pointer = { x: 0, y: 0, at: -Infinity };
+ let frame = 0;
+ let last = 0;
+ let stale = true;
++let attached = false;
++let media = null;
++const reducing = () => media?.matches ?? false;
++const needs = (instance, now) => {
++    if (!instance.visible)
++        return false;
++    if (!reducing() || instance.listener || now < instance.until)
++        return true;
++    return instance.follow && now - pointer.at < TRACK + SETTLE;
++};
++const interactive = (instance, now) => instance.listener !== null ||
++    instance.manual !== null ||
++    now < instance.engaged ||
++    (instance.follow && now - pointer.at < TRACK + TAIL);
++const pending = (now) => {
++    for (const instance of active)
++        if (needs(instance, now))
++            return true;
++    return false;
++};
++const wake = () => {
++    if (frame || !attached)
++        return;
++    const now = performance.now();
++    if (!pending(now))
++        return;
++    last = now;
++    frame = requestAnimationFrame(loop);
++};
++const engage = (instance) => {
++    instance.engaged = performance.now() + TAIL;
++    touch(instance);
++};
++const touch = (instance) => {
++    instance.until = performance.now() + SETTLE;
++    wake();
++};
+ const markStale = () => {
+     stale = true;
+ };
+@@ -14,19 +54,33 @@ const onPointer = (event) => {
+     pointer.x = event.clientX;
+     pointer.y = event.clientY;
+     pointer.at = performance.now();
++    wake();
++};
++const onReduced = () => {
++    const reduced = reducing();
++    for (const instance of active) {
++        instance.motion.reduce(reduced);
++        instance.until = performance.now() + SETTLE;
++    }
++    wake();
+ };
+-const start = () => {
+-    if (frame)
++const attach = () => {
++    if (attached)
+         return;
++    attached = true;
++    media ??= typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
++    media?.addEventListener("change", onReduced);
+     addEventListener("pointermove", onPointer, { passive: true });
+     addEventListener("scroll", markStale, { passive: true, capture: true });
+     addEventListener("resize", markStale, { passive: true });
+-    last = performance.now();
+-    frame = requestAnimationFrame(loop);
+ };
+-const stop = () => {
++const detach = () => {
++    if (!attached)
++        return;
++    attached = false;
+     cancelAnimationFrame(frame);
+     frame = 0;
++    media?.removeEventListener("change", onReduced);
+     removeEventListener("pointermove", onPointer);
+     removeEventListener("scroll", markStale, { capture: true });
+     removeEventListener("resize", markStale);
+@@ -53,13 +107,35 @@ const hear = (listener) => {
+         tone: Math.max(0, Math.min(1, (centroid - 500) / 1800)),
+     };
+ };
++const clocks = new Map();
++const due = (gap, now) => {
++    let clock = clocks.get(gap);
++    if (!clock) {
++        clock = { at: -Infinity, stamp: -1, due: false };
++        clocks.set(gap, clock);
++    }
++    if (clock.stamp !== now) {
++        clock.stamp = now;
++        clock.due = now - clock.at >= gap * 0.9;
++        if (clock.due)
++            clock.at = now;
++    }
++    return clock.due;
++};
++const flush = (instance, pose) => {
++    instance.held = null;
++    instance.view.apply(pose);
++};
+ function loop(now) {
+     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+     last = now;
+     const tracking = now - pointer.at < 1400;
+     for (const instance of active) {
+-        if (!instance.visible)
++        if (!needs(instance, now)) {
++            if (instance.held && instance.visible && (instance.gap === 0 || due(instance.gap, now)))
++                flush(instance, instance.held);
+             continue;
++        }
+         let look = null;
+         if (instance.manual) {
+             look = { x: instance.manual.x, y: instance.manual.y, near: false };
+@@ -83,20 +159,31 @@ function loop(now) {
+             voice = hear(instance.listener);
+         else if (instance.spoken && now - instance.spoken.at < 250)
+             voice = instance.spoken;
+-        instance.view.apply(instance.motion.tick(dt, look, voice));
++        const pose = instance.motion.tick(dt, look, voice);
++        if (instance.gap > 0 && !interactive(instance, now) && !due(instance.gap, now)) {
++            instance.held = pose;
++            continue;
++        }
++        flush(instance, pose);
+     }
+-    stale = false;
+-    frame = requestAnimationFrame(loop);
++    if (!pending(now)) {
++        for (const instance of active)
++            if (instance.held && instance.visible)
++                flush(instance, instance.held);
++    }
++    if (tracking)
++        stale = false;
++    frame = pending(now) ? requestAnimationFrame(loop) : 0;
+ }
+ const sources = new WeakMap();
+ export const live = (target, name, options = {}) => {
+-    const { mood, follow, boop, ...render } = options;
++    const { mood, follow, boop, ambientFps, ...render } = options;
+     target.innerHTML = run("svg", name, render, [["rig", "true"]]);
+     const svg = target.querySelector("svg");
+     if (!svg)
+         throw new MiautarError("the core returned no svg");
+-    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+-    const motion = new Motion(Math.random, reduced);
++    attach();
++    const motion = new Motion(Math.random, reducing());
+     if (mood)
+         motion.set(mood);
+     const instance = {
+@@ -104,7 +191,11 @@ export const live = (target, name, options = {}) => {
+         motion,
+         view: view(svg),
+         follow: follow ?? true,
++        gap: ambientFps === undefined ? 1000 / 30 : ambientFps > 0 && Number.isFinite(ambientFps) ? 1000 / ambientFps : 0,
+         visible: true,
++        until: 0,
++        engaged: 0,
++        held: null,
+         rect: null,
+         manual: null,
+         spoken: null,
+@@ -115,19 +206,24 @@ export const live = (target, name, options = {}) => {
+             for (const entry of entries)
+                 instance.visible = entry.isIntersecting;
+             instance.rect = null;
++            if (instance.visible)
++                touch(instance);
+         })
+         : null;
+     observer?.observe(svg);
+-    const onClick = () => motion.boop();
++    const onClick = () => {
++        motion.boop();
++        engage(instance);
++    };
+     if (boop ?? true) {
+         svg.addEventListener("click", onClick);
+         svg.style.cursor = "pointer";
+     }
+-    let detach = null;
++    let unlisten = null;
+     active.add(instance);
+-    start();
++    touch(instance);
+     const voice = (source) => {
+-        detach?.();
++        unlisten?.();
+         let context;
+         let node;
+         let owned = null;
+@@ -167,9 +263,11 @@ export const live = (target, name, options = {}) => {
+             node.disconnect(analyser);
+             instance.listener = null;
+             void owned?.close();
+-            detach = null;
++            unlisten = null;
++            engage(instance);
+         };
+-        detach = release;
++        unlisten = release;
++        engage(instance);
+         return release;
+     };
+     return {
+@@ -177,25 +275,31 @@ export const live = (target, name, options = {}) => {
+         get mood() {
+             return motion.mood;
+         },
+-        set: (next) => motion.set(next),
+-        boop: () => motion.boop(),
++        set: (next) => {
++            motion.set(next);
++            touch(instance);
++        },
++        boop: onClick,
+         look: (x, y) => {
+             instance.manual = { x, y };
++            engage(instance);
+         },
+         release: () => {
+             instance.manual = null;
++            engage(instance);
+         },
+         speak: (level, tone = 0.5) => {
+             instance.spoken = { level, tone, at: performance.now() };
++            engage(instance);
+         },
+         voice,
+         destroy: () => {
+-            detach?.();
++            unlisten?.();
+             observer?.disconnect();
+             svg.removeEventListener("click", onClick);
+             active.delete(instance);
+             if (active.size === 0)
+-                stop();
++                detach();
+         },
+     };
+ };
