@@ -23,7 +23,7 @@ export type Profile = typeof Profile.Type;
 export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("location"), origin: Schema.String, id: ProfileId, personal: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("page"), url: Schema.String, title: Schema.String, photo: Schema.NullOr(Schema.String), profile: Schema.NullOr(Schema.String) }),
-	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean }),
+	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean, editing: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("asking"), reason: Schema.NullOr(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("closed") }),
 ]);
@@ -52,7 +52,9 @@ export const originOf = (input: string): string | null => {
 	return url.origin;
 };
 
-export const Site = Schema.Struct({ origin: Schema.String, saved: Schema.Boolean });
+export const Site = Schema.Struct({ origin: Schema.String, saved: Schema.Boolean, automatic: Schema.Boolean });
+export const Intent = Schema.Literals(["save", "login", "signup"]);
+export type Intent = typeof Intent.Type;
 export type Site = typeof Site.Type;
 
 export const Credential = Schema.Union([

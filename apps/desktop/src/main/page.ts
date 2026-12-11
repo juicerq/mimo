@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { MessageChannelMain, WebContentsView, session, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
+import * as Vault from "./vault.ts";
 import * as Snapshot from "./snapshot.ts";
 import * as Window from "./window.ts";
 
@@ -60,7 +61,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 	const preferences = pageOf(profile);
 	const view = new WebContentsView({ webPreferences: preferences });
 	const wired = new WeakSet<WebContents>();
-	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false, manual: false };
+	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false, editing: false, manual: false };
 
 	const contents = () => Option.match(state.popup, { onNone: () => view.webContents, onSome: (popup) => popup.webContents });
 
@@ -100,6 +101,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		const popup = new WebContentsView({ ...options, webPreferences: preferences });
 		state.popup = Option.some(popup);
 		popup.setBounds(view.getBounds());
+		popup.setVisible(!state.editing);
 		window.contentView.addChildView(popup);
 		guard(popup.webContents);
 		changed();
@@ -211,20 +213,23 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 	});
 
-	const enter = Effect.fnUntraced(function* (origin: string, username: string, password: string) {
+	const attempts = new Set<string>();
+
+	const enter = Effect.fnUntraced(function* (origin: string, { username, password }: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup") {
 		const current = contents();
-		if (!state.shown || current.isDestroyed() || current.isLoadingMainFrame() || !origin.startsWith("https://") || !URL.canParse(current.getURL()) || new URL(current.getURL()).origin !== origin) {
+		if (current.isDestroyed() || current.isLoadingMainFrame() || !origin.startsWith("https://") || !URL.canParse(current.getURL()) || new URL(current.getURL()).origin !== origin) {
 			return yield* failed("A página mudou. Confira o endereço e tente de novo.");
 		}
+		state.manual = true;
 		yield* Effect.callback<void, Browser.Failed>((resume) => {
 			const { port1, port2 } = new MessageChannelMain();
 			port1.once("message", ({ data }) => {
 				port1.close();
-				resume(data === true ? Effect.void : Effect.fail(failed("Confira o formulário ou entre manualmente.")));
+				resume(data === true ? Effect.void : Effect.fail(failed("Confira se o formulário corresponde à ação. Se precisar, cancele e entre no próprio site.")));
 			});
 			port1.start();
 			try {
-				current.mainFrame.postMessage("fill-login", { origin, username, password }, [port2]);
+				current.mainFrame.postMessage("fill-login", { origin, username, password, intent }, [port2]);
 			} catch {
 				port1.close();
 				port2.close();
@@ -232,11 +237,22 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 			}
 			return Effect.sync(() => port1.close());
 		}).pipe(Effect.timeoutOrElse({ duration: "4 seconds", orElse: () => Effect.fail(failed("A página não confirmou o preenchimento.")) }));
+		if (intent !== "fill") {
+			yield* settle(AFTER_LOAD).pipe(Effect.timeoutOption("8 seconds"));
+		}
 	});
 
 	const opened: Browser.View = {
 		locations,
 		enter,
+		login: Effect.fnUntraced(function* (origin: string, sealed: string) {
+			if (attempts.has(origin) || !sealed.startsWith(Vault.AUTOMATIC)) {
+				return yield* failed("Conclua o login manualmente.");
+			}
+			attempts.add(origin);
+			const login = yield* Vault.unlock(profile, origin, null, sealed).pipe(Effect.mapError(() => failed("Login indisponível.")));
+			yield* enter(origin, login, "login");
+		}),
 		open: (url) => Effect.tryPromise({
 			try: () => contents().loadURL(url),
 			catch: (error) => failed(`A página não abriu: ${error instanceof Error ? error.message : String(error)}`),
@@ -270,13 +286,20 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 			deltaX: 0,
 			deltaY: direction === "down" ? SCROLL_STEP : -SCROLL_STEP,
 		}).pipe(Effect.andThen(settle(AFTER_ACT))),
-		present: (open, asking) => Effect.sync(() => {
+		present: (open, asking, editing) => Effect.sync(() => {
+			state.editing = editing;
+			view.setVisible(!editing);
+			Option.map(state.popup, (popup) => popup.setVisible(!editing));
 			state.shown = open;
 			state.asking = asking;
 			place();
 			if (open) {
 				state.manual = true;
-				contents().focus();
+				if (editing) {
+					window.webContents.focus();
+				} else {
+					contents().focus();
+				}
 				return;
 			}
 			save();

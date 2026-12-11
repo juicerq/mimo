@@ -7,6 +7,7 @@ import { safeStorage } from "electron";
 import { unzipSync } from "fflate";
 import * as Pgp from "openpgp";
 
+export const AUTOMATIC = "auto:";
 const LIMIT = 16 * 1024 * 1024;
 const config = { maxDecompressedMessageSize: LIMIT, maxArgon2MemoryExponent: 18 };
 const refused = (reason: string) => new Conversation.Refused({ reason });
@@ -90,8 +91,8 @@ const select = Effect.fnUntraced(function* (origin: string, source: Extract<Brow
 
 const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
 
-export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileId, origin: string, key: string, source: Browser.Credential) {
-	if (!origin.startsWith("https://") || key.trim().length < 12) {
+export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileId, origin: string, key: string | null, source: Browser.Credential) {
+	if (!origin.startsWith("https://") || (key !== null && key.trim().length < 12)) {
 		return yield* refused("Use um site HTTPS e uma chave pessoal com pelo menos 12 caracteres.");
 	}
 	if (!available()) {
@@ -104,6 +105,9 @@ export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileI
 	const plain = yield* encode({ profile, origin, username: login.username, password: login.password }).pipe(Effect.mapError(() => refused("Confira o usuário e a senha.")));
 	return yield* Effect.tryPromise({
 		try: async () => {
+			if (key === null) {
+				return AUTOMATIC + safeStorage.encryptString(plain).toString("base64");
+			}
 			const encrypted = await Pgp.encrypt({
 				message: await Pgp.createMessage({ text: plain }),
 				passwords: [key],
@@ -116,13 +120,21 @@ export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileI
 	});
 });
 
-export const unlock = Effect.fn("Vault.unlock")(function* (profile: Browser.ProfileId, origin: string, key: string, sealed: string) {
+export const unlock = Effect.fn("Vault.unlock")(function* (profile: Browser.ProfileId, origin: string, key: string | null, sealed: string) {
 	if (!available()) {
 		return yield* unavailable();
 	}
 	const invalid = () => refused("Não consegui desbloquear. Confira a chave pessoal e o cofre do sistema.");
 	const plain = yield* Effect.tryPromise({
-		try: () => open(Buffer.from(safeStorage.decryptString(Buffer.from(sealed, "base64")), "base64"), key),
+		try: async () => {
+			if (sealed.startsWith(AUTOMATIC) !== (key === null)) {
+				throw new Error();
+			}
+			if (key === null) {
+				return safeStorage.decryptString(Buffer.from(sealed.slice(AUTOMATIC.length), "base64"));
+			}
+			return open(Buffer.from(safeStorage.decryptString(Buffer.from(sealed, "base64")), "base64"), key);
+		},
 		catch: invalid,
 	});
 	const login = yield* decode(plain).pipe(Effect.mapError(invalid));

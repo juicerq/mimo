@@ -89,11 +89,15 @@ const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
 
 const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
+const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("login") }));
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
 
 const handoffReason = (row: Feed.Row): string | null => {
 	if (row.kind !== "tool" || row.name !== BROWSE) {
 		return null;
+	}
+	if (row.result === null && Option.isSome(decodeLogin(row.input))) {
+		return "Confira o login neste site.";
 	}
 	return Option.match(decodeHandoff(row.input), { onNone: () => null, onSome: ({ reason }) => reason });
 };

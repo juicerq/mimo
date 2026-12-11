@@ -18,6 +18,7 @@ const schema = Schema.Struct({
 	photo: Schema.NullOr(Schema.String),
 	profile: Schema.NullOr(Schema.String),
 	showing: Schema.Boolean,
+	editing: Schema.Boolean,
 	asking: Schema.NullOr(Schema.String),
 });
 type Browsing = typeof schema.Type;
@@ -30,7 +31,7 @@ export interface Showing {
 	readonly browsing: Browsing;
 }
 
-const START: Browsing = { origin: "", id: null, personal: false, url: "", title: "", photo: null, profile: null, showing: false, asking: null };
+const START: Browsing = { origin: "", id: null, personal: false, url: "", title: "", photo: null, profile: null, showing: false, editing: false, asking: null };
 
 const step = (browsing: Browsing, event: Browser.Event): Browsing => {
 	switch (event.type) {
@@ -39,7 +40,7 @@ const step = (browsing: Browsing, event: Browser.Event): Browsing => {
 		case "page":
 			return { ...browsing, url: event.url, title: event.title, photo: event.photo, profile: event.profile };
 		case "showing":
-			return { ...browsing, showing: event.open };
+			return { ...browsing, showing: event.open, editing: event.editing };
 		case "asking":
 			return { ...browsing, asking: event.reason };
 		case "closed":

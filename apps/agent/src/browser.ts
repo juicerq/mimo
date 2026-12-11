@@ -41,14 +41,15 @@ export class Failed extends Schema.TaggedError<Failed>()("Browser.Failed", {
 
 export interface View {
 	readonly locations: Stream.Stream<string>;
-	readonly enter: (origin: string, username: string, password: string) => Effect.Effect<void, Failed>;
+	readonly login: (origin: string, sealed: string) => Effect.Effect<void, Failed>;
+	readonly enter: (origin: string, login: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup") => Effect.Effect<void, Failed>;
 	readonly open: (url: string) => Effect.Effect<void, Failed>;
 	readonly click: (ref: string) => Effect.Effect<void, Failed>;
 	readonly fill: (ref: string, text: string) => Effect.Effect<void, Failed>;
 	readonly press: (key: Key) => Effect.Effect<void, Failed>;
 	readonly scroll: (direction: Direction) => Effect.Effect<void, Failed>;
 	readonly read: Effect.Effect<{ readonly page: Page; readonly photo: string | null }, Failed>;
-	readonly present: (open: boolean, asking: boolean) => Effect.Effect<void>;
+	readonly present: (open: boolean, asking: boolean, editing: boolean) => Effect.Effect<void>;
 }
 
 export class Views extends Context.Service<Views, {
@@ -59,6 +60,7 @@ export class Views extends Context.Service<Views, {
 export type Action =
 	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
+	| { readonly action: "login" }
 	| { readonly action: "click"; readonly ref: string }
 	| { readonly action: "fill"; readonly ref: string; readonly text: string }
 	| { readonly action: "press"; readonly key: Key }
@@ -81,7 +83,7 @@ interface Session {
 
 export interface Interface {
 	readonly browse: (botId: Bot.Id, action: Action) => Effect.Effect<Result, Failed>;
-	readonly present: (botId: Bot.Id, open: boolean) => Effect.Effect<void>;
+	readonly present: (botId: Bot.Id, open: boolean, editing?: boolean) => Effect.Effect<void>;
 	readonly waiting: (botId: Bot.Id) => Effect.Effect<boolean>;
 	readonly answer: (botId: Bot.Id, helped: boolean) => Effect.Effect<void>;
 	readonly close: (botId: Bot.Id) => Effect.Effect<void>;
@@ -192,7 +194,7 @@ const make = Effect.gen(function* () {
 		return named;
 	});
 
-	const present = Effect.fn("Browser.present")(function* (botId: Bot.Id, open: boolean) {
+	const present = Effect.fn("Browser.present")(function* (botId: Bot.Id, open: boolean, editing = false) {
 		const current = yield* Ref.modify(sessions, (map) => {
 			const page = map.get(botId);
 			if (!page || (open && [...map.values()].some((other) => other !== page && other.shown))) {
@@ -206,8 +208,10 @@ const make = Effect.gen(function* () {
 		if (!open && current.value.personal) {
 			return yield* close(botId);
 		}
-		yield* current.value.view.present(open, Option.isSome(current.value.waiting));
-		yield* emit(botId, { type: "showing", open });
+		const asking = Option.isSome(current.value.waiting);
+		const form = editing && open && (current.value.personal || asking);
+		yield* current.value.view.present(open, asking, form);
+		yield* emit(botId, { type: "showing", open, editing: form });
 	});
 
 	const waiting = (botId: Bot.Id) => session(botId).pipe(Effect.map((current) => Option.exists(current, (page) => Option.isSome(page.waiting))));
@@ -284,6 +288,25 @@ const make = Effect.gen(function* () {
 		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
 	});
 
+	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id) {
+		const current = yield* started(botId);
+		const page = current.past.find((event) => event.type === "page");
+		const origin = page && BrowserContract.originOf(page.url);
+		if (!origin?.startsWith("https://")) {
+			return yield* handoff(botId, "Confira o endereço antes de entrar.");
+		}
+		const saved = yield* profiles.login(current.profile.id, origin);
+		if (Option.isNone(saved)) {
+			return yield* handoff(botId, "Entre no site ou salve o login para as próximas vezes.");
+		}
+		const sent = yield* current.view.login(origin, saved.value).pipe(Effect.isSuccess);
+		if (!sent) {
+			return yield* handoff(botId, "Confira o formulário e conclua a entrada.");
+		}
+		yield* change(botId, (state) => ({ ...state, last: "" }));
+		return { helped: true as const, ...yield* look(botId) };
+	});
+
 	const act = Effect.fnUntraced(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
 			case "open": {
@@ -307,6 +330,8 @@ const make = Effect.gen(function* () {
 				yield* (yield* started(botId)).view.scroll(action.direction);
 				return yield* look(botId);
 			}
+			case "login":
+				return yield* login(botId);
 			case "handoff":
 				return yield* handoff(botId, action.reason);
 			case "close": {

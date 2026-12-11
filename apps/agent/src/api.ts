@@ -138,7 +138,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Gmail.disconnect": ({ email }) => gmail.disconnect(Option.some(email)).pipe(Effect.mapError(refused)),
 
 		"Browser.watch": () => browser.watch,
-		"Browser.present": ({ botId, open }) => browser.present(botId, open),
+		"Browser.present": ({ botId, open, editing }) => browser.present(botId, open, editing),
 		"Browser.answer": ({ botId, helped }) => browser.answer(botId, helped),
 
 		"Profiles.list": Effect.fn("Api.listProfiles")(function* ({ botId }) {

@@ -433,12 +433,16 @@ export const Handoff = Html.component({
 	},
 	view: (h) => {
 		const { result, reason, botId } = h.props;
-		const profile = result === null ? Option.match(Browsing.find(h.queries.browsing, botId), { onNone: () => null, onSome: (page) => page.profile }) : null;
+		const active = result === null ? Option.getOrNull(Browsing.find(h.queries.browsing, botId)) : null;
+		if (result === null && !active?.asking) {
+			return h.div.class("contents");
+		}
+		const profile = active?.profile ?? null;
 		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
 			h.p.children("Preciso que você faça uma coisa no navegador."),
 			h.div.class(cx(QUOTE, "flex items-start gap-2.5")).children(
 				Icon(h, "globe", "mt-0.5 size-5 shrink-0 text-muted-foreground"),
-				h.span.class("min-w-0 text-sm").children(reason),
+				h.span.class("min-w-0 text-sm").children(active?.asking ?? reason),
 			),
 			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
 		);
@@ -449,7 +453,7 @@ export const Handoff = Html.component({
 				helped !== null && Actions(h).children(Outcome(h, helped, "Você fez", "Você cancelou")),
 			);
 		}
-		const showing = Option.exists(Browsing.find(h.queries.browsing, botId), (page) => page.showing);
+		const showing = active?.showing === true;
 		return card.children(
 			Actions(h).children(
 				h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(h.isRunning(Api.AnswerBrowser)).on("click", HandoffMessage.ClickedCancel()).children("Cancelar"),

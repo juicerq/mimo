@@ -76,7 +76,7 @@ export const AgentRpcs = RpcGroup.make(
 	}),
 
 	Rpc.make("Browser.watch", { success: Browser.Activity, stream: true }),
-	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean } }),
+	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean, editing: Schema.optionalKey(Schema.Boolean) } }),
 	Rpc.make("Browser.answer", { payload: { ...BotInput, helped: Schema.Boolean } }),
 
 	Rpc.make("Profiles.list", { payload: BotInput, success: Schema.Array(Browser.Profile), error: Bot.Missing }),
@@ -107,14 +107,14 @@ export const UpdateRpcs = RpcGroup.make(
 
 const ProfileInput = { ...BotInput, id: Browser.ProfileId };
 const SiteInput = { ...ProfileInput, origin: Schema.String };
-const LockedSite = { ...SiteInput, key: Schema.NonEmptyString };
+const LockedSite = { ...SiteInput, key: Schema.NullOr(Schema.NonEmptyString) };
 
 export const SiteRpcs = RpcGroup.make(
 	Rpc.make("Sites.list", { payload: ProfileInput, success: Schema.Array(Browser.Site), error: Conversation.Refused }),
 	Rpc.make("Sites.visit", { payload: SiteInput, error: Conversation.Refused }),
 	Rpc.make("Sites.remove", { payload: SiteInput, error: Conversation.Refused }),
-	Rpc.make("Sites.save", { payload: { ...LockedSite, credential: Browser.Credential }, error: Conversation.Refused }),
-	Rpc.make("Sites.fill", { payload: LockedSite, error: Conversation.Refused }),
+	Rpc.make("Sites.save", { payload: { ...LockedSite, credential: Browser.Credential, intent: Browser.Intent }, error: Conversation.Refused }),
+	Rpc.make("Sites.fill", { payload: { ...LockedSite, authorize: Schema.Boolean }, error: Conversation.Refused }),
 );
 
 export const Rpcs = AgentRpcs.merge(WindowRpcs, UpdateRpcs, SiteRpcs);

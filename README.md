@@ -34,7 +34,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 | Parte | O que faz |
 | --- | --- |
 | Computador | Roda `bash`, lê e edita arquivos a partir da sua pasta pessoal |
-| Navegador | Abre páginas, clica e preenche. Quando o site pede senha ou captcha, ele te passa o Navegador e espera |
+| Navegador | Abre páginas, clica e preenche. Entra com o login autorizado e te chama quando precisa de ajuda |
 | Pesquisa web | Usa a busca do próprio Claude ou do ChatGPT, sem chave nem serviço à parte |
 | Gmail | Lê os não lidos, escreve Rascunhos e responde. Enviar pede Aprovação |
 | Rotinas | Roda um pedido a cada tantos minutos enquanto o app está aberto |
@@ -47,18 +47,25 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 
 Abra **Sobre o bot → Configurações avançadas → Perfis do navegador → Sites**. Digite o endereço, escolha **Abrir site** e entre como de costume. Feche o Navegador quando terminar. O Bot pode usar essa sessão no mesmo perfil enquanto o site a mantiver válida. Use perfis diferentes para contas diferentes.
 
-Se a sessão expirar, o Bot pode pedir ajuda na conversa. Confira o endereço, faça o login, resolva eventuais verificações e clique em **Terminei**. A lista de Sites também inclui os endereços onde você concluiu esse pedido de ajuda. Abra o site para conferir se ainda está conectado.
+Se a sessão expirar, o Bot pode entrar de novo com o login que você autorizou. Quando precisar de ajuda, ele espera por você. Confira o endereço, resolva eventuais verificações e clique em **Terminei**. A lista de Sites também inclui os endereços onde você concluiu esse pedido de ajuda. Abra o site para conferir se ainda está conectado.
 
-### Salvar um login é opcional
+### No primeiro acesso
+
+Quando o Bot abrir um formulário, escolha **Salvar login** na barra do mimo. Para uma conta existente, informe o usuário e a senha e clique em **Salvar e entrar**. Para uma conta nova, abra a página de cadastro, escolha **Criar conta** e confirme em **Salvar e criar conta**. O mimo envia o formulário, guarda o login e devolve a página ao Bot. O site ainda pode recusar os dados ou pedir uma verificação. Se precisar corrigir os dados, use **Atualizar** em Sites.
+
+Com **Permitir login automático** ligado, o Bot pode entrar novamente sem pedir uma chave pessoal. Essa autorização vale para o endereço HTTPS exato, incluindo subdomínio e porta, no perfil daquele Bot. A senha fica protegida pelo cofre do sistema. Se preferir liberar cada preenchimento, desligue a opção antes de salvar e escolha uma chave pessoal de pelo menos 12 caracteres. Se já usa uma chave, marque **Permitir login automático** ao preencher e informe a chave uma última vez.
+
+O envio automático só funciona quando o mimo reconhece um formulário compatível e o destino é o mesmo site. Se precisar, escolha **Só salvar**, use **Preencher login** e termine a entrada no site. Formulários em etapas, códigos de confirmação e captchas podem exigir sua participação.
+
+### Salvar antes de navegar
 
 1. Em **Sites**, confira o endereço HTTPS e clique em **Salvar login**. Digite os dados ou escolha **Importar do Proton Pass**.
-2. Para importar, [exporte do Proton Pass](https://proton.me/support/pass-export) um ZIP criptografado sem anexos, de até 16 MB. Selecione o ZIP e digite a senha da exportação no mimo. O arquivo é aberto localmente em memória. Se houver mais de uma conta, indique o usuário ou e-mail. Só um login é salvo por perfil e endereço exato, incluindo subdomínio e porta. Não há sincronização.
-3. Escolha uma chave pessoal forte de pelo menos 12 caracteres, diferente da senha do site. O mimo usa essa chave e o cofre do sistema para proteger o login. Se perder a chave, substitua o login. Se o cofre estiver indisponível, entre diretamente no site.
-4. Quando precisar, clique em **Preencher login** na barra do Navegador e digite a chave pessoal. Confira a conta e envie o formulário no site. Em páginas com formulários ambíguos, dentro de outro quadro ou com autenticação em etapas, pode ser preciso entrar manualmente.
+2. Para importar, [exporte do Proton Pass](https://proton.me/support/pass-export) um ZIP criptografado sem anexos, de até 16 MB. Selecione o ZIP e digite a senha da exportação no mimo. O arquivo é aberto localmente em memória. Se houver mais de uma conta, indique o usuário ou e-mail. O mimo guarda um login por perfil e endereço. Não há sincronização.
+3. Confira a opção **Permitir login automático** e salve. Se o cofre do sistema estiver indisponível, entre diretamente no site. Se perder uma chave pessoal, substitua o login.
 
 Nunca envie o ZIP, a chave ou a senha na conversa. O Bot pode agir na conta conectada e ler o que o site mostrar. O preenchimento não entrega a senha à ferramenta de navegação. Isso não isola a conta de programas com acesso ao seu computador.
 
-**Remover** apaga o login salvo e os dados locais do site naquele perfil. Subdomínios podem compartilhar cookies. Para encerrar sessões no servidor, use os controles do próprio site. **Limpar perfil** remove todos os sites, logins salvos e dados de navegação do perfil.
+**Remover** apaga o login salvo e os dados locais do site naquele perfil. Subdomínios podem compartilhar cookies. Para encerrar sessões no servidor, use os controles do próprio site. **Limpar logins** remove todos os sites, logins salvos e dados de navegação do perfil.
 
 ## Bots conversam entre si
 

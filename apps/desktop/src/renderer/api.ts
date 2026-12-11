@@ -76,7 +76,7 @@ export class SaveSite extends UiRpc.CommandService<SaveSite>()("mimo/SaveSite", 
 	tag: "Sites.save",
 	invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })],
 }) {}
-export class FillSite extends UiRpc.CommandService<FillSite>()("mimo/FillSite", { ...target, tag: "Sites.fill" }) {}
+export class FillSite extends UiRpc.CommandService<FillSite>()("mimo/FillSite", { ...target, tag: "Sites.fill", invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })] }) {}
 
 export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
 export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {

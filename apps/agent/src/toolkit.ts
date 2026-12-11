@@ -151,8 +151,8 @@ const DeleteRoutine = make("delete_routine", "Apaga uma rotina.", {
 	routine: described(Routines.Name, "O nome da rotina."),
 });
 
-const Browse = make("browse", "Usa um navegador que a pessoa vê. Toda ação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. Quando a página pedir login, um código, ou qualquer coisa que só a pessoa pode fazer, chame handoff em vez de tentar sozinho.", {
-	action: described(Schema.Literals(["open", "look", "click", "fill", "press", "scroll", "handoff", "close"]), "O que fazer na página."),
+const Browse = make("browse", "Usa um navegador que a pessoa vê. Toda ação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. No formulário de entrada, use login uma vez. Ele usa o acesso autorizado ou pede ajuda à pessoa. Para cadastro, código ou captcha, use handoff.", {
+	action: described(Schema.Literals(["open", "look", "click", "fill", "press", "scroll", "login", "handoff", "close"]), "O que fazer na página."),
 	url: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^https?:\/\//u)), "Para open: o endereço completo, com https://.")),
 	profile: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)), "Para open: o nome do perfil do navegador, com os logins dele. Obrigatório quando você tem mais de um perfil; sem ele, a página continua no perfil que já está aberto.")),
 	ref: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^e\d+$/u, { message: "Use um ref como e12, copiado do último look." })), "Para click e fill: o ref do elemento, como e12.")),
@@ -353,6 +353,8 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 						return { action: "press", key: yield* need(input.key, "key") };
 					case "scroll":
 						return { action: "scroll", direction: yield* need(input.direction, "direction") };
+					case "login":
+						return { action: "login" };
 					case "handoff":
 						return { action: "handoff", reason: yield* need(input.reason, "reason") };
 					case "close":

@@ -14,6 +14,8 @@ const Fields = Schema.Literals(["username", "password", "key", "confirm", "passp
 const FormMessage = UiSchema.TaggedEnum({
 	Typed: { field: Fields, value: Schema.String },
 	Switched: {},
+	Toggle: {},
+	Intent: { intent: Browser.Intent },
 	Picked: { files: Schema.Array(Schema.instanceOf(File)) },
 	Loaded: { archive: Schema.Uint8Array, name: Schema.String },
 	Submit: {},
@@ -34,20 +36,24 @@ class ReadZip extends Command.Service<ReadZip>()("Sites.ReadZip", { args: { file
 const SiteProps = { botId: Bot.Id, id: Browser.ProfileId, origin: Schema.String };
 const blank = { username: "", password: "", key: "", confirm: "", passphrase: "", archive: null, name: "", error: null };
 
-const LoginForm = Html.component({
+const labels = { save: "Salvar login", login: "Salvar e entrar", signup: "Salvar e criar conta" };
+
+export const LoginForm = Html.component({
 	name: "SiteLogin",
-	props: Schema.Struct({ ...SiteProps, saved: Schema.Boolean }),
+	props: Schema.Struct({ ...SiteProps, saved: Schema.Boolean, entering: Schema.Boolean }),
 	model: Schema.Struct({
-		proton: Schema.Boolean, username: Schema.String, password: Schema.String, key: Schema.String, confirm: Schema.String,
+		automatic: Schema.Boolean, intent: Browser.Intent, proton: Schema.Boolean, username: Schema.String, password: Schema.String, key: Schema.String, confirm: Schema.String,
 		passphrase: Schema.String, archive: Schema.NullOr(Schema.Uint8Array), name: Schema.String, error: Schema.NullOr(Schema.String),
 	}),
 	message: FormMessage,
 	events: FormEvents,
 }).make({
-	init: () => ({ ...blank, proton: false }),
+	init: ({ props }) => ({ ...blank, automatic: true, intent: props.entering ? "login" as const : "save" as const, proton: false }),
 	update: {
 		Typed: ($, { field, value }) => $.evolve({ [field]: value, error: null }),
-		Switched: ($) => $.set({ ...blank, proton: !$.model.proton }),
+		Switched: ($) => $.evolve({ ...blank, proton: !$.model.proton }),
+		Toggle: ($) => $.evolve({ automatic: !$.model.automatic, key: "", confirm: "", error: null }),
+		Intent: ($, { intent }) => $.evolve({ intent, error: null }),
 		Picked: ($, { files }) => {
 			const [file] = files;
 			if (!file) {
@@ -60,9 +66,9 @@ const LoginForm = Html.component({
 		},
 		Loaded: ($, { archive, name }) => $.evolve({ archive, name }),
 		Submit: ($) => {
-			const { key, confirm, proton, password, passphrase, archive } = $.model;
+			const { key, confirm, proton, password, passphrase, archive, automatic, intent } = $.model;
 			const username = $.model.username.trim();
-			if (key.trim().length < 12 || key !== confirm) {
+			if (!automatic && (key.trim().length < 12 || key !== confirm)) {
 				return $.evolve({ error: "Use uma chave de pelo menos 12 caracteres e repita a mesma chave." });
 			}
 			if (proton && (!archive || !passphrase) || !proton && (!username || !password)) {
@@ -70,25 +76,32 @@ const LoginForm = Html.component({
 			}
 			const credential: Browser.Credential = proton && archive ? { kind: "proton", archive, passphrase, username } : { kind: "manual", username, password };
 			const { botId, id, origin } = $.props;
-			return $.evolve({ error: null }).run(Api.SaveSite.make({ botId, id, origin, key, credential }).pipe(Command.match({
+			return $.evolve({ error: null }).run(Api.SaveSite.make({ botId, id, origin, key: automatic ? null : key, credential, intent }).pipe(Command.match({
 				onSuccess: () => FormMessage.Saved(),
 				onFailure: (error) => FormMessage.Failed({ reason: error.message }),
 			})));
 		},
-		Saved: ($) => $.emit(FormEvents.Closed()),
+		Saved: ($) => $.model.intent === "save" ? $.emit(FormEvents.Closed()) : $.evolve(blank),
 		Cancel: ($) => $.emit(FormEvents.Closed()),
 		Failed: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {
 		const busy = h.isRunning(Api.SaveSite) || h.isRunning(ReadZip);
-		const submit = h.props.saved ? "Substituir login" : "Salvar login";
+		const submit = h.props.saved ? "Substituir login" : labels[model.intent];
 		const input = (field: typeof Fields.Type, label: string) => h.label.class("block space-y-1").children(
 			h.span.class("text-xs font-medium").children(label),
 			h.input.class(FIELD).attrs({ type: field === "username" ? "text" : "password", "aria-label": label, autocomplete: "off", spellcheck: "false" })
 				.value(model[field]).disabled(busy).on("input", ({ value }) => FormMessage.Typed({ field, value })),
 		);
 		return h.form.class("space-y-2").on("submit", FormMessage.Submit()).children(
-			h.p.class("text-xs font-medium wrap-anywhere").children(h.props.origin),
+			h.p.class("text-sm font-medium wrap-anywhere").children(h.props.origin),
+			h.props.entering && h.div.class("flex gap-1 rounded-lg bg-muted p-1").children(
+				(["login", "signup", "save"] as const).map((intent) =>
+					Button(h, { variant: model.intent === intent ? "default" : "ghost", size: "sm", class: "flex-1" })
+						.attr("aria-pressed", model.intent === intent ? "true" : "false").disabled(busy).on("click", FormMessage.Intent({ intent }))
+						.children(({ login: "Entrar", signup: "Criar conta", save: "Só salvar" })[intent])
+				),
+			),
 			Button(h, { size: "xs", variant: "outline" }).disabled(busy).on("click", FormMessage.Switched()).children(model.proton ? "Digitar login" : "Importar do Proton Pass"),
 			model.proton && h.div.class("space-y-2").children(
 				h.p.class("text-xs leading-relaxed text-muted-foreground").children("Escolha o ZIP criptografado. Só o login deste endereço será salvo."),
@@ -101,9 +114,21 @@ const LoginForm = Html.component({
 			),
 			input("username", model.proton ? "Usuário ou e-mail (opcional)" : "Usuário ou e-mail"),
 			!model.proton && input("password", "Senha do site"),
-			h.p.class("border-t pt-2 text-xs leading-relaxed text-muted-foreground").children("Crie uma chave pessoal de 12 ou mais caracteres para liberar o preenchimento. O Mimo não guarda essa chave."),
-			input("key", "Chave pessoal"),
-			input("confirm", "Repita a chave"),
+			h.button.attrs({ type: "button", role: "switch", "aria-checked": model.automatic ? "true" : "false" }).disabled(busy)
+				.class("flex w-full items-center justify-between gap-3 border-t pt-3 text-left text-sm font-medium")
+				.on("click", FormMessage.Toggle()).children(
+					"Permitir login automático",
+					h.span.class(cx("flex h-5 w-9 shrink-0 rounded-full p-0.5", model.automatic ? "justify-end bg-primary" : "bg-muted-foreground")).children(
+						h.span.class("size-4 rounded-full bg-background"),
+					),
+				),
+			h.p.class("text-xs leading-relaxed text-muted-foreground").children(model.automatic
+				? "Este bot poderá entrar neste site com este perfil sem pedir sua chave. O cofre do sistema protege a senha."
+				: "Escolha uma chave de pelo menos 12 caracteres. Você precisará dela a cada preenchimento."),
+			!model.automatic && h.div.class("space-y-2").children(
+				input("key", "Chave pessoal"),
+				input("confirm", "Repita a chave"),
+			),
 			model.error && h.p.attr("role", "alert").class("text-xs text-destructive").children(model.error),
 			h.div.class("flex justify-end gap-1").children(
 				Button(h, { size: "sm", variant: "ghost" }).disabled(busy).on("click", FormMessage.Cancel()).children("Cancelar"),
@@ -160,7 +185,7 @@ export const Sites = Html.component({
 		const error = model.error && h.p.attr("role", "alert").class("text-xs text-destructive wrap-anywhere").children(model.error);
 		if (model.mode === "save") {
 			return h.div.class("px-3 pb-3").children(LoginForm(h, {
-				props: { ...h.props, origin: model.origin, saved: saved(model.origin) },
+				props: { ...h.props, origin: model.origin, saved: saved(model.origin), entering: false },
 				onEmit: { Closed: () => Message.Reset() },
 			}));
 		}
@@ -190,7 +215,7 @@ export const Sites = Html.component({
 			sites.map((entry) => h.div.key(entry.origin).class("space-y-1 border-t pt-2").children(
 				h.button.attr("type", "button").class("flex w-full items-center gap-1.5 rounded text-left text-sm font-medium hover:underline focus-visible:ring-2")
 					.disabled(busy).on("click", Message.Visit({ origin: entry.origin })).children(Icon(h, "globe", "size-4 shrink-0"), h.span.class("min-w-0 wrap-anywhere").children(entry.origin)),
-				entry.saved && h.p.class("text-xs text-muted-foreground").children("Login salvo"),
+				entry.saved && h.p.class("text-xs text-muted-foreground").children(entry.automatic ? "Login automático" : "Login com chave pessoal"),
 				h.div.class("flex flex-wrap gap-1").children(
 					entry.origin.startsWith("https://") && save(entry.origin),
 					Button(h, { size: "xs", variant: "ghost", class: "text-destructive" }).disabled(busy).on("click", Message.Remove({ origin: entry.origin })).children("Remover"),
