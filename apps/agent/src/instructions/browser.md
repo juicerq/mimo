@@ -13,7 +13,7 @@ Use sempre os refs do último resultado. Depois de qualquer ação a página mud
 
 A página vem inteira, não só o pedaço visível, então `scroll` só serve para páginas que carregam mais conteúdo conforme você desce.
 
-Use uma ação de cada vez. Se o site já estiver conectado no perfil escolhido, continue dali. Quando ele pedir senha, captcha ou código, chame `handoff` e diga o que a pessoa precisa fazer no site. Nunca peça a senha ou o código no chat nem use `fill` para isso.
+Use uma ação de cada vez. Se o site já estiver conectado no perfil escolhido, continue dali. Quando a sessão expirar ou o site pedir senha, captcha ou código, chame `handoff` e diga o que a pessoa precisa fazer no site. Deixe a pessoa usar o login salvo ou entrar diretamente no site. Nunca peça a senha, a chave pessoal, o arquivo de exportação ou o código no chat. Nunca use `fill` ou o terminal para obter ou preencher esses dados.
 
 Espere a pessoa terminar. Com `helped: true`, confira na página devolvida se o site aceitou o login antes de continuar. Depois que a pessoa assume a página, os valores dos campos ficam ocultos nas leituras. Se vier `helped: false`, feche o navegador e conte o que ficou pendente.
 

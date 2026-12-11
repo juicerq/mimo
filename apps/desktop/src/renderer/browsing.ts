@@ -10,6 +10,9 @@ import * as UiRpc from "effect/ui/UiRpc";
 import { Client } from "./client.ts";
 
 const schema = Schema.Struct({
+	origin: Schema.String,
+	id: Schema.NullOr(Browser.ProfileId),
+	personal: Schema.Boolean,
 	url: Schema.String,
 	title: Schema.String,
 	photo: Schema.NullOr(Schema.String),
@@ -27,10 +30,12 @@ export interface Showing {
 	readonly browsing: Browsing;
 }
 
-const START: Browsing = { url: "", title: "", photo: null, profile: null, showing: false, asking: null };
+const START: Browsing = { origin: "", id: null, personal: false, url: "", title: "", photo: null, profile: null, showing: false, asking: null };
 
 const step = (browsing: Browsing, event: Browser.Event): Browsing => {
 	switch (event.type) {
+		case "location":
+			return { ...browsing, origin: event.origin, id: event.id, personal: event.personal };
 		case "page":
 			return { ...browsing, url: event.url, title: event.title, photo: event.photo, profile: event.profile };
 		case "showing":

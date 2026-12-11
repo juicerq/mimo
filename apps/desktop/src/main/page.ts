@@ -4,8 +4,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { join } from "node:path";
 import * as Schema from "effect/Schema";
-import { WebContentsView, session, shell, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
+import { MessageChannelMain, WebContentsView, session, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import * as Snapshot from "./snapshot.ts";
 import * as Window from "./window.ts";
 
@@ -29,6 +32,7 @@ const partitionOf = (profile: BrowserContract.ProfileId) => `persist:profile-${p
 
 const pageOf = (profile: BrowserContract.ProfileId) => ({
 	partition: partitionOf(profile),
+	preload: join(import.meta.dirname, "../preload/login.cjs"),
 	sandbox: true,
 	contextIsolation: true,
 	nodeIntegration: false,
@@ -60,6 +64,26 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 
 	const contents = () => Option.match(state.popup, { onNone: () => view.webContents, onSome: (popup) => popup.webContents });
 
+	const listeners = new Set<() => void>();
+	const changed = () => {
+		for (const listener of listeners) {
+			listener();
+		}
+	};
+	const locations = Stream.callback<string>((queue) => Effect.acquireRelease(
+		Effect.sync(() => {
+			const tell = () => {
+				const current = contents();
+				const url = current.isDestroyed() ? "" : current.getURL();
+				Queue.offerUnsafe(queue, WEB.test(url) && URL.canParse(url) ? new URL(url).origin : "");
+			};
+			listeners.add(tell);
+			tell();
+			return tell;
+		}),
+		(tell) => Effect.sync(() => listeners.delete(tell)),
+	)).pipe(Stream.changes);
+
 	const stage = () => {
 		const { width, height } = window.getContentBounds();
 		const foot = state.asking ? FOOT_BAR : 0;
@@ -78,9 +102,11 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		popup.setBounds(view.getBounds());
 		window.contentView.addChildView(popup);
 		guard(popup.webContents);
+		changed();
 		popup.webContents.once("destroyed", () => {
 			if (Option.contains(state.popup, popup)) {
 				state.popup = Option.none();
+				changed();
 			}
 			if (!window.isDestroyed()) {
 				window.contentView.removeChildView(popup);
@@ -90,6 +116,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 	};
 
 	const guard = (watched: WebContents) => {
+		watched.on("did-navigate", changed);
 		watched.setWindowOpenHandler(({ url }) => {
 			if (!WEB.test(url) || Option.isSome(state.popup)) {
 				return { action: "deny" };
@@ -100,7 +127,6 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		watched.on("will-navigate", (event, url) => {
 			if (!WEB.test(url)) {
 				event.preventDefault();
-				void shell.openExternal(url);
 			}
 		});
 	};
@@ -185,7 +211,32 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 	});
 
+	const enter = Effect.fnUntraced(function* (origin: string, username: string, password: string) {
+		const current = contents();
+		if (!state.shown || current.isDestroyed() || current.isLoadingMainFrame() || !origin.startsWith("https://") || !URL.canParse(current.getURL()) || new URL(current.getURL()).origin !== origin) {
+			return yield* failed("A página mudou. Confira o endereço e tente de novo.");
+		}
+		yield* Effect.callback<void, Browser.Failed>((resume) => {
+			const { port1, port2 } = new MessageChannelMain();
+			port1.once("message", ({ data }) => {
+				port1.close();
+				resume(data === true ? Effect.void : Effect.fail(failed("Confira o formulário ou entre manualmente.")));
+			});
+			port1.start();
+			try {
+				current.mainFrame.postMessage("fill-login", { origin, username, password }, [port2]);
+			} catch {
+				port1.close();
+				port2.close();
+				resume(Effect.fail(failed("A página mudou. Tente de novo.")));
+			}
+			return Effect.sync(() => port1.close());
+		}).pipe(Effect.timeoutOrElse({ duration: "4 seconds", orElse: () => Effect.fail(failed("A página não confirmou o preenchimento.")) }));
+	});
+
 	const opened: Browser.View = {
+		locations,
+		enter,
 		open: (url) => Effect.tryPromise({
 			try: () => contents().loadURL(url),
 			catch: (error) => failed(`A página não abriu: ${error instanceof Error ? error.message : String(error)}`),
@@ -234,11 +285,15 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 	return { view: opened, close };
 };
 
-const erase = (profile: BrowserContract.ProfileId) => wipe(partitionOf(profile));
+const erase = (profile: BrowserContract.ProfileId, origin?: string) => wipe(partitionOf(profile), origin);
 
-const wipe = (partition: string) => Effect.tryPromise({
+const wipe = (partition: string, origin?: string) => Effect.tryPromise({
 	try: async () => {
 		const target = session.fromPartition(partition);
+		if (origin !== undefined) {
+			await target.clearData({ origins: [origin], originMatchingMode: "origin-in-all-contexts" });
+			return;
+		}
 		await target.clearStorageData();
 		await target.clearCache();
 		await target.clearAuthCache();

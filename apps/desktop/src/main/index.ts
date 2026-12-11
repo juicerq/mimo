@@ -7,6 +7,7 @@ import { app, dialog } from "electron";
 import * as Page from "./page.ts";
 import * as Pictures from "./pictures.ts";
 import * as Server from "./server.ts";
+import * as Sites from "./sites.ts";
 import * as Updates from "./updates.ts";
 import * as Window from "./window.ts";
 
@@ -24,7 +25,7 @@ Pictures.claim();
 const agent = Agent.layer.pipe(Layer.provide(Page.layer));
 
 const main = Layer.mergeAll(Server.layer, Pictures.layer).pipe(
-	Layer.provide(Layer.mergeAll(Window.handlers, Updates.handlers)),
+	Layer.provide(Layer.mergeAll(Window.handlers, Updates.handlers, Sites.handlers)),
 	Layer.provideMerge(agent),
 	Layer.provideMerge(Window.layer),
 );

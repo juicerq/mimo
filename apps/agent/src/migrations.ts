@@ -326,6 +326,16 @@ const browserProfiles = Effect.gen(function* () {
 	yield* sql`CREATE UNIQUE INDEX browser_profile_name ON browser_profiles (botId, lower("name"))`;
 });
 
+const browserSites = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE browser_sites (
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,
+		origin text NOT NULL,
+		sealed text,
+		PRIMARY KEY (profileId, origin)
+	)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -336,4 +346,5 @@ export const all = {
 	"7_account_names": accountNames,
 	"8_settled_turns": settledTurns,
 	"9_browser_profiles": browserProfiles,
+	"10_browser_sites": browserSites,
 };

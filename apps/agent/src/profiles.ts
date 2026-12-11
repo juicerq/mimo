@@ -52,6 +52,8 @@ export function find(profiles: readonly Browser.Profile[], name: string): Option
 
 export interface Interface {
 	readonly list: (botId: Bot.Id) => Effect.Effect<readonly Browser.Profile[]>;
+	readonly remember: (id: Browser.ProfileId, origin: string) => Effect.Effect<void>;
+	readonly clear: (id: Browser.ProfileId) => Effect.Effect<void>;
 	readonly create: (botId: Bot.Id, name: string) => Effect.Effect<Browser.Profile, Taken | Full>;
 	readonly rename: (botId: Bot.Id, id: Browser.ProfileId, name: string) => Effect.Effect<void, Taken | Missing>;
 	readonly remove: (botId: Bot.Id, id: Browser.ProfileId) => Effect.Effect<void, Missing | Last>;
@@ -112,7 +114,12 @@ const make = Effect.gen(function* () {
 		yield* sql`DELETE FROM browser_profiles WHERE id = ${id} AND botId = ${botId}`.pipe(Effect.orDie);
 	});
 
-	return Service.of({ list, create, rename, remove });
+	const remember = (id: Browser.ProfileId, origin: string) =>
+		sql`INSERT OR IGNORE INTO browser_sites (profileId, origin) SELECT id, ${origin} FROM browser_profiles WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie);
+
+	const clear = (id: Browser.ProfileId) => sql`DELETE FROM browser_sites WHERE profileId = ${id}`.pipe(Effect.asVoid, Effect.orDie);
+
+	return Service.of({ list, create, rename, remove, remember, clear });
 });
 
 export const layer = Layer.effect(Service, make);

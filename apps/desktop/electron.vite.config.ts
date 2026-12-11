@@ -38,7 +38,13 @@ export default defineConfig({
 	},
 	preload: {
 		build: {
-			rollupOptions: { output: { format: "cjs", entryFileNames: "[name].cjs" } },
+			rollupOptions: {
+				input: {
+					index: fileURLToPath(new URL("src/preload/index.ts", import.meta.url)),
+					login: fileURLToPath(new URL("src/preload/login.ts", import.meta.url)),
+				},
+				output: { format: "cjs", entryFileNames: "[name].cjs" },
+			},
 		},
 	},
 	renderer: {

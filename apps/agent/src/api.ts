@@ -157,6 +157,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 			yield* found(botId);
 			yield* ownedProfile(botId, id);
 			yield* browser.erase(botId, id).pipe(Effect.mapError(refused));
+			yield* profiles.clear(id);
 		}),
 		"Profiles.remove": Effect.fn("Api.removeProfile")(function* ({ botId, id }) {
 			yield* found(botId);

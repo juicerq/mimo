@@ -21,6 +21,7 @@ export const Profile = Schema.Struct({
 export type Profile = typeof Profile.Type;
 
 export const Event = Schema.Union([
+	Schema.Struct({ type: Schema.Literal("location"), origin: Schema.String, id: ProfileId, personal: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("page"), url: Schema.String, title: Schema.String, photo: Schema.NullOr(Schema.String), profile: Schema.NullOr(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("asking"), reason: Schema.NullOr(Schema.String) }),
@@ -33,3 +34,29 @@ export const Activity = Schema.Struct({
 	event: Event,
 });
 export type Activity = typeof Activity.Type;
+
+export const originOf = (input: string): string | null => {
+	const text = input.trim();
+	if (!text || /[\\\s@]/u.test(text)) {
+		return null;
+	}
+	const address = text.includes("://") ? text : `https://${text}`;
+	if (!URL.canParse(address)) {
+		return null;
+	}
+	const url = new URL(address);
+	const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+	if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
+		return null;
+	}
+	return url.origin;
+};
+
+export const Site = Schema.Struct({ origin: Schema.String, saved: Schema.Boolean });
+export type Site = typeof Site.Type;
+
+export const Credential = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("manual"), username: Schema.NonEmptyString, password: Schema.NonEmptyString }),
+	Schema.Struct({ kind: Schema.Literal("proton"), archive: Schema.Uint8ArrayFromBase64, passphrase: Schema.NonEmptyString, username: Schema.String }),
+]);
+export type Credential = typeof Credential.Type;

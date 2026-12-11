@@ -58,7 +58,25 @@ export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconn
 }) {}
 
 export class Present extends UiRpc.CommandService<Present>()("mimo/Present", { ...target, tag: "Browser.present" }) {}
-export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer" }) {}
+export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer", invalidates: () => [ListSites] }) {}
+
+export class ListSites extends UiRpc.QueryService<ListSites>()("mimo/ListSites", { ...target, tag: "Sites.list", staleTime: "10 seconds" }) {}
+export class VisitSite extends UiRpc.CommandService<VisitSite>()("mimo/VisitSite", {
+	...target,
+	tag: "Sites.visit",
+	invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })],
+}) {}
+export class RemoveSite extends UiRpc.CommandService<RemoveSite>()("mimo/RemoveSite", {
+	...target,
+	tag: "Sites.remove",
+	invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })],
+}) {}
+export class SaveSite extends UiRpc.CommandService<SaveSite>()("mimo/SaveSite", {
+	...target,
+	tag: "Sites.save",
+	invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })],
+}) {}
+export class FillSite extends UiRpc.CommandService<FillSite>()("mimo/FillSite", { ...target, tag: "Sites.fill" }) {}
 
 export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
 export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {
@@ -71,7 +89,7 @@ export class RenameProfile extends UiRpc.CommandService<RenameProfile>()("mimo/R
 	tag: "Profiles.rename",
 	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
 }) {}
-export class ClearProfile extends UiRpc.CommandService<ClearProfile>()("mimo/ClearProfile", { ...target, tag: "Profiles.clear" }) {}
+export class ClearProfile extends UiRpc.CommandService<ClearProfile>()("mimo/ClearProfile", { ...target, tag: "Profiles.clear", invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })] }) {}
 export class RemoveProfile extends UiRpc.CommandService<RemoveProfile>()("mimo/RemoveProfile", {
 	...target,
 	tag: "Profiles.remove",
@@ -98,6 +116,7 @@ export const layer = Layer.mergeAll(
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
+	ListSites.layer, VisitSite.layer, RemoveSite.layer, SaveSite.layer, FillSite.layer,
 	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,

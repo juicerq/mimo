@@ -10,13 +10,14 @@ import * as Html from "effect/ui/html/Html";
 import { Input } from "effect/ui/kit/Input";
 import { Menu } from "effect/ui/kit/Menu";
 import * as Api from "./api.ts";
+import { Sites } from "./sites.ts";
 import * as Browsing from "./browsing.ts";
 import { Button, cx, FIELD, FocusInput, Icon, MENU_ITEM, MENU_POPUP, MENU_POSITIONER } from "./ui.ts";
 
 const ignore = (): undefined => {};
 
 const NOTES = {
-	clear: "Sai de todas as contas deste perfil. O bot precisa entrar de novo.",
+	clear: "Remove os sites, as senhas salvas e os dados de navegação deste perfil. Você precisará entrar de novo.",
 	remove: "Apaga o perfil e os logins dele. Isso não volta.",
 } as const;
 
@@ -30,7 +31,7 @@ const Monogram = <M>(h: Html.H<M>, name: string) =>
 
 const Status = <M>(h: Html.H<M>, using: boolean) =>
 	using
-		? h.span.class("flex items-center gap-1.5 text-xs text-success").children(h.span.class("size-1.5 rounded-full bg-success").attr("aria-hidden", "true"), "Em uso agora")
+		? h.span.class("flex items-center gap-1.5 text-xs text-success").children(h.span.class("size-1.5 rounded-full bg-success").attr("aria-hidden", "true"), "Em uso")
 		: h.span.class("text-xs text-muted-foreground").children("Parado");
 
 const NameForm = <M>(h: Html.H<M>, options: {
@@ -62,6 +63,7 @@ type Mode = typeof Mode.Type;
 const IDLE: Mode = { kind: "idle" };
 
 const RowMessage = UiSchema.TaggedEnum({
+	ToggledSites: {},
 	UpdatedNameInput: { text: Schema.String },
 	SubmittedNameForm: {},
 	PressedEscapeInName: {},
@@ -82,11 +84,12 @@ const settled = Command.match({
 const Row = Html.component({
 	name: "ProfileRow",
 	props: Schema.Struct({ botId: Bot.Id, profile: Browser.Profile, using: Schema.Boolean, removable: Schema.Boolean }),
-	model: Schema.Struct({ mode: Mode, draft: Schema.String, menu: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
+	model: Schema.Struct({ expanded: Schema.Boolean, mode: Mode, draft: Schema.String, menu: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
 	message: RowMessage,
 }).make({
-	init: () => ({ mode: IDLE, draft: "", menu: false, error: null }),
+	init: () => ({ expanded: false, mode: IDLE, draft: "", menu: false, error: null }),
 	update: {
+		ToggledSites: ($) => $.evolve({ expanded: !$.model.expanded }),
 		UpdatedNameInput: ($, { text }) => $.evolve({ draft: text }),
 		SubmittedNameForm: ($) => {
 			if ($.model.mode.kind !== "renaming") {
@@ -169,6 +172,10 @@ const Row = Html.component({
 					h.span.class("truncate text-sm").children(profile.name),
 					Status(h, using),
 				),
+				Button(h, { size: "xs", variant: "ghost" })
+					.attrs({ "aria-label": `Sites de ${profile.name}`, "aria-expanded": model.expanded ? "true" : "false" })
+					.on("click", RowMessage.ToggledSites())
+					.children("Sites", Icon(h, model.expanded ? "chevron-up" : "chevron-down")),
 				Menu(h, {
 					props: { open: model.menu, items, modal: false, side: "bottom", align: "end", sideOffset: 4 },
 					onEmit: {
@@ -193,6 +200,7 @@ const Row = Html.component({
 						),
 				}),
 			),
+			model.expanded && Sites(h, { props: { botId: h.props.botId, id: profile.id } }),
 			failure !== null && h.div.class("px-3 pb-2").children(failure),
 		);
 	},
@@ -236,7 +244,7 @@ export const Profiles = Html.component({
 	},
 	view: (h, model) => {
 		const profiles = AsyncResult.getOrElse(h.queries.profiles, () => []);
-		const using = Option.flatMap(Browsing.find(h.queries.browsing, h.props.botId), (page) => Option.fromNullishOr(page.profile));
+		const using = Browsing.find(h.queries.browsing, h.props.botId);
 		const full = profiles.length >= Browser.MAX_PROFILES;
 		return h.section.attr("aria-label", "Perfis do navegador").children(
 			h.div.class("flex items-baseline justify-between").children(
@@ -247,7 +255,7 @@ export const Profiles = Html.component({
 				profiles.map((profile) =>
 					Row(h, {
 						key: profile.id,
-						props: { botId: h.props.botId, profile, using: Option.exists(using, (name) => name === profile.name), removable: profiles.length > 1 },
+						props: { botId: h.props.botId, profile, using: Option.exists(using, (page) => page.id === profile.id), removable: profiles.length > 1 },
 					})
 				),
 				model.adding

@@ -646,6 +646,9 @@ const make = Effect.gen(function* () {
 				return { kind: "waiting", tool: approval.value.toolName } satisfies Bot.State;
 			}
 		}
+		if (yield* browser.waiting(botId)) {
+			return { kind: "waiting", tool: "browse" } satisfies Bot.State;
+		}
 		if (yield* busy(botId)) {
 			return { kind: "working" } satisfies Bot.State;
 		}

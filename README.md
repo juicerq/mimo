@@ -43,6 +43,23 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 | Perguntas | Quando precisa de uma escolha ou de uma senha, o Bot põe um cartão na conversa. A senha vai para um arquivo só seu e o Bot não a vê |
 | CLI | Qualquer agente de fora fala com um Bot pelo comando `mimo ask` |
 
+## Entrar em sites
+
+Abra **Sobre o bot → Configurações avançadas → Perfis do navegador → Sites**. Digite o endereço, escolha **Abrir site** e entre como de costume. Feche o Navegador quando terminar. O Bot pode usar essa sessão no mesmo perfil enquanto o site a mantiver válida. Use perfis diferentes para contas diferentes.
+
+Se a sessão expirar, o Bot pode pedir ajuda na conversa. Confira o endereço, faça o login, resolva eventuais verificações e clique em **Terminei**. A lista de Sites também inclui os endereços onde você concluiu esse pedido de ajuda. Abra o site para conferir se ainda está conectado.
+
+### Salvar um login é opcional
+
+1. Em **Sites**, confira o endereço HTTPS e clique em **Salvar login**. Digite os dados ou escolha **Importar do Proton Pass**.
+2. Para importar, [exporte do Proton Pass](https://proton.me/support/pass-export) um ZIP criptografado sem anexos, de até 16 MB. Selecione o ZIP e digite a senha da exportação no mimo. O arquivo é aberto localmente em memória. Se houver mais de uma conta, indique o usuário ou e-mail. Só um login é salvo por perfil e endereço exato, incluindo subdomínio e porta. Não há sincronização.
+3. Escolha uma chave pessoal forte de pelo menos 12 caracteres, diferente da senha do site. O mimo usa essa chave e o cofre do sistema para proteger o login. Se perder a chave, substitua o login. Se o cofre estiver indisponível, entre diretamente no site.
+4. Quando precisar, clique em **Preencher login** na barra do Navegador e digite a chave pessoal. Confira a conta e envie o formulário no site. Em páginas com formulários ambíguos, dentro de outro quadro ou com autenticação em etapas, pode ser preciso entrar manualmente.
+
+Nunca envie o ZIP, a chave ou a senha na conversa. O Bot pode agir na conta conectada e ler o que o site mostrar. O preenchimento não entrega a senha à ferramenta de navegação. Isso não isola a conta de programas com acesso ao seu computador.
+
+**Remover** apaga o login salvo e os dados locais do site naquele perfil. Subdomínios podem compartilhar cookies. Para encerrar sessões no servidor, use os controles do próprio site. **Limpar perfil** remove todos os sites, logins salvos e dados de navegação do perfil.
+
 ## Bots conversam entre si
 
 Qualquer Bot pergunta a outro pelo nome com `ask_bot`. Quem perguntou continua com você, e a resposta chega depois num Turno novo. Os Bots leem o Propósito dos outros para saber a quem perguntar.

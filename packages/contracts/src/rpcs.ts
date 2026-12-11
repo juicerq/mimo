@@ -105,5 +105,17 @@ export const UpdateRpcs = RpcGroup.make(
 	Rpc.make("Update.apply"),
 );
 
-export const Rpcs = AgentRpcs.merge(WindowRpcs, UpdateRpcs);
+const ProfileInput = { ...BotInput, id: Browser.ProfileId };
+const SiteInput = { ...ProfileInput, origin: Schema.String };
+const LockedSite = { ...SiteInput, key: Schema.NonEmptyString };
+
+export const SiteRpcs = RpcGroup.make(
+	Rpc.make("Sites.list", { payload: ProfileInput, success: Schema.Array(Browser.Site), error: Conversation.Refused }),
+	Rpc.make("Sites.visit", { payload: SiteInput, error: Conversation.Refused }),
+	Rpc.make("Sites.remove", { payload: SiteInput, error: Conversation.Refused }),
+	Rpc.make("Sites.save", { payload: { ...LockedSite, credential: Browser.Credential }, error: Conversation.Refused }),
+	Rpc.make("Sites.fill", { payload: LockedSite, error: Conversation.Refused }),
+);
+
+export const Rpcs = AgentRpcs.merge(WindowRpcs, UpdateRpcs, SiteRpcs);
 export type Rpcs = typeof Rpcs;
