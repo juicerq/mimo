@@ -76,6 +76,7 @@ export class SaveSite extends UiRpc.CommandService<SaveSite>()("mimo/SaveSite", 
 	tag: "Sites.save",
 	invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })],
 }) {}
+export class RevealSite extends UiRpc.CommandService<RevealSite>()("mimo/RevealSite", { ...target, tag: "Sites.reveal" }) {}
 export class FillSite extends UiRpc.CommandService<FillSite>()("mimo/FillSite", { ...target, tag: "Sites.fill", invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })] }) {}
 
 export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
@@ -116,7 +117,7 @@ export const layer = Layer.mergeAll(
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
-	ListSites.layer, VisitSite.layer, RemoveSite.layer, SaveSite.layer, FillSite.layer,
+	ListSites.layer, VisitSite.layer, RemoveSite.layer, SaveSite.layer, RevealSite.layer, FillSite.layer,
 	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,

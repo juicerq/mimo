@@ -51,7 +51,13 @@ Se a sessão expirar, o Bot pode entrar de novo com o login que você autorizou.
 
 ### No primeiro acesso
 
-Quando o Bot abrir um formulário, escolha **Salvar login** na barra do mimo. Para uma conta existente, informe o usuário e a senha e clique em **Salvar e entrar**. Para uma conta nova, abra a página de cadastro, escolha **Criar conta** e confirme em **Salvar e criar conta**. O mimo envia o formulário, guarda o login e devolve a página ao Bot. O site ainda pode recusar os dados ou pedir uma verificação. Se precisar corrigir os dados, use **Atualizar** em Sites.
+Para entrar em uma conta existente, escolha **Salvar login** na barra do mimo. Informe o usuário e a senha e clique em **Salvar e entrar**.
+
+Para abrir uma conta nova, peça ao Bot para criar a conta no site. Quando ele reconhecer o cadastro, o mimo mostra o endereço e os campos que você precisa conferir. Escolha um dos e-mails do Gmail conectado ou digite outro endereço. Se o formulário pedir nome, sobrenome ou nome de usuário, escolha os dados que quer compartilhar. Confira o site e o perfil e confirme em **Salvar e criar conta**.
+
+Por padrão, o mimo gera uma senha aleatória de 24 caracteres com letras maiúsculas, minúsculas, números e símbolos. Para definir a sua, escolha **Usar minha senha**. O mimo guarda o login antes de enviar o cadastro e devolve a página ao Bot. O site ainda pode recusar os dados ou pedir uma verificação. Se a resposta se perder, confira se a conta foi criada antes de tentar novamente.
+
+Para recuperar a senha, abra **Sobre o bot → Configurações avançadas → Perfis do navegador → Sites → Ver senha**. Ela fica visível por até 20 segundos. Para ocultá-la antes, clique em **Ocultar** ou troque de janela. Se o login tiver uma chave pessoal, informe a chave para ver a senha. Quem tiver acesso ao mimo desbloqueado poderá ver as senhas dos logins automáticos. Use **Atualizar** para substituir um login ou outro perfil para uma segunda conta.
 
 Com **Permitir login automático** ligado, o Bot pode entrar novamente sem pedir uma chave pessoal. Essa autorização vale para o endereço HTTPS exato, incluindo subdomínio e porta, no perfil daquele Bot. A senha fica protegida pelo cofre do sistema. Se preferir liberar cada preenchimento, desligue a opção antes de salvar e escolha uma chave pessoal de pelo menos 12 caracteres. Se já usa uma chave, marque **Permitir login automático** ao preencher e informe a chave uma última vez.
 

@@ -145,10 +145,10 @@ export const Viewer = Html.component({
 			Header(h, show, name),
 			show.browsing.editing && show.browsing.id !== null && h.div.class("fixed inset-0 z-30 overflow-auto bg-background px-5 pt-20 pb-6").children(
 				h.div.class("mx-auto max-w-sm space-y-3").children(
-					h.h2.class("text-lg font-semibold").children(`Login de ${name}`),
+					h.h2.class("text-lg font-semibold").children(show.browsing.registration ? `Criar conta com ${name}` : `Login de ${name}`),
 					LoginForm(h, {
 						key: `${show.browsing.id}:${show.browsing.origin}`,
-						props: { botId: show.botId, id: show.browsing.id, origin: show.browsing.origin, saved: false, entering: true },
+						props: { botId: show.botId, id: show.browsing.id, origin: show.browsing.origin, saved: false, entering: true, registration: show.browsing.registration?.origin === show.browsing.origin ? show.browsing.registration : null },
 						onEmit: { Closed: () => ViewerMessage.ClosedForm({ botId: show.botId }) },
 					}),
 				),

@@ -3,6 +3,7 @@ import * as Conversation from "@mimo/contracts/conversation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { safeStorage } from "electron";
 import { unzipSync } from "fflate";
 import * as Pgp from "openpgp";
@@ -91,6 +92,26 @@ const select = Effect.fnUntraced(function* (origin: string, source: Extract<Brow
 
 const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
 
+const generate = Effect.gen(function* () {
+	const random = yield* SecureRandom.SecureRandom;
+	const groups = ["abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "!@#$%*+-_"];
+	const all = groups.join("");
+	const characters = yield* Effect.forEach(Array.from({ length: 24 }, (_, index) => groups[index] ?? all), (alphabet) =>
+		random.intBetween(0, alphabet.length - 1).pipe(Effect.map((index) => alphabet.charAt(index))));
+	return (yield* random.shuffle(characters)).join("");
+});
+
+const resolve = Effect.fnUntraced(function* (origin: string, source: Browser.Credential) {
+	switch (source.kind) {
+		case "generated":
+			return { username: source.username, password: yield* generate };
+		case "manual":
+			return source;
+		case "proton":
+			return yield* select(origin, source);
+	}
+});
+
 export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileId, origin: string, key: string | null, source: Browser.Credential) {
 	if (!origin.startsWith("https://") || (key !== null && key.trim().length < 12)) {
 		return yield* refused("Use um site HTTPS e uma chave pessoal com pelo menos 12 caracteres.");
@@ -98,7 +119,7 @@ export const seal = Effect.fn("Vault.seal")(function* (profile: Browser.ProfileI
 	if (!available()) {
 		return yield* unavailable();
 	}
-	const login = source.kind === "manual" ? source : yield* select(origin, source);
+	const login = yield* resolve(origin, source);
 	if (login.password === key) {
 		return yield* refused("Use uma chave diferente da senha do site.");
 	}

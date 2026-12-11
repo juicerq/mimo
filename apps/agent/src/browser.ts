@@ -33,6 +33,7 @@ interface Page {
 
 export class Failed extends Schema.TaggedError<Failed>()("Browser.Failed", {
 	reason: Schema.String,
+	unsent: Schema.optionalKey(Schema.Boolean),
 }) {
 	override get message(): string {
 		return this.reason;
@@ -42,7 +43,8 @@ export class Failed extends Schema.TaggedError<Failed>()("Browser.Failed", {
 export interface View {
 	readonly locations: Stream.Stream<string>;
 	readonly login: (origin: string, sealed: string) => Effect.Effect<void, Failed>;
-	readonly enter: (origin: string, login: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup") => Effect.Effect<void, Failed>;
+	readonly registration: Effect.Effect<BrowserContract.Registration | null>;
+	readonly enter: (origin: string, login: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup", details?: BrowserContract.SignupData) => Effect.Effect<void, Failed>;
 	readonly open: (url: string) => Effect.Effect<void, Failed>;
 	readonly click: (ref: string) => Effect.Effect<void, Failed>;
 	readonly fill: (ref: string, text: string) => Effect.Effect<void, Failed>;
@@ -61,6 +63,7 @@ export type Action =
 	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
 	| { readonly action: "login" }
+	| { readonly action: "signup" }
 	| { readonly action: "click"; readonly ref: string }
 	| { readonly action: "fill"; readonly ref: string; readonly text: string }
 	| { readonly action: "press"; readonly key: Key }
@@ -210,8 +213,9 @@ const make = Effect.gen(function* () {
 		}
 		const asking = Option.isSome(current.value.waiting);
 		const form = editing && open && (current.value.personal || asking);
+		const registration = form ? yield* current.value.view.registration : null;
 		yield* current.value.view.present(open, asking, form);
-		yield* emit(botId, { type: "showing", open, editing: form });
+		yield* emit(botId, { type: "showing", open, editing: form, registration });
 	});
 
 	const waiting = (botId: Bot.Id) => session(botId).pipe(Effect.map((current) => Option.exists(current, (page) => Option.isSome(page.waiting))));
@@ -229,7 +233,7 @@ const make = Effect.gen(function* () {
 		yield* Deferred.succeed(current.value.waiting.value, helped);
 	});
 
-	const handoff = Effect.fn("Browser.handoff")(function* (botId: Bot.Id, reason: string) {
+	const handoff = Effect.fn("Browser.handoff")(function* (botId: Bot.Id, reason: string, editing = false) {
 		const waiting = yield* Deferred.make<boolean>();
 		const helped = yield* Effect.acquireUseRelease(
 			change(botId, (state) => ({ ...state, waiting: Option.some(waiting), last: "" })),
@@ -237,7 +241,7 @@ const make = Effect.gen(function* () {
 				yield* started(botId);
 				yield* reactivity.invalidate(["bots"]);
 				yield* emit(botId, { type: "asking", reason });
-				yield* present(botId, true);
+				yield* present(botId, true, editing);
 				return yield* Deferred.await(waiting);
 			}),
 			() => Effect.gen(function* () {
@@ -332,6 +336,17 @@ const make = Effect.gen(function* () {
 			}
 			case "login":
 				return yield* login(botId);
+			case "signup": {
+				const current = yield* started(botId);
+				const registration = yield* current.view.registration;
+				if (!registration) {
+					return yield* handoff(botId, "Confira o cadastro e os campos que o site pede.");
+				}
+				if (Option.isSome(yield* profiles.login(current.profile.id, registration.origin))) {
+					return yield* new Failed({ reason: "Já existe um login neste perfil. Use outro perfil para uma nova conta." });
+				}
+				return yield* handoff(botId, "Escolha os dados da nova conta e confirme o cadastro.", true);
+			}
 			case "handoff":
 				return yield* handoff(botId, action.reason);
 			case "close": {

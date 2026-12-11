@@ -89,7 +89,7 @@ const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
 
 const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
-const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("login") }));
+const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literals(["login", "signup"]) }));
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
 
 const handoffReason = (row: Feed.Row): string | null => {

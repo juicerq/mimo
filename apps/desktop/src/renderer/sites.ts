@@ -2,6 +2,8 @@ import * as Bot from "@mimo/contracts/bot";
 import * as Browser from "@mimo/contracts/browser";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Mount from "effect/ui/Mount";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -10,10 +12,12 @@ import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
 import { Button, FIELD, FocusInput, Icon, cx } from "./ui.ts";
 
-const Fields = Schema.Literals(["username", "password", "key", "confirm", "passphrase"]);
+const Fields = Schema.Union([Browser.SignupField, Schema.Literals(["username", "password", "key", "confirm", "passphrase"])]);
+const extraLabels = { name: "Nome completo", first: "Nome", last: "Sobrenome", handle: "Nome de usuário" };
 const FormMessage = UiSchema.TaggedEnum({
 	Typed: { field: Fields, value: Schema.String },
 	Switched: {},
+	Generate: {},
 	Toggle: {},
 	Intent: { intent: Browser.Intent },
 	Picked: { files: Schema.Array(Schema.instanceOf(File)) },
@@ -34,49 +38,82 @@ class ReadZip extends Command.Service<ReadZip>()("Sites.ReadZip", { args: { file
 }
 
 const SiteProps = { botId: Bot.Id, id: Browser.ProfileId, origin: Schema.String };
-const blank = { username: "", password: "", key: "", confirm: "", passphrase: "", archive: null, name: "", error: null };
+const blank = { name: "", first: "", last: "", handle: "", generate: true, username: "", password: "", key: "", confirm: "", passphrase: "", archive: null, fileName: "", error: null };
 
 const labels = { save: "Salvar login", login: "Salvar e entrar", signup: "Salvar e criar conta" };
 
+const LoginModel = Schema.Struct({
+	automatic: Schema.Boolean, intent: Browser.Intent, proton: Schema.Boolean, username: Schema.String, password: Schema.String, key: Schema.String, confirm: Schema.String,
+	passphrase: Schema.String, archive: Schema.NullOr(Schema.Uint8Array), fileName: Schema.String, error: Schema.NullOr(Schema.String),
+	generate: Schema.Boolean, ...Browser.SignupData.fields,
+});
+type LoginModel = typeof LoginModel.Type;
+
+const credentialOf = (model: LoginModel): Browser.Credential | null => {
+	const username = model.username.trim();
+	if (model.proton && model.archive && model.passphrase) {
+		return { kind: "proton", archive: model.archive, passphrase: model.passphrase, username };
+	}
+	if (!username || model.proton) {
+		return null;
+	}
+	if (model.intent === "signup" && model.generate) {
+		return { kind: "generated", username };
+	}
+	if (!model.password) {
+		return null;
+	}
+	return { kind: "manual", username, password: model.password };
+};
+
+const initial = (props: { readonly registration: Browser.Registration | null; readonly entering: boolean }): Browser.Intent => {
+	if (props.registration) {
+		return "signup";
+	}
+	if (props.entering) {
+		return "login";
+	}
+	return "save";
+};
+
 export const LoginForm = Html.component({
 	name: "SiteLogin",
-	props: Schema.Struct({ ...SiteProps, saved: Schema.Boolean, entering: Schema.Boolean }),
-	model: Schema.Struct({
-		automatic: Schema.Boolean, intent: Browser.Intent, proton: Schema.Boolean, username: Schema.String, password: Schema.String, key: Schema.String, confirm: Schema.String,
-		passphrase: Schema.String, archive: Schema.NullOr(Schema.Uint8Array), name: Schema.String, error: Schema.NullOr(Schema.String),
-	}),
+	props: Schema.Struct({ ...SiteProps, saved: Schema.Boolean, entering: Schema.Boolean, registration: Schema.NullOr(Browser.Registration) }),
+	model: LoginModel,
+	queries: { mailboxes: { query: Api.Mailboxes, args: () => ({}) } },
 	message: FormMessage,
 	events: FormEvents,
 }).make({
-	init: ({ props }) => ({ ...blank, automatic: true, intent: props.entering ? "login" as const : "save" as const, proton: false }),
+	init: ({ props }) => ({ ...blank, automatic: true, intent: initial(props), proton: false }),
 	update: {
 		Typed: ($, { field, value }) => $.evolve({ [field]: value, error: null }),
 		Switched: ($) => $.evolve({ ...blank, proton: !$.model.proton }),
 		Toggle: ($) => $.evolve({ automatic: !$.model.automatic, key: "", confirm: "", error: null }),
-		Intent: ($, { intent }) => $.evolve({ intent, error: null }),
+		Intent: ($, { intent }) => $.evolve({ ...blank, intent, proton: false }),
+		Generate: ($) => $.evolve({ generate: !$.model.generate, password: "", error: null }),
 		Picked: ($, { files }) => {
 			const [file] = files;
 			if (!file) {
 				return $.model;
 			}
 			if (file.size > 16 * 1024 * 1024) {
-				return $.evolve({ error: "O ZIP pode ter até 16 MB.", archive: null, name: "" });
+				return $.evolve({ error: "O ZIP pode ter até 16 MB.", archive: null, fileName: "" });
 			}
-			return $.evolve({ archive: null, name: "", error: null }).run(ReadZip.make({ file }));
+			return $.evolve({ archive: null, fileName: "", error: null }).run(ReadZip.make({ file }));
 		},
-		Loaded: ($, { archive, name }) => $.evolve({ archive, name }),
+		Loaded: ($, { archive, name }) => $.evolve({ archive, fileName: name }),
 		Submit: ($) => {
-			const { key, confirm, proton, password, passphrase, archive, automatic, intent } = $.model;
-			const username = $.model.username.trim();
+			const { key, confirm, automatic, intent, name, first, last, handle } = $.model;
+			const credential = credentialOf($.model);
 			if (!automatic && (key.trim().length < 12 || key !== confirm)) {
 				return $.evolve({ error: "Use uma chave de pelo menos 12 caracteres e repita a mesma chave." });
 			}
-			if (proton && (!archive || !passphrase) || !proton && (!username || !password)) {
+			if (!credential) {
 				return $.evolve({ error: "Preencha os dados do login." });
 			}
-			const credential: Browser.Credential = proton && archive ? { kind: "proton", archive, passphrase, username } : { kind: "manual", username, password };
+			const details = intent === "signup" ? { details: { name, first, last, handle } } : {};
 			const { botId, id, origin } = $.props;
-			return $.evolve({ error: null }).run(Api.SaveSite.make({ botId, id, origin, key: automatic ? null : key, credential, intent }).pipe(Command.match({
+			return $.evolve({ error: null }).run(Api.SaveSite.make({ botId, id, origin, key: automatic ? null : key, credential, intent, ...details }).pipe(Command.match({
 				onSuccess: () => FormMessage.Saved(),
 				onFailure: (error) => FormMessage.Failed({ reason: error.message }),
 			})));
@@ -87,11 +124,46 @@ export const LoginForm = Html.component({
 	},
 	view: (h, model) => {
 		const busy = h.isRunning(Api.SaveSite) || h.isRunning(ReadZip);
+		const signup = model.intent === "signup";
 		const submit = h.props.saved ? "Substituir login" : labels[model.intent];
 		const input = (field: typeof Fields.Type, label: string) => h.label.class("block space-y-1").children(
 			h.span.class("text-xs font-medium").children(label),
-			h.input.class(FIELD).attrs({ type: field === "username" ? "text" : "password", "aria-label": label, autocomplete: "off", spellcheck: "false" })
+			h.input.class(FIELD).attrs({ type: ["password", "passphrase", "key", "confirm"].includes(field) ? "password" : "text", "aria-label": label, autocomplete: "off", spellcheck: "false" })
 				.value(model[field]).disabled(busy).on("input", ({ value }) => FormMessage.Typed({ field, value })),
+		);
+		const registration = () => {
+			const emails = AsyncResult.getOrElse(h.queries.mailboxes, () => []);
+			return h.div.class("space-y-3 py-1").children(
+				emails.length > 0 && h.div.class("flex flex-wrap gap-1.5").children(
+					emails.map((email) => Button(h, { size: "xs", variant: email === model.username ? "default" : "outline", class: "max-w-full" })
+						.disabled(busy).on("click", FormMessage.Typed({ field: "username", value: email })).children(h.span.class("truncate").children(email))),
+				),
+				input("username", "E-mail ou usuário"),
+				h.props.registration?.fields.map((field) => input(field, extraLabels[field])) ?? [],
+				h.div.class("space-y-1.5 rounded-lg bg-muted/60 p-3").children(
+					h.div.class("flex items-center justify-between gap-2").children(
+						h.span.class("flex items-center gap-1.5 text-sm font-medium").children(Icon(h, "lock-closed"), model.generate ? "Senha forte" : "Sua senha"),
+						Button(h, { size: "xs", variant: "outline" }).disabled(busy).on("click", FormMessage.Generate()).children(model.generate ? "Usar minha senha" : "Gerar senha"),
+					),
+					model.generate
+						? h.p.class("text-xs leading-relaxed text-muted-foreground").children("O mimo gera 24 caracteres e guarda a senha em Sites deste perfil.")
+						: input("password", "Senha do site"),
+				),
+			);
+		};
+		const existing = () => h.div.class("space-y-2").children(
+			Button(h, { size: "xs", variant: "outline" }).disabled(busy).on("click", FormMessage.Switched()).children(model.proton ? "Digitar login" : "Importar do Proton Pass"),
+			model.proton && h.div.class("space-y-2").children(
+				h.p.class("text-xs leading-relaxed text-muted-foreground").children("Escolha o ZIP criptografado. Só o login deste endereço será salvo."),
+				h.label.class("relative flex h-8 items-center justify-center rounded-lg border px-2 text-xs font-medium focus-within:ring-2 hover:bg-muted").children(
+					h.span.class("truncate").children(model.fileName || "Escolher ZIP"),
+					h.input.attrs({ type: "file", accept: ".zip", "aria-label": "Escolher ZIP" }).class("absolute inset-0 w-full cursor-pointer opacity-0")
+						.disabled(busy).value("").on("change", ({ files }) => FormMessage.Picked({ files })),
+				),
+				input("passphrase", "Senha da exportação"),
+			),
+			input("username", model.proton ? "Usuário ou e-mail (opcional)" : "Usuário ou e-mail"),
+			!model.proton && input("password", "Senha do site"),
 		);
 		return h.form.class("space-y-2").on("submit", FormMessage.Submit()).children(
 			h.p.class("text-sm font-medium wrap-anywhere").children(h.props.origin),
@@ -102,18 +174,7 @@ export const LoginForm = Html.component({
 						.children(({ login: "Entrar", signup: "Criar conta", save: "Só salvar" })[intent])
 				),
 			),
-			Button(h, { size: "xs", variant: "outline" }).disabled(busy).on("click", FormMessage.Switched()).children(model.proton ? "Digitar login" : "Importar do Proton Pass"),
-			model.proton && h.div.class("space-y-2").children(
-				h.p.class("text-xs leading-relaxed text-muted-foreground").children("Escolha o ZIP criptografado. Só o login deste endereço será salvo."),
-				h.label.class("relative flex h-8 items-center justify-center rounded-lg border px-2 text-xs font-medium focus-within:ring-2 hover:bg-muted").children(
-					h.span.class("truncate").children(model.name || "Escolher ZIP"),
-					h.input.attrs({ type: "file", accept: ".zip", "aria-label": "Escolher ZIP" }).class("absolute inset-0 w-full cursor-pointer opacity-0")
-						.disabled(busy).value("").on("change", ({ files }) => FormMessage.Picked({ files })),
-				),
-				input("passphrase", "Senha da exportação"),
-			),
-			input("username", model.proton ? "Usuário ou e-mail (opcional)" : "Usuário ou e-mail"),
-			!model.proton && input("password", "Senha do site"),
+			signup ? registration() : existing(),
 			h.button.attrs({ type: "button", role: "switch", "aria-checked": model.automatic ? "true" : "false" }).disabled(busy)
 				.class("flex w-full items-center justify-between gap-3 border-t pt-3 text-left text-sm font-medium")
 				.on("click", FormMessage.Toggle()).children(
@@ -137,6 +198,73 @@ export const LoginForm = Html.component({
 		);
 	},
 }).pipe(Component.provide(ReadZip.layer));
+
+const RevealMessage = UiSchema.TaggedEnum({
+	Open: {},
+	Typed: { value: Schema.String },
+	Show: {},
+	Revealed: { value: Schema.String },
+	Failed: { reason: Schema.String },
+	Hide: {},
+});
+
+const Conceal = Mount.make("Sites.Conceal", {}, (_element: HTMLElement) =>
+	Effect.race(Effect.sleep("20 seconds"), Stream.runHead(Stream.fromEventListener(window, "blur"))).pipe(Effect.as(RevealMessage.Hide())));
+
+const hidden = { open: false, key: "", value: "", error: "" };
+
+const Password = Html.component({
+	name: "SavedPassword",
+	props: Schema.Struct({ ...SiteProps, automatic: Schema.Boolean }),
+	model: Schema.Struct({ open: Schema.Boolean, key: Schema.String, value: Schema.String, error: Schema.String }),
+	message: RevealMessage,
+}).make({
+	init: () => hidden,
+	update: {
+		Open: ($) => $.evolve({ open: true }),
+		Typed: ($, { value }) => $.evolve({ key: value, error: "" }),
+		Show: ($) => {
+			const { botId, id, origin, automatic } = $.props;
+			const key = automatic ? null : $.model.key;
+			return $.evolve({ key: "", error: "" }).run(Api.RevealSite.make({ botId, id, origin, key }).pipe(Command.match({
+				onSuccess: (value) => RevealMessage.Revealed({ value }),
+				onFailure: (error) => RevealMessage.Failed({ reason: error.message }),
+			})));
+		},
+		Revealed: ($, { value }) => $.evolve({ value }),
+		Failed: ($, { reason }) => $.evolve({ error: reason }),
+		Hide: ($) => $.set(hidden),
+	},
+	view: (h, model) => {
+		const busy = h.isRunning(Api.RevealSite);
+		if (model.value) {
+			return h.div.class("space-y-1 rounded-lg bg-muted p-2").onMount(Conceal()).children(
+				h.code.class("block font-mono text-sm wrap-anywhere select-all").children(model.value),
+				h.div.class("flex items-center justify-between gap-1").children(
+					h.span.class("text-xs text-muted-foreground").children("Visível por 20 segundos"),
+					Button(h, { size: "xs", variant: "outline" }).on("click", RevealMessage.Hide()).children("Ocultar"),
+				),
+			);
+		}
+		const error = model.error && h.p.attr("role", "alert").class("text-xs text-destructive").children(model.error);
+		if (!model.open) {
+			return h.div.class("space-y-1").children(
+				Button(h, { variant: "outline", size: "xs" }).disabled(busy)
+					.on("click", h.props.automatic ? RevealMessage.Show() : RevealMessage.Open()).children("Ver senha"),
+				error,
+			);
+		}
+		return h.form.class("space-y-2").on("submit", RevealMessage.Show()).children(
+			h.input.class(FIELD).attrs({ type: "password", "aria-label": "Chave pessoal", placeholder: "Chave pessoal", autocomplete: "off" })
+				.onMount(FocusInput()).value(model.key).disabled(busy).on("input", ({ value }) => RevealMessage.Typed({ value })),
+			error,
+			h.div.class("flex justify-end gap-1").children(
+				Button(h, { variant: "ghost", size: "xs" }).disabled(busy).on("click", RevealMessage.Hide()).children("Cancelar"),
+				Button(h, { size: "xs" }).attr("type", "submit").disabled(busy || !model.key).children("Ver senha"),
+			),
+		);
+	},
+});
 
 const Message = UiSchema.TaggedEnum({
 	Typed: { value: Schema.String },
@@ -185,7 +313,7 @@ export const Sites = Html.component({
 		const error = model.error && h.p.attr("role", "alert").class("text-xs text-destructive wrap-anywhere").children(model.error);
 		if (model.mode === "save") {
 			return h.div.class("px-3 pb-3").children(LoginForm(h, {
-				props: { ...h.props, origin: model.origin, saved: saved(model.origin), entering: false },
+				props: { ...h.props, origin: model.origin, saved: saved(model.origin), entering: false, registration: null },
 				onEmit: { Closed: () => Message.Reset() },
 			}));
 		}
@@ -216,6 +344,7 @@ export const Sites = Html.component({
 				h.button.attr("type", "button").class("flex w-full items-center gap-1.5 rounded text-left text-sm font-medium hover:underline focus-visible:ring-2")
 					.disabled(busy).on("click", Message.Visit({ origin: entry.origin })).children(Icon(h, "globe", "size-4 shrink-0"), h.span.class("min-w-0 wrap-anywhere").children(entry.origin)),
 				entry.saved && h.p.class("text-xs text-muted-foreground").children(entry.automatic ? "Login automático" : "Login com chave pessoal"),
+				entry.saved && Password(h, { key: entry.origin, props: { ...h.props, origin: entry.origin, automatic: entry.automatic } }),
 				h.div.class("flex flex-wrap gap-1").children(
 					entry.origin.startsWith("https://") && save(entry.origin),
 					Button(h, { size: "xs", variant: "ghost", class: "text-destructive" }).disabled(busy).on("click", Message.Remove({ origin: entry.origin })).children("Remover"),

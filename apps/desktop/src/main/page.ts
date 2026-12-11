@@ -1,5 +1,5 @@
 import * as Browser from "@agent/browser.ts";
-import type * as BrowserContract from "@mimo/contracts/browser";
+import * as BrowserContract from "@mimo/contracts/browser";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -215,28 +215,43 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 
 	const attempts = new Set<string>();
 
-	const enter = Effect.fnUntraced(function* (origin: string, { username, password }: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup") {
-		const current = contents();
-		if (current.isDestroyed() || current.isLoadingMainFrame() || !origin.startsWith("https://") || !URL.canParse(current.getURL()) || new URL(current.getURL()).origin !== origin) {
-			return yield* failed("A página mudou. Confira o endereço e tente de novo.");
-		}
-		state.manual = true;
-		yield* Effect.callback<void, Browser.Failed>((resume) => {
+	const exchange = (current: WebContents, channel: "fill-login" | "registration", payload: object) =>
+		Effect.callback<unknown, Browser.Failed>((resume) => {
 			const { port1, port2 } = new MessageChannelMain();
 			port1.once("message", ({ data }) => {
 				port1.close();
-				resume(data === true ? Effect.void : Effect.fail(failed("Confira se o formulário corresponde à ação. Se precisar, cancele e entre no próprio site.")));
+				resume(Effect.succeed(data));
 			});
 			port1.start();
 			try {
-				current.mainFrame.postMessage("fill-login", { origin, username, password, intent }, [port2]);
+				current.mainFrame.postMessage(channel, payload, [port2]);
 			} catch {
 				port1.close();
 				port2.close();
 				resume(Effect.fail(failed("A página mudou. Tente de novo.")));
 			}
 			return Effect.sync(() => port1.close());
-		}).pipe(Effect.timeoutOrElse({ duration: "4 seconds", orElse: () => Effect.fail(failed("A página não confirmou o preenchimento.")) }));
+		}).pipe(Effect.timeoutOrElse({ duration: "4 seconds", orElse: () => Effect.fail(failed("A página não respondeu.")) }));
+
+	const registration = Effect.gen(function* () {
+		const current = contents();
+		if (current.isDestroyed() || current.isLoadingMainFrame() || !current.getURL().startsWith("https://")) {
+			return null;
+		}
+		const result = yield* exchange(current, "registration", {}).pipe(Effect.orElseSucceed(() => null));
+		return Option.getOrNull(Schema.decodeUnknownOption(BrowserContract.Registration)(result));
+	});
+
+	const enter = Effect.fnUntraced(function* (origin: string, { username, password }: { readonly username: string; readonly password: string }, intent: "fill" | "login" | "signup", details?: BrowserContract.SignupData) {
+		const current = contents();
+		if (current.isDestroyed() || current.isLoadingMainFrame() || !origin.startsWith("https://") || !URL.canParse(current.getURL()) || new URL(current.getURL()).origin !== origin) {
+			return yield* new Browser.Failed({ reason: "A página mudou. Confira o endereço e tente de novo.", unsent: true });
+		}
+		state.manual = true;
+		const sent = yield* exchange(current, "fill-login", { origin, username, password, intent, details });
+		if (sent !== true) {
+			return yield* new Browser.Failed({ reason: "Confira se os dados correspondem ao formulário e às regras de senha do site.", unsent: true });
+		}
 		if (intent !== "fill") {
 			yield* settle(AFTER_LOAD).pipe(Effect.timeoutOption("8 seconds"));
 		}
@@ -244,6 +259,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 
 	const opened: Browser.View = {
 		locations,
+		registration,
 		enter,
 		login: Effect.fnUntraced(function* (origin: string, sealed: string) {
 			if (attempts.has(origin) || !sealed.startsWith(Vault.AUTOMATIC)) {

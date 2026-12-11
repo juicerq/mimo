@@ -20,10 +20,17 @@ export const Profile = Schema.Struct({
 });
 export type Profile = typeof Profile.Type;
 
+export const SignupField = Schema.Literals(["name", "first", "last", "handle"]);
+export type SignupField = typeof SignupField.Type;
+export const SignupData = Schema.Struct({ name: Schema.String, first: Schema.String, last: Schema.String, handle: Schema.String });
+export type SignupData = typeof SignupData.Type;
+export const Registration = Schema.Struct({ origin: Schema.String, fields: Schema.Array(SignupField) });
+export type Registration = typeof Registration.Type;
+
 export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("location"), origin: Schema.String, id: ProfileId, personal: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("page"), url: Schema.String, title: Schema.String, photo: Schema.NullOr(Schema.String), profile: Schema.NullOr(Schema.String) }),
-	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean, editing: Schema.Boolean }),
+	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean, editing: Schema.Boolean, registration: Schema.NullOr(Registration) }),
 	Schema.Struct({ type: Schema.Literal("asking"), reason: Schema.NullOr(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("closed") }),
 ]);
@@ -58,6 +65,7 @@ export type Intent = typeof Intent.Type;
 export type Site = typeof Site.Type;
 
 export const Credential = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("generated"), username: Schema.NonEmptyString }),
 	Schema.Struct({ kind: Schema.Literal("manual"), username: Schema.NonEmptyString, password: Schema.NonEmptyString }),
 	Schema.Struct({ kind: Schema.Literal("proton"), archive: Schema.Uint8ArrayFromBase64, passphrase: Schema.NonEmptyString, username: Schema.String }),
 ]);

@@ -1,9 +1,11 @@
+import type * as Browser from "@mimo/contracts/browser";
 import { ipcRenderer } from "electron";
 
 interface Login {
 	readonly origin: string;
 	readonly username: string;
 	readonly password: string;
+	readonly details?: Browser.SignupData;
 	readonly intent: "fill" | "login" | "signup";
 }
 
@@ -40,7 +42,48 @@ const accepts = (passwords: readonly HTMLInputElement[], intent: Login["intent"]
 	return passwords.length === 1 && !passwords[0]?.autocomplete.includes("new-password");
 };
 
-const prepare = ({ origin, intent, username }: Login) => {
+const detail = (field: HTMLInputElement): Browser.SignupField | null => {
+	const hint = (field.autocomplete || field.name || field.id).toLowerCase().replaceAll(/[-_ ]/gu, "");
+	switch (hint) {
+		case "name":
+		case "nome":
+		case "fullname":
+			return "name";
+		case "firstname":
+		case "givenname":
+			return "first";
+		case "lastname":
+		case "familyname":
+		case "surname":
+			return "last";
+		case "username":
+		case "handle":
+			return "handle";
+	}
+	return null;
+};
+
+const identity = (fields: readonly HTMLInputElement[], intent: Login["intent"]) => {
+	const email = fields.find((field) => field.type === "email" || field.autocomplete === "email" || field.name === "email");
+	const extra = new Map<Browser.SignupField, HTMLInputElement>();
+	const users = [];
+	for (const field of fields) {
+		const key = intent === "signup" ? detail(field) : null;
+		if (!key || field === email || (key === "handle" && !email)) {
+			users.push(field);
+		} else if (extra.has(key)) {
+			return null;
+		} else {
+			extra.set(key, field);
+		}
+	}
+	if (users.length > 1) {
+		return null;
+	}
+	return { user: users[0], extra };
+};
+
+const prepare = (origin: string, intent: Login["intent"]) => {
 	const fields = [...document.querySelectorAll("input")].filter(visible);
 	const passwords = fields.filter((field) => field.type === "password");
 	const [secret] = passwords;
@@ -55,14 +98,14 @@ const prepare = ({ origin, intent, username }: Login) => {
 		return null;
 	}
 	const users = fields.filter((field) => field.form === form && ["email", "text", "tel"].includes(field.type) && !field.autocomplete.includes("one-time-code"));
-	const [user] = users;
-	if (users.length > 1 || (user?.value && user.value !== username)) {
+	const account = identity(users, intent);
+	if (!account) {
 		return null;
 	}
-	return { form, user, passwords, fields };
+	return { form, ...account, passwords, fields };
 };
 
-const submit = (login: Login, form: HTMLFormElement | null, fields: readonly HTMLInputElement[]) => {
+const submit = (login: Pick<Login, "origin" | "intent">, form: HTMLFormElement | null, fields: readonly HTMLInputElement[]) => {
 	if (!form || !matches(form, login.origin) || (form.target && form.target !== "_self")) {
 		return null;
 	}
@@ -78,11 +121,51 @@ const write = (field: HTMLInputElement, value: string) => {
 	field.dispatchEvent(new Event("change", { bubbles: true }));
 };
 
+const registration = (): Browser.Registration | null => {
+	const origin = location.origin;
+	const target = prepare(origin, "signup");
+	if (!trusted(origin) || !target?.user || !submit({ origin, intent: "signup" }, target.form, target.fields)) {
+		return null;
+	}
+	return { origin, fields: [...target.extra.keys()] };
+};
+
+const canWrite = (field: HTMLInputElement, value: string) => {
+	if (field.value || field.readOnly) {
+		return field.value === value;
+	}
+	return !field.required || value.length > 0;
+};
+
+const complete = (target: NonNullable<ReturnType<typeof prepare>>, login: Login) => {
+	const { user, extra } = target;
+	if (user && !canWrite(user, login.username)) {
+		return false;
+	}
+	const values = new Map<HTMLInputElement, string>();
+	for (const [key, field] of extra) {
+		const value = login.details?.[key].trim() ?? "";
+		if (!canWrite(field, value)) {
+			return false;
+		}
+		if (value && !field.readOnly) {
+			values.set(field, value);
+		}
+	}
+	if (user && !user.readOnly) {
+		values.set(user, login.username);
+	}
+	for (const [field, value] of values) {
+		write(field, value);
+	}
+	return true;
+};
+
 const fill = (login: Login) => {
 	if (!trusted(login.origin)) {
 		return false;
 	}
-	const target = prepare(login);
+	const target = prepare(login.origin, login.intent);
 	if (!target) {
 		return false;
 	}
@@ -91,8 +174,8 @@ const fill = (login: Login) => {
 	if (login.intent !== "fill" && (!button || !user)) {
 		return false;
 	}
-	if (user && !user.readOnly) {
-		write(user, login.username);
+	if (!complete(target, login)) {
+		return false;
 	}
 	for (const field of passwords) {
 		write(field, login.password);
@@ -109,6 +192,14 @@ const fill = (login: Login) => {
 	form.requestSubmit(button);
 	return true;
 };
+
+ipcRenderer.on("registration", ({ ports }) => {
+	const [reply] = ports;
+	if (reply) {
+		reply.postMessage(registration());
+		reply.close();
+	}
+});
 
 ipcRenderer.on("fill-login", ({ ports }, login: Login) => {
 	const [reply] = ports;
