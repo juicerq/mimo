@@ -408,7 +408,6 @@ export const Bar = Html
 								onSome: (message) => h.p.class("p-2 text-xs text-destructive wrap-anywhere").children(message),
 							}),
 						),
-					UpdateButton(h, {}),
 					h.footer
 						.class("flex shrink-0 gap-1 px-3 pt-2 pb-3")
 						.children(
@@ -421,6 +420,7 @@ export const Bar = Html
 								},
 							}),
 							UsageDialog(h, { props: {} }),
+							UpdateButton(h, {}),
 						),
 					model.removal !== null && removeDialog(h, model.removal, model.deleting, model.removalFailure),
 				);
