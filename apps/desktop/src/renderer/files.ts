@@ -4,6 +4,7 @@ import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
+import { Icon } from "./ui.ts";
 
 const ACTION = "cursor-pointer rounded hover:text-foreground focus-visible:outline-2";
 
@@ -30,12 +31,15 @@ export const File = Html.component({
 		Failed: ($, { message }) => $.evolve({ failed: message }),
 	},
 	view: (h, model) =>
-		h.div.class("group/file flex min-w-0 items-baseline gap-3 py-0.5").children(
+		h.div.class("group/file flex min-w-0 items-center gap-3 py-0.5").children(
 			h.button
 				.attrs({ type: "button", title: h.props.path })
-				.class("min-w-0 cursor-pointer truncate rounded text-left underline-offset-3 hover:underline focus-visible:outline-2")
+				.class("group/name flex min-w-0 cursor-pointer items-center gap-1.5 rounded text-left focus-visible:outline-2")
 				.on("click", FileMessage.ClickedOpen())
-				.children(nameOf(h.props.path)),
+				.children(
+					Icon(h, "file", "size-4 shrink-0 text-muted-foreground"),
+					h.span.class("min-w-0 truncate underline-offset-3 group-hover/name:underline").children(nameOf(h.props.path)),
+				),
 			model.failed === null
 				? h.span.class("flex shrink-0 gap-1.5 text-xs text-muted-foreground opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100").children(
 					h.button.attr("type", "button").class(ACTION).on("click", FileMessage.ClickedOpen()).children("Abrir"),

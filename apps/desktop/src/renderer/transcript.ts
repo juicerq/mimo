@@ -1,5 +1,6 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -35,6 +36,20 @@ const DOCK =
 const LABEL = "shrink-0";
 const GIST = "truncate before:mr-1.5 before:content-['·']";
 const TOOL_KEYS = "grid-cols-[8rem_minmax(0,1fr)]";
+const TOOL_LABELS: ReadonlyMap<string, string> = new Map([
+	["command", "comando"],
+	["description", "descrição"],
+	["file_path", "arquivo"],
+	["path", "caminho"],
+	["pattern", "padrão"],
+	["query", "busca"],
+	["url", "endereço"],
+	["content", "conteúdo"],
+	["prompt", "pedido"],
+	["old_string", "trecho antigo"],
+	["new_string", "trecho novo"],
+	["timeout", "limite"],
+]);
 const FACE = 28;
 const LANE = "pl-9";
 const TONES = {
@@ -84,6 +99,19 @@ export type Found = typeof Found.Type;
 
 const REVEAL_MS = 2400;
 const SURROUND_ROWS = 4;
+
+const FRESH_MS = 10_000;
+
+const Sent = Mount.make("Sent", { args: { at: Schema.Number } }, (node: HTMLElement, { at }) =>
+	Clock.currentTimeMillis.pipe(
+		Effect.map((now) => {
+			if (now - at < FRESH_MS) {
+				node.scrollIntoView({ block: "end", behavior: "smooth" });
+			}
+			return Component.noop;
+		}),
+	),
+);
 
 const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
 	Effect.sync(() => {
@@ -158,7 +186,7 @@ const toolOutput = (h: Tags, text: string, failed: boolean) => {
 	}
 	const parsed = Tools.outputFields(text);
 	if (parsed !== null) {
-		return Fields(h, parsed, { keys: TOOL_KEYS });
+		return Fields(h, parsed, { keys: TOOL_KEYS, labels: TOOL_LABELS });
 	}
 	return h.pre
 		.class(
@@ -189,7 +217,7 @@ const toolView = (h: Tags, row: Kind<"tool">, busy: boolean) => {
 					Icon(h, "chevron-right", "size-4 shrink-0 opacity-50 transition-transform group-open/tool:rotate-90"),
 				),
 			h.div.class("mt-1.5 ml-5 flex max-w-xl flex-col gap-2 wrap-anywhere").children(
-				Fields(h, Tools.fields(row.input), { keys: TOOL_KEYS }),
+				Fields(h, Tools.fields(row.input), { keys: TOOL_KEYS, labels: TOOL_LABELS }),
 				toolOutput(h, row.result?.text ?? "", failed),
 			),
 		);
@@ -274,14 +302,21 @@ const summaryView = (h: Tags, row: Kind<"summary">) =>
 
 const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
-const routineView = (h: Tags, row: Kind<"routine">, level: Detail) =>
-	eventLine(h, {
-		tone: null,
-		icon: "recent",
-		head: [h.span.children("Rotina ", h.strong.children(row.name), ` · ${HOURS.format(row.at)}`)],
-		peer: null,
-		body: level === "full" && eventBody(h, h.p.class("whitespace-pre-wrap text-foreground").children(Tools.truncate(row.prompt))),
-	});
+const routineView = (h: Tags, row: Kind<"routine">, level: Detail) => {
+	const head = h.span.children("Rotina ", h.strong.children(row.name), ` · ${HOURS.format(row.at)}`);
+	if (level !== "full") {
+		return eventLine(h, { tone: null, icon: "recent", head: [head], peer: null, body: null });
+	}
+	return h.details
+		.attr("data-event", "")
+		.class("group/routine mx-auto mt-4 max-w-4/5 text-center text-xs text-muted-foreground [[data-event]+&]:mt-1 [&_strong]:font-medium [&_strong]:text-foreground")
+		.children(
+			h.summary
+				.class("inline-flex cursor-pointer list-none items-center gap-1.5 rounded select-none hover:text-foreground focus-visible:outline-2 [&::-webkit-details-marker]:hidden")
+				.children(Icon(h, "recent", "h-lh w-4 shrink-0"), head, Icon(h, "chevron-right", "size-3.5 shrink-0 opacity-50 transition-transform group-open/routine:rotate-90")),
+			eventBody(h, h.p.class("whitespace-pre-wrap text-foreground").children(Tools.truncate(row.prompt))),
+		);
+};
 
 const askedView = (h: Tags, row: Kind<"asked">) =>
 	eventLine(h, {
@@ -323,13 +358,20 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 	}
 };
 
+const youRow = (h: Tags, row: Kind<"you">, index: number, botId: Bot.Id, joined: boolean, found: number | null) => {
+	if (found !== null) {
+		return youView(h, row, botId, joined).key(`${index}:found:${found}`).onMount(Reveal());
+	}
+	if (row.from === null) {
+		return youView(h, row, botId, joined).key(String(index)).onMount(Sent({ at: row.at }));
+	}
+	return youView(h, row, botId, joined).key(String(index));
+};
+
 const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id, joined: boolean, face: boolean, name: string, busy: boolean, found: number | null, beside: string | null) => {
 	switch (row.kind) {
 		case "you":
-			if (found !== null) {
-				return youView(h, row, botId, joined).key(`${index}:found:${found}`).onMount(Reveal());
-			}
-			return youView(h, row, botId, joined).key(String(index));
+			return youRow(h, row, index, botId, joined, found);
 		case "reply":
 			if (found !== null) {
 				return replyView(h, row, botId, { joined, face }, name, beside).key(`${index}:found:${found}`).onMount(Reveal());
@@ -442,14 +484,14 @@ const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Pla
 		if (Option.isSome(form)) {
 			return lane(h, bubble, Inquiry(h, { key: row.approval.id, props: { botId: scope.botId, name: scope.name, approval: row.approval, form: form.value, outcome: row.outcome } })).key(key);
 		}
-		return lane(h, bubble, Approval(h, { props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } })).key(key);
+		return lane(h, bubble, Approval(h, { key: row.approval.id, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } })).key(key);
 	}
 	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
-		return lane(h, bubble, Connect(h, { props: { result: row.result } })).key(key);
+		return lane(h, bubble, Connect(h, { key: `connect:${key}`, props: { result: row.result } })).key(key);
 	}
 	const reason = handoffReason(row);
 	if (reason !== null && row.kind === "tool") {
-		return lane(h, bubble, Handoff(h, { props: { botId: scope.botId, reason, result: row.result } })).key(key);
+		return lane(h, bubble, Handoff(h, { key: `handoff:${key}`, props: { botId: scope.botId, reason, result: row.result } })).key(key);
 	}
 	return h.lazy(plainRow, row, index, scope.level, scope.botId, place.joined, place.face, scope.name, scope.busy, isFound(row, scope.found) ? (scope.found?.nonce ?? null) : null, scope.beside);
 };
@@ -572,6 +614,8 @@ interface Viewing {
 	readonly since: Unseen | null;
 }
 
+const quiet = (row: Feed.Row | undefined): boolean => row !== undefined && botBubble(row);
+
 const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, viewing: Viewing) => {
 	const busy = feed.turn !== "idle";
 	const scope: Scope = { level: viewing.level, name: viewing.name, botId: viewing.botId, busy, found: viewing.found, beside: viewing.beside, rows };
@@ -592,7 +636,7 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, view
 		entries,
 		cut: fresh === -1 ? entries.length : fresh,
 		entryView,
-		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work",
+		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work" && !quiet(lastRowOf(entries.at(-1))),
 	};
 };
 

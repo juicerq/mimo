@@ -96,6 +96,7 @@ const ignore = (): undefined => {};
 
 const plain = (text: string): string =>
 	text
+		.replaceAll(/^\s*\|.*\|\s*$/gmu, "")
 		.replaceAll(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gmu, "")
 		.replaceAll(/\[([^\]]*)\]\([^)]*\)/gu, "$1")
 		.replaceAll(/\*\*|__|~~|`/gu, "");
@@ -286,7 +287,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 								),
 							dialog
 								.close(h.button.class(buttonClass("ghost", "icon-sm", "absolute top-2 right-2")))
-								.children(Icon(h, "close"), h.span.class("sr-only").children("Close")),
+								.children(Icon(h, "close"), h.span.class("sr-only").children("Fechar")),
 						),
 				),
 			),

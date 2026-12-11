@@ -7,7 +7,7 @@ export type Result = typeof Result.Type;
 const Outcome = Schema.Literals(["approved", "denied"]);
 
 export const Row = Schema.Union([
-	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, at: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({
 		kind: Schema.Literal("reply"),
 		seq: Schema.Number,
@@ -102,8 +102,8 @@ const resolveApproval = (rows: Row[], event: Of<"approval-resolved">): boolean =
 };
 
 const EDITS: Edits = {
-	user: adds((event, { seq }) => ({ kind: "you", seq, from: null, text: event.text, images: event.images })),
-	external: adds((event, { seq }) => ({ kind: "you", seq, from: event.from, text: event.text, images: event.images })),
+	user: adds((event, { seq, at }) => ({ kind: "you", seq, at, from: null, text: event.text, images: event.images })),
+	external: adds((event, { seq, at }) => ({ kind: "you", seq, at, from: event.from, text: event.text, images: event.images })),
 	summary: adds((event) => ({ kind: "summary", text: event.text })),
 	warning: adds((event) => ({ kind: "warning", text: event.text })),
 	routine: adds((event, { seq, at }) => ({ kind: "routine", seq, at, name: event.name, prompt: event.prompt })),

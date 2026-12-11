@@ -8,6 +8,7 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 export const MIMO_SERVER = "mimo";
+export const TOOL_WAIT_SECONDS = 86_400;
 
 export type Event =
 	| { readonly kind: "session"; readonly id: string }

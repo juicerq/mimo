@@ -230,7 +230,8 @@ export const Inquiry = Html.component({
 	view: (h, model) => {
 		const { form, outcome, approval, name } = h.props;
 		const pending = h.isRunning(Api.Answer);
-		const complete = form.fields.every((field) => (model.values[field.name] ?? "").trim() !== "");
+		const chosen = form.fields.some((field) => field.kind === "choice");
+		const complete = form.fields.every((field) => (chosen && field.kind === "text") || (model.values[field.name] ?? "").trim() !== "");
 		const single = form.fields.length === 1;
 		return Bubble(h, "bot").class("min-w-72").attrs({ role: "group", "aria-label": "Pergunta do bot" }).children(
 			h.p.class("font-medium").children(approval.bot === name ? form.title : [h.strong.children(approval.bot), ": ", form.title]),

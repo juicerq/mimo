@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
 				abortController: controller,
 				tools: NATIVE_TOOLS,
 				allowedTools: [...NATIVE_TOOLS, `mcp__${Provider.MIMO_SERVER}__*`],
-				mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` } } },
+				mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` }, timeout: Provider.TOOL_WAIT_SECONDS * 1000 } },
 				...Option.isSome(input.session) && { resume: input.session.value },
 			},
 		}));

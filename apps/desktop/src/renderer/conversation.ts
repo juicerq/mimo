@@ -71,7 +71,7 @@ const alertOf = (rows: readonly Feed.Row[], dismissed: number | null): Alerting 
 	return { seq: row.seq, text, action };
 };
 
-const ACTION = "shrink-0 cursor-pointer rounded font-medium underline underline-offset-3 hover:text-foreground focus-visible:outline-2";
+const ACTION = "cursor-pointer rounded font-medium underline underline-offset-3 hover:text-foreground focus-visible:outline-2";
 
 const alertView = (h: Html.H<typeof ConversationMessage.Type>, alert: Alerting, sending: boolean) =>
 	h.div
@@ -79,10 +79,12 @@ const alertView = (h: Html.H<typeof ConversationMessage.Type>, alert: Alerting, 
 		.class("flex shrink-0 items-center gap-2 border-b border-warning/25 bg-warning/10 py-1.5 pr-2 pl-4 text-xs")
 		.children(
 			Icon(h, "warning", "size-4 shrink-0 text-warning"),
-			h.span.class("min-w-0 truncate").attr("title", alert.text).children(alert.text),
-			alert.action !== null &&
-				h.button.attr("type", "button").class(ACTION).disabled(sending).on("click", ConversationMessage.ClickedAction({ seq: alert.seq, text: alert.action })).children(alert.action),
-			h.span.class("flex-1"),
+			h.p.class("line-clamp-3 min-w-0 flex-1 py-0.5 text-pretty").children(
+				alert.text,
+				alert.action !== null && " ",
+				alert.action !== null &&
+					h.button.attr("type", "button").class(ACTION).disabled(sending).on("click", ConversationMessage.ClickedAction({ seq: alert.seq, text: alert.action })).children(alert.action),
+			),
 			IconButton(h, { label: "Dispensar o aviso", class: "size-7" }).on("click", ConversationMessage.ClickedDismiss({ seq: alert.seq })).children(Icon(h, "close", "size-4")),
 		);
 

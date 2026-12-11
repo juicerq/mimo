@@ -77,7 +77,7 @@ const SendMessage = make("send_message", "Manda uma mensagem para a pessoa. É o
 
 const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na conversa e espera a resposta. Use quando você precisa de uma escolha, de um dado que só ela tem ou de uma senha, em vez de adivinhar ou de pedir em texto solto. Cada campo tem um tipo: text (resposta livre), choice (uma entre as options), confirm (sim ou não) ou secret (senha, chave ou token). Um secret nunca chega a você como texto: o valor vai para um arquivo que só a pessoa lê e você recebe o caminho dele. Use o arquivo dentro do comando que precisa do valor, como $(cat caminho), e nunca imprima nem repita o conteúdo. A pessoa pode recusar.", {
 	title: described(Schema.NonEmptyString, "Uma frase que diz para que são as respostas."),
-	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice. Em choice, recommended é a option que você recomenda: ela já vem marcada e a pessoa só confirma. Recomende sempre que tiver uma opinião. Em choice a pessoa também pode escrever outra resposta."),
+	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice. Em choice, recommended é a option que você recomenda: ela já vem marcada e a pessoa só confirma. Recomende sempre que tiver uma opinião. Em choice a pessoa também pode escrever outra resposta, então não crie um campo text para \"outro valor\"."),
 });
 
 const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais.");
@@ -233,12 +233,13 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	});
 
 	const answered = Effect.fn("Toolkit.answered")(function* (botId: Bot.Id, field: Conversation.Field, value: string | undefined) {
+		if (field.kind === "text") {
+			return [field.name, value ?? ""] as const;
+		}
 		if (value === undefined || value === "") {
 			return yield* Effect.fail(`A pessoa não respondeu ${field.name}.`);
 		}
 		switch (field.kind) {
-			case "text":
-				return [field.name, value] as const;
 			case "confirm":
 				return [field.name, value === "yes"] as const;
 			case "choice":

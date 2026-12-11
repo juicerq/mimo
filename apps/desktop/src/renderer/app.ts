@@ -275,7 +275,7 @@ const Shell = Html.component({
 		},
 		Followed: ($, { botId, name }) => $.evolve({ beside: { botId, name } }),
 		ClosedBeside: ($) => $.evolve({ beside: null }),
-		ExpandedBeside: ($) => $.evolve({ full: $.model.beside, beside: null }),
+		ExpandedBeside: ($) => $.evolve({ full: $.model.beside }),
 		ClosedFull: ($) => $.evolve({ full: null }),
 		Saw: ($, { botId, seq }) => {
 			if (($.model.seen[botId] ?? -1) >= seq) {
