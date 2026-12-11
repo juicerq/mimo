@@ -33,11 +33,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "MIMO_CHECK_BASE=$BASE" >> "$GITHUB_ENV"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            exit 0
           fi
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags origin "$BASE" || true
+          echo "MIMO_CHECK_BASE=$BASE" >> "$GITHUB_ENV"
       - run: bun run check
-      - run: git diff --exit-code
+      - name: Require a clean tree
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

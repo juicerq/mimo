@@ -16,7 +16,7 @@ Só abra um PR quando a pessoa pedir isso especificamente. Sem esse pedido, a en
 
 `bun run check` é o portão, e o CI roda o mesmo comando em todo PR e em todo push na `main`, com árvore limpa: o oxlint com as regras do mimo (`checks/lint.js`), o typecheck, o knip, as checagens do repositório (`checks/repo.ts`), o build de produção, o orçamento de tamanho (`checks/size.json`) e o smoke (`checks/smoke.ts`), que abre o build no Electron sem janela. Corrija os defeitos e rode de novo antes da entrega.
 
-Quando um check fica vermelho, mude o código, não o check. Mudar uma regra, um orçamento, uma exceção ou um workflow é decisão de quem cuida do repositório: um PR que mexe em `.oxlintrc.json`, `tsconfig.json`, `knip.json`, `checks/` ou `.github/` só passa com o label `regras`, e quem aplica o label é essa pessoa.
+Quando um check fica vermelho, mude o código, não o check. Mudar uma regra, um orçamento, uma exceção ou um workflow é decisão de quem cuida do repositório: um PR que mexe em `.oxlintrc.json`, `tsconfig.json`, `knip.json`, `bunfig.toml`, `checks/`, `.github/` ou nos scripts do `package.json` só passa com o label `regras`, e quem aplica o label é essa pessoa.
 
 # Idioma
 

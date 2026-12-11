@@ -1,14 +1,16 @@
 import { Database } from "bun:sqlite";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import * as Migrations from "../apps/agent/src/migrations.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const MAIN = join(ROOT, "apps/desktop/out/main/index.js");
 const ELECTRON = join(ROOT, "node_modules/electron/dist/electron");
-const MIGRATIONS = join(ROOT, "apps/agent/src/migrations.ts");
 const DEADLINE_MS = 60_000;
 const SETTLE_MS = 3_000;
 const SCHEME_MS = 5_000;
+const COMMAND_MS = 10_000;
+const MIGRATION_KEY = /^(\d+)_(.+)$/u;
 
 interface Target {
 	readonly type: string;
@@ -49,10 +51,10 @@ const SCREEN = `JSON.stringify((() => {
 	};
 })())`;
 
-const fail = (reason: string, details: readonly string[] = []): never => {
+function fail(reason: string, details: readonly string[] = []): never {
 	process.stderr.write(`smoke: ${reason}\n${details.map((line) => `  ${line}\n`).join("")}`);
 	process.exit(1);
-};
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -63,10 +65,19 @@ const freePort = () => {
 	return port;
 };
 
-const expectedMigrations = () => {
-	const source = readFileSync(MIGRATIONS, "utf8");
-	const block = source.slice(source.indexOf("export const all = {"));
-	return [...block.matchAll(/^\t"\d+_([a-z_]+)":/gmu)].map((match) => match[1] ?? "");
+const registry = () => {
+	const keys = Object.keys(Migrations.all);
+	const parsed = keys.flatMap((key) => {
+		const match = MIGRATION_KEY.exec(key);
+		if (match === null) {
+			return [];
+		}
+		return [{ id: Number(match[1]), name: match[2] ?? "" }];
+	});
+	return {
+		expected: parsed.toSorted((left, right) => left.id - right.id).map((migration) => migration.name),
+		skipped: keys.filter((key) => !MIGRATION_KEY.test(key)),
+	};
 };
 
 const appliedMigrations = (database: string) =>
@@ -93,7 +104,7 @@ const page = async (port: number, until: number) => {
 		}
 		await sleep(250);
 	}
-	return fail("the window never loaded the production renderer");
+	throw new Error("the window never loaded the production renderer");
 };
 
 type Params = NonNullable<Reply["params"]>;
@@ -125,7 +136,7 @@ const describe = (reply: Reply) => {
 const connect = async (target: Target) => {
 	const socket = new WebSocket(target.webSocketDebuggerUrl);
 	const errors: string[] = [];
-	const pending = new Map<number, (reply: Reply) => void>();
+	const pending = new Map<number, { readonly resolve: (reply: Reply) => void; readonly reject: (error: Error) => void }>();
 	const counter = { next: 1 };
 	socket.addEventListener("message", (event) => {
 		const reply: Reply = JSON.parse(String(event.data));
@@ -134,9 +145,15 @@ const connect = async (target: Target) => {
 			errors.push(error);
 		}
 		if (reply.id !== undefined) {
-			pending.get(reply.id)?.(reply);
+			pending.get(reply.id)?.resolve(reply);
 			pending.delete(reply.id);
 		}
+	});
+	socket.addEventListener("close", () => {
+		for (const waiting of pending.values()) {
+			waiting.reject(new Error("the renderer closed the DevTools connection"));
+		}
+		pending.clear();
 	});
 	await new Promise((resolve, reject) => {
 		socket.addEventListener("open", resolve);
@@ -144,12 +161,18 @@ const connect = async (target: Target) => {
 	});
 	const send = (method: string, params: Record<string, unknown> = {}) => {
 		const id = counter.next++;
+		const answered = new Promise<Reply>((resolve, reject) => pending.set(id, { resolve, reject }));
+		const late = sleep(COMMAND_MS).then(() => Promise.reject(new Error(`the renderer did not answer ${method} in ${COMMAND_MS / 1000}s`)));
 		socket.send(JSON.stringify({ id, method, params }));
-		return new Promise<Reply>((resolve) => pending.set(id, resolve));
+		return Promise.race([answered, late]);
 	};
 	const read = async (): Promise<Screen> => {
 		const reply = await send("Runtime.evaluate", { expression: SCREEN, returnByValue: true });
-		const screen: Screen = JSON.parse(reply.result?.result?.value ?? "null") ?? fail("the renderer did not answer the DevTools protocol");
+		const value = reply.result?.result?.value;
+		if (value === undefined) {
+			throw new Error("the renderer did not return the screen");
+		}
+		const screen: Screen = JSON.parse(value);
 		return screen;
 	};
 	await send("Runtime.enable");
@@ -220,28 +243,38 @@ if (!existsSync(ELECTRON)) {
 	fail("no Electron binary: run bun install");
 }
 
+const observe = async (port: number, exited: Promise<number>) => {
+	const until = Date.now() + DEADLINE_MS;
+	const target = await Promise.race([page(port, until), exited.then(() => null)]);
+	if (target === null) {
+		throw new Error("the app exited before the window loaded");
+	}
+	return inspect(target, until);
+};
+
 const run = mkdtempSync(process.env["MIMO_SMOKE_DIR"] ?? "/var/tmp/mimo-smoke-");
 const port = freePort();
 const app = launch(run, port);
-const until = Date.now() + DEADLINE_MS;
-const target = await Promise.race([page(port, until), app.exited.then(() => null)]);
-if (target === null) {
-	fail("the app exited before the window loaded", [`run dir: ${run}`, ...(await app.output).split("\n").slice(-30)]);
-}
-const screens = await inspect(target ?? fail("unreachable"), until);
+const observed = await observe(port, app.exited).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
 const log = await app.stop();
+if (observed instanceof Error) {
+	fail(observed.message, [`run dir: ${run}`, "app output (tail):", ...log.split("\n").slice(-30)]);
+}
+const screens = observed;
 
 const database = join(run, "data", "mimo.sqlite");
-const expected = expectedMigrations();
+const { expected, skipped } = registry();
 const applied = existsSync(database) ? appliedMigrations(database) : [];
 
 const problems = [
+	...(skipped.length === 0 ? [] : [`migrations.ts has keys the Migrator skips without a word, because they are not <number>_<name>: ${skipped.join(", ")}`]),
 	...(screens.opened.mounted ? [] : ["the screen never mounted into #root"]),
 	...(screens.opened.unavailable === "" ? [] : [`the screen fell back to the unavailable message: ${screens.opened.unavailable}`]),
 	...(screens.opened.bar ? [] : ['the bot bar ([aria-label="Bots"]) never appeared']),
 	...(screens.light.background === "rgba(0, 0, 0, 0)" ? ["the stylesheet never applied: the body has no background"] : []),
 	...(screens.light.dark ? ["a light system scheme left the dark class on <html>"] : []),
 	...(screens.dark.dark ? [] : ["a dark system scheme never put the dark class on <html>: the theme does not apply"]),
+	...(screens.dark.dark && screens.dark.background === screens.light.background ? [`the dark class changed nothing: the background stayed ${screens.light.background}`] : []),
 	...(log.includes("O Mimo não conseguiu abrir") ? ["the main process reported a startup failure"] : []),
 	...(existsSync(database) ? [] : [`the agent never created ${database}`]),
 	...(applied.join(",") === expected.join(",") ? [] : [`applied migrations (${applied.join(", ")}) differ from migrations.ts (${expected.join(", ")})`]),

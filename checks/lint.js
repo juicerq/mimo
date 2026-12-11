@@ -152,6 +152,14 @@ const pureCore = {
 				if (isMember(node, "process", "env")) {
 					context.report({ message: coreMessage(name, "process.env é uma entrada escondida: receba o valor como argumento."), node });
 				}
+				if (isMember(node, "Effect") && node.property.name !== "succeed") {
+					context.report({ message: coreMessage(name, `Effect.${node.property.name} é borda: o núcleo devolve um valor, um Result ou uma união, e só usa Effect.succeed para o padrão de um campo de Schema.`), node });
+				}
+			},
+			TSQualifiedName(node) {
+				if (node.left.type === "Identifier" && node.left.name === "Effect") {
+					context.report({ message: coreMessage(name, "o tipo Effect é borda: o núcleo devolve um valor, um Result ou uma união."), node });
+				}
 			},
 		};
 	},
@@ -224,7 +232,7 @@ const logEvent = {
 				const event = stringOf(node.arguments[0]);
 				if (event === null || !EVENT.test(event)) {
 					context.report({
-						message: `O primeiro argumento de um log é o nome do evento, em minúsculas com pontos, como "turn.failed" ou "update.prepare_failed"; os dados vão em Effect.annotateLogs ou nos argumentos seguintes (CODE_STANDARDS.md, A borda com Effect).`,
+						message: `O primeiro argumento de um log é o nome do evento, em minúsculas com pontos, como "turn.failed" ou "update.prepare_failed"; os dados vão em Effect.annotateLogs (CODE_STANDARDS.md, A borda com Effect).`,
 						node: node.arguments[0] ?? node,
 					});
 				}

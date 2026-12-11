@@ -1,7 +1,7 @@
 name: PR
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
 
 permissions:
@@ -19,7 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the pull request commits without running them
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pull/head"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
@@ -27,4 +33,5 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MIMO_CHECK_BASE: ${{ github.event.pull_request.base.sha }}
