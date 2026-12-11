@@ -60,6 +60,8 @@ export class Views extends Context.Service<Views, {
 }>()("Browser.Views") {}
 
 export type Action =
+	| { readonly action: "list_profiles" }
+	| { readonly action: "create_profile"; readonly profile: string }
 	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
 	| { readonly action: "login" }
@@ -71,7 +73,7 @@ export type Action =
 	| { readonly action: "handoff"; readonly reason: string }
 	| { readonly action: "close" };
 
-type Result = Page | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
+type Result = Page | { readonly profiles: readonly string[] } | { readonly created: string } | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
 
 interface Session {
 	readonly profile: BrowserContract.Profile;
@@ -316,6 +318,12 @@ const make = Effect.gen(function* () {
 
 	const act = Effect.fnUntraced(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
+			case "list_profiles":
+				return { profiles: (yield* profiles.list(botId)).map((profile) => profile.name) };
+			case "create_profile": {
+				const created = yield* profiles.create(botId, action.profile).pipe(Effect.mapError((error) => new Failed({ reason: error.message })));
+				return { created: created.name };
+			}
 			case "open": {
 				const current = yield* opened(botId, yield* choose(botId, action.profile), false);
 				yield* current.view.open(action.url);

@@ -2,7 +2,7 @@
 
 `browse` dirige um navegador dentro do mimo. A pessoa vê a página enquanto você trabalha, no Sobre do bot.
 
-Cada ação devolve a página em texto. Os elementos que aceitam clique vêm com um ref, assim:
+Cada ação de navegação devolve a página em texto. Os elementos que aceitam clique vêm com um ref, assim:
 
 ```text
 - textbox "Buscar" [ref=e88]
@@ -19,6 +19,8 @@ Para criar uma conta a pedido da pessoa, abra o formulário de cadastro e use `s
 
 Espere a pessoa terminar. Com `helped: true`, confira na página devolvida se o site aceitou o login antes de continuar. Depois que a pessoa assume a página, os valores dos campos ficam ocultos nas leituras. Se vier `helped: false`, feche o navegador e conte o que ficou pendente.
 
-Cada perfil do navegador guarda os próprios logins, e é assim que você fica em duas contas do mesmo site. O `open` aceita `profile` com o nome do perfil. Com mais de um perfil ele é obrigatório: se a pessoa não disse qual conta, pergunte antes de agir, porque agir na conta errada não se desfaz. Abrir outro perfil fecha a página do atual; os logins ficam guardados. Quando o handoff pedir um login, a página abre no perfil que você escolheu, e é nele que a pessoa vai entrar.
+Cada perfil do navegador guarda os próprios logins, e é assim que você fica em duas contas do mesmo site. Use `list_profiles` para ver seus perfis. Se precisar separar uma nova conta já identificada, crie você mesmo o perfil com `create_profile` e o nome em `profile`. Reutilize um perfil existente da mesma conta. Criar o perfil não cria uma conta no site nem troca a página aberta. Depois use `open` com o nome escolhido.
+
+O `open` aceita `profile` com o nome do perfil. Com mais de um perfil ele é obrigatório: se a pessoa não disse qual conta, pergunte antes de agir, porque agir na conta errada não se desfaz. Abrir outro perfil fecha a página do atual; os logins ficam guardados. Quando a pessoa clicar em “Abrir o navegador”, a página abre no perfil que você escolheu, e é nele que a pessoa vai entrar.
 
 Feche com `close` quando terminar. Nunca abra uma página para ler texto que a busca na web já resolve.
