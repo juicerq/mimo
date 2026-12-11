@@ -45,6 +45,7 @@ export const Session = Schema.Struct({
 	account: Model.AccountId,
 	modelId: Schema.String,
 	sessionId: Schema.String,
+	instructionsHash: Schema.NullOr(Schema.String),
 	covered: Schema.Number,
 });
 export type Session = typeof Session.Type;
@@ -58,6 +59,11 @@ interface Speech {
 	readonly alert?: Conversation.Alert;
 	readonly via?: string;
 }
+
+const RECENT_ANSWERS = 64;
+const Route = Schema.Struct({ sender: Bot.Id, recipient: Bot.Id });
+type Route = typeof Route.Type;
+const decodeRoutes = Schema.decodeUnknownEffect(Schema.Array(Route));
 
 export interface Window {
 	readonly summary: Option.Option<string>;
@@ -105,19 +111,21 @@ export function key(chat: Conversation.Chat): string {
 export interface Interface {
 	readonly open: (chat: Conversation.Chat) => Effect.Effect<void, Failed>;
 	readonly active: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
+	readonly lastTurns: Effect.Effect<ReadonlyMap<Bot.Id, Turn>, Failed>;
 	readonly latest: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly window: (key: string) => Effect.Effect<Window, Failed>;
 	readonly archive: (key: string) => Effect.Effect<readonly Transcript.Item[], Failed>;
 	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
+	readonly repeat: (botId: Bot.Id, question: string) => Effect.Effect<Option.Option<Bot.Id>, Failed>;
 	readonly sources: Effect.Effect<ReadonlySet<Bot.Id>, Failed>;
 	readonly spoken: (botId?: Bot.Id) => Effect.Effect<readonly Search.Spoken[], Failed>;
 	readonly watch: (key: string) => Stream.Stream<Conversation.Batch, Failed>;
 	readonly changes: (key: string) => Stream.Stream<void, Failed>;
 	readonly emit: (key: string, event: Conversation.Event, turnId?: string) => Effect.Effect<void, Failed>;
 	readonly accepted: (key: string, id: string, entry: Transcript.Entry) => Effect.Effect<Option.Option<string>, Failed | Refused>;
-	readonly start: (key: string, id: string, entry: Transcript.Entry) => Effect.Effect<string, Failed | Refused>;
+	readonly start: (key: string, id: string, entry: Transcript.Entry, instant: string | null) => Effect.Effect<string, Failed | Refused>;
 	readonly speak: (key: string, turnId: string, speech: Speech) => Effect.Effect<void, Failed | Refused>;
 	readonly assistant: (key: string, item: Transcript.Assistant) => Effect.Effect<string, Failed>;
 	readonly result: (key: string, id: string, item: Transcript.Result) => Effect.Effect<void, Failed>;
@@ -144,6 +152,7 @@ const decodeItem = Schema.decodeUnknownOption(ItemJson);
 const encodeEvent = Schema.encodeEffect(EventJson);
 const encodeEntry = Schema.encodeEffect(EntryJson);
 const encodeItem = Schema.encodeEffect(ItemJson);
+const decodeMainTurns = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ...Turn.fields, botId: Bot.Id })));
 const decodeTurns = Schema.decodeUnknownEffect(Schema.Array(Turn));
 const SessionRow = Schema.Struct({ ...Session.fields, account: Schema.NullOr(Model.AccountId) });
 const decodeSessions = Schema.decodeUnknownEffect(Schema.Array(SessionRow));
@@ -283,6 +292,14 @@ const make = Effect.gen(function* () {
 		return yield* turnOf(conversationId, true);
 	}, failing("active"));
 
+	const lastTurns = Effect.gen(function* () {
+		const rows = yield* sql`
+			SELECT c.botId, t.* FROM conversations c
+			JOIN turns t ON t.seq = (SELECT max(seq) FROM turns WHERE conversationId = c.id)
+			WHERE c.askedBy IS NULL`.pipe(Effect.flatMap(decodeMainTurns));
+		return new Map(rows.map((turn) => [turn.botId, turn]));
+	}).pipe(failing("lastTurns"), Effect.withSpan("Records.lastTurns"));
+
 	const latest = Effect.fn("Records.latest")(function* (conversationId: string) {
 		return yield* turnOf(conversationId, false);
 	}, failing("latest"));
@@ -352,14 +369,46 @@ const make = Effect.gen(function* () {
 		const rows = yield* sql`
 			SELECT c.botId FROM conversations c
 			WHERE c.askedBy IS NULL AND EXISTS (
-				SELECT 1 FROM records r WHERE r.conversationId = c.id AND r.kind = 'reply' AND r.turnId IS NOT NULL
-				AND (
-					SELECT a.turnId FROM records a WHERE a.conversationId = c.id AND a.kind = 'answered'
-					AND a.seq < r.seq ORDER BY a.seq DESC LIMIT 1
-				) IS NOT r.turnId
+				SELECT 1 FROM records r JOIN turns t ON t.id = r.turnId
+				WHERE r.conversationId = c.id AND r.kind = 'reply'
+				AND t.finalSpeech IS NOT 'instant:' || t.id
+				AND NOT EXISTS (SELECT 1 FROM records a WHERE a.turnId = t.id AND a.kind = 'answered' AND a.seq < r.seq)
 			)`.pipe(Effect.flatMap(decodeSources));
 		return new Set(rows.map((row) => row.botId));
 	}).pipe(failing("sources"), Effect.withSpan("Records.sources"));
+
+	const repeat = Effect.fn("Records.repeat")(function* (botId: Bot.Id, question: string) {
+		const previous = yield* sql`
+			SELECT seq, turnId, at, event FROM records
+			WHERE conversationId = ${botId} AND kind = 'user' ORDER BY seq DESC LIMIT 1 OFFSET 1`.pipe(Effect.flatMap(decodeRecords));
+		const last = previous[0];
+		if (last && !Option.exists(decodeEvent(last.event), (event) => event.type === "user" && event.text === question)) {
+			return Option.none<Bot.Id>();
+		}
+		const routes = yield* sql`
+			WITH recent AS (
+				SELECT turnId FROM records WHERE kind = 'answered' ORDER BY seq DESC LIMIT ${RECENT_ANSWERS}
+			)
+			SELECT DISTINCT t.conversationId AS sender, c.botId AS recipient
+			FROM recent a JOIN turns t ON t.id = a.turnId
+			JOIN records u ON u.turnId = t.id AND u.kind = 'user'
+			JOIN deliveries d ON d.id = t.finalSpeech
+			JOIN conversations c ON c.id = d.conversationId AND c.askedBy = t.conversationId
+			WHERE t.status = 'finished' AND json_extract(d.entry, '$.direct') = 1
+				AND instr(json_extract(d.entry, '$.text'), ${question}) > 0
+				AND json_extract(u.event, '$.text') = ${question} AND json_array_length(u.event, '$.images') = 0
+				AND (${last?.turnId ?? null} IS NULL OR t.id = ${last?.turnId ?? null})`.pipe(Effect.flatMap(decodeRoutes));
+		if (!routes.length) {
+			return Option.none<Bot.Id>();
+		}
+		const original = yield* sources;
+		const matches = routes.filter((route) => original.has(route.recipient));
+		const [first] = matches;
+		if (!first || (!last && matches.length < 2) || matches.some((route) => route.recipient !== first.recipient)) {
+			return Option.none<Bot.Id>();
+		}
+		return Option.some(first.recipient);
+	}, failing("repeat"));
 
 	const spoken = Effect.fn("Records.spoken")(function* (botId?: Bot.Id) {
 		const scope = botId === undefined ? sql`c.askedBy IS NULL AND r.kind IN ('user', 'reply', 'external')` : sql`c.id = ${botId} AND c.askedBy IS NULL AND r.kind IN ('user', 'reply')`;
@@ -405,7 +454,7 @@ const make = Effect.gen(function* () {
 		return Option.some(existing.turnId);
 	}, refusing("accepted"));
 
-	const start = Effect.fn("Records.start")(function* (conversationId: string, id: string, entry: Transcript.Entry) {
+	const start = Effect.fn("Records.start")(function* (conversationId: string, id: string, entry: Transcript.Entry, instant: string | null) {
 		const turnId = yield* random.uuidV4();
 		const at = yield* Clock.currentTimeMillis;
 		const stored = yield* encodeEntry(entry);
@@ -419,66 +468,72 @@ const make = Effect.gen(function* () {
 			yield* appendRecord({ conversationId, turnId, event: { type: "turn-started" } });
 			yield* appendRecord({ conversationId, turnId, id: `entry:${id}`, event: Facts.entryEvent(entry), at });
 			yield* appendItem(conversationId, { kind: "entry", text: Transcript.entryText(entry), at }, `entry:${id}`);
+			if (instant !== null) {
+				yield* speakIn(conversationId, turnId, { id: `instant:${turnId}`, text: instant, done: true, media: [], files: [] });
+				yield* finishIn(conversationId, turnId, Option.none());
+			}
 		})));
 		return turnId;
 	}, refusing("start"));
 
-	const speak = Effect.fn("Records.speak")(function* (conversationId: string, turnId: string, speech: Speech) {
-		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			const existing = yield* sql`SELECT turnId, text, done, media, files, alert FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
-			const found = existing[0];
-			if (found) {
-				if (!sameSpeech(found, turnId, speech)) {
-					return yield* new Refused({ reason: "Esta fala já foi enviada com outro conteúdo." });
-				}
-				return;
+	const speakIn = Effect.fnUntraced(function* (conversationId: string, turnId: string, speech: Speech) {
+		const existing = yield* sql`SELECT turnId, text, done, media, files, alert FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
+		const found = existing[0];
+		if (found) {
+			if (!sameSpeech(found, turnId, speech)) {
+				return yield* new Refused({ reason: "Esta fala já foi enviada com outro conteúdo." });
 			}
-			const running = yield* turnOf(conversationId, true);
-			if (!Option.exists(running, (turn) => turn.id === turnId && turn.status === "running")) {
-				return yield* new Refused({ reason: "Este turno já foi interrompido." });
-			}
-			if (Option.exists(running, (turn) => turn.finalSpeech !== null)) {
-				return yield* new Refused({ reason: "A fala final deste turno já foi enviada." });
-			}
-			const at = yield* Clock.currentTimeMillis;
-			yield* sql`INSERT INTO speeches ${sql.insert({
-				conversationId,
-				turnId,
-				callId: speech.id,
-				text: speech.text,
-				done: speech.done ? 1 : 0,
-				media: yield* encodeMedia(speech.media),
-				files: yield* encodeMedia(speech.files),
-				alert: yield* encodeAlert(speech.alert ?? null),
-			})}`;
-			if (speech.via !== undefined) {
-				yield* appendRecord({
-					conversationId,
-					turnId,
-					at,
-					event: { type: "answered", peer: speech.via, text: speech.text, failed: false },
-				});
-			}
-			const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
-			const attachments = [...speech.media, ...speech.files];
-			yield* appendItem(conversationId, {
-				kind: "assistant",
-				text: "",
-				calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done, ...attachments.length > 0 && { attachments }, ...speech.alert !== undefined && { alert: speech.alert } } }],
-				cut: true,
-				at,
-			}, said);
+			return;
+		}
+		const running = yield* turnOf(conversationId, true);
+		if (!Option.exists(running, (turn) => turn.id === turnId && turn.status === "running")) {
+			return yield* new Refused({ reason: "Este turno já foi interrompido." });
+		}
+		if (Option.exists(running, (turn) => turn.finalSpeech !== null)) {
+			return yield* new Refused({ reason: "A fala final deste turno já foi enviada." });
+		}
+		const at = yield* Clock.currentTimeMillis;
+		yield* sql`INSERT INTO speeches ${sql.insert({
+			conversationId,
+			turnId,
+			callId: speech.id,
+			text: speech.text,
+			done: speech.done ? 1 : 0,
+			media: yield* encodeMedia(speech.media),
+			files: yield* encodeMedia(speech.files),
+			alert: yield* encodeAlert(speech.alert ?? null),
+		})}`;
+		if (speech.via !== undefined) {
 			yield* appendRecord({
 				conversationId,
 				turnId,
-				id: `speech:${turnId}:${speech.id}`,
 				at,
-				event: { type: "reply", text: speech.text, media: speech.media, files: speech.files, ...speech.alert !== undefined && { alert: speech.alert } },
+				event: { type: "answered", peer: speech.via, text: speech.text, failed: false },
 			});
-			if (speech.done) {
-				yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
-			}
-		})));
+		}
+		const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
+		const attachments = [...speech.media, ...speech.files];
+		yield* appendItem(conversationId, {
+			kind: "assistant",
+			text: "",
+			calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done, ...attachments.length > 0 && { attachments }, ...speech.alert !== undefined && { alert: speech.alert } } }],
+			cut: true,
+			at,
+		}, said);
+		yield* appendRecord({
+			conversationId,
+			turnId,
+			id: `speech:${turnId}:${speech.id}`,
+			at,
+			event: { type: "reply", text: speech.text, media: speech.media, files: speech.files, ...speech.alert !== undefined && { alert: speech.alert } },
+		});
+		if (speech.done) {
+			yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
+		}
+	});
+
+	const speak = Effect.fn("Records.speak")(function* (conversationId: string, turnId: string, speech: Speech) {
+		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(speakIn(conversationId, turnId, speech)));
 	}, refusing("speak"));
 
 	const assistant = Effect.fn("Records.assistant")(function* (conversationId: string, item: Transcript.Assistant) {
@@ -520,16 +575,18 @@ const make = Effect.gen(function* () {
 		}));
 	}, failing("cancel"));
 
+	const finishIn = Effect.fnUntraced(function* (conversationId: string, turnId: string, failure: Option.Option<string>) {
+		const running = yield* turnOf(conversationId, true);
+		if (Option.isNone(running) || running.value.id !== turnId) {
+			return;
+		}
+		const { status, event } = completion(running.value, failure);
+		yield* sql`UPDATE turns SET status = ${status}, failure = ${status === "failed" ? Option.getOrNull(failure) : null} WHERE id = ${turnId}`;
+		yield* appendRecord({ conversationId, turnId, event });
+	});
+
 	const finish = Effect.fn("Records.finish")(function* (conversationId: string, turnId: string, failure: Option.Option<string>) {
-		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			const running = yield* turnOf(conversationId, true);
-			if (Option.isNone(running) || running.value.id !== turnId) {
-				return;
-			}
-			const { status, event } = completion(running.value, failure);
-			yield* sql`UPDATE turns SET status = ${status}, failure = ${status === "failed" ? Option.getOrNull(failure) : null} WHERE id = ${turnId}`;
-			yield* appendRecord({ conversationId, turnId, event });
-		})));
+		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(finishIn(conversationId, turnId, failure)));
 	}, failing("finish"));
 
 	const recover = Effect.fn("Records.recover")(function* (conversationId: string) {
@@ -601,17 +658,17 @@ const make = Effect.gen(function* () {
 	}, failing("spent"));
 
 	const session = Effect.fn("Records.session")(function* (conversationId: string) {
-		const rows = yield* sql`SELECT provider, account, modelId, sessionId, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
+		const rows = yield* sql`SELECT provider, account, modelId, sessionId, instructionsHash, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
 		return Option.map(Option.fromNullishOr(rows[0]), (row): Session => ({ ...row, account: row.account ?? row.provider }));
 	}, failing("session"));
 
 	const keepSession = Effect.fn("Records.keepSession")(function* (conversationId: string, kept: Omit<Session, "covered">) {
 		yield* sql`
-			INSERT INTO provider_sessions (conversationId, provider, account, modelId, sessionId, covered)
-			VALUES (${conversationId}, ${kept.provider}, ${kept.account}, ${kept.modelId}, ${kept.sessionId},
+			INSERT INTO provider_sessions (conversationId, provider, account, modelId, sessionId, instructionsHash, covered)
+			VALUES (${conversationId}, ${kept.provider}, ${kept.account}, ${kept.modelId}, ${kept.sessionId}, ${kept.instructionsHash},
 				(SELECT coalesce(max(seq), 0) FROM messages WHERE conversationId = ${conversationId}))
 			ON CONFLICT (conversationId) DO UPDATE SET provider = excluded.provider, account = excluded.account,
-				modelId = excluded.modelId, sessionId = excluded.sessionId, covered = excluded.covered`;
+				modelId = excluded.modelId, sessionId = excluded.sessionId, instructionsHash = excluded.instructionsHash, covered = excluded.covered`;
 	}, failing("keepSession"));
 
 	const dropSession = Effect.fn("Records.dropSession")(function* (conversationId: string) {
@@ -619,7 +676,7 @@ const make = Effect.gen(function* () {
 	}, failing("dropSession"));
 
 	return Service.of({
-		open, active, latest, window, archive, compact, lastMessage, lastMessages, sources, spoken, watch, changes, emit, accepted, start,
+		open, active, latest, lastTurns, window, archive, compact, lastMessage, lastMessages, sources, repeat, spoken, watch, changes, emit, accepted, start,
 		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });

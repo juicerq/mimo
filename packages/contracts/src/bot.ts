@@ -15,12 +15,17 @@ export const Name = Schema.Trim.check(
 export const mention = (name: string) => `@${name}, `;
 
 export function addressed<T extends Pick<Bot, "id" | "name">>(bots: readonly T[], current: Id, text: string) {
-	const target = bots.filter((bot) => bot.id !== current && text.toLowerCase().startsWith(mention(bot.name).toLowerCase()));
+	const candidates = bots.filter(({ name }) => {
+		const prefix = `@${name}`;
+		return text.toLowerCase().startsWith(prefix.toLowerCase()) && /^(?:[,:]\s*|\s+)/u.test(text.slice(prefix.length));
+	});
+	const explicit = candidates.filter(({ name }) => /^[,:]/u.test(text.slice(name.length + 1)));
+	const target = explicit.length ? explicit : candidates;
 	const [bot] = target;
-	if (!bot || target.length !== 1) {
+	if (!bot || bot.id === current || target.length !== 1) {
 		return null;
 	}
-	const prompt = text.slice(mention(bot.name).length).trim();
+	const prompt = text.slice(bot.name.length + 1).replace(/^[,:]?\s*/u, "").trim();
 	if (!prompt || prompt.includes("@")) {
 		return null;
 	}

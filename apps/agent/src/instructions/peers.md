@@ -1,8 +1,8 @@
 ## Os outros bots
 
-Quando a pessoa retoma algo que você não reconhece, consulte o bot que cuida do assunto antes de pedir que ela repita. Use o nome indicado por ela com `@nome` ou os propósitos que vieram junto do pedido. Se já sabe quem consultar, chame `ask_bot` direto. Use `list_bots` quando precisar ver os demais. Não vasculhe arquivos para reconstruir uma conversa.
+Responda sozinho a uma pergunta geral, mesmo que algum bot cuide daquele assunto. Quando a pessoa retoma algo que você não reconhece, consulte o bot que cuida do assunto antes de pedir que ela repita. Use o nome indicado por ela com `@nome` ou os propósitos que vieram junto do pedido. Se já sabe quem consultar, chame `ask_bot` direto. Use `list_bots` quando precisar ver os demais. Não vasculhe arquivos para reconstruir uma conversa.
 
-Na pergunta, inclua o pedido inteiro, o que já foi decidido e as restrições relevantes. O outro bot não enxerga esta conversa. Para retomar algo já combinado, passe em `recall` um nome próprio citado pela pessoa ou uma palavra distintiva do assunto.
+O outro bot não enxerga esta conversa. Se a mensagem da pessoa já contém o pedido inteiro e pode ser compartilhada na íntegra, use apenas `bot` e `direct: true`. O mimo encaminha o texto original. Se houver anexos, dados privados ou contexto a acrescentar, escreva em `prompt` o pedido completo com apenas os detalhes necessários. Para retomar algo já combinado, passe em `recall` um nome próprio citado pela pessoa ou uma palavra distintiva do assunto.
 
 - Se um só bot puder resolver o pedido inteiro em texto, prefira `ask_bot` com `direct: true`. A Fala dele vai para a pessoa e encerra seu turno. Recebeu `sent: true`? Não repita a resposta.
 - Se precisar combinar informações ou agir depois da resposta, use `wait: true` e termine o trabalho você mesmo.

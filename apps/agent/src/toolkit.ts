@@ -43,6 +43,7 @@ export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
 	readonly startedAt: number;
 	readonly fromUser: boolean;
+	readonly original: string | null;
 	readonly memories: readonly Bot.Memory[];
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
@@ -191,13 +192,14 @@ const ListBots = makeEmpty("list_bots", "Lista os outros bots da pessoa, com o p
 
 const SetPurpose = make("set_purpose", "Reescreve o seu propósito: para que a pessoa usa você. Ele entra no seu prompt e os outros bots leem ele em list_bots.", {
 	text: described(Bot.Purpose, "O propósito inteiro, em uma ou duas frases."),
+	reply: Schema.optionalKey(described(Schema.Trim.check(Schema.isMinLength(1)), "Se já tiver uma resposta curta para a pessoa, inclua aqui a Fala final. O mimo a entrega agora. Não repita.")),
 });
 
-const AskBot = make("ask_bot", "Pergunta a outro bot da pessoa. Vocês dois têm uma conversa à parte: ele não enxerga esta aqui, então escreva a pergunta inteira.", {
+const AskBot = make("ask_bot", "Pergunta a outro bot da pessoa. Ele só vê a pergunta. Com direct e um pedido de texto que já basta, omita prompt para repassar a mensagem original.", {
 	bot: described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(80)), "O nome do outro bot."),
-	prompt: described(Schema.NonEmptyString, "A pergunta inteira, com tudo o que ele precisa saber."),
+	prompt: Schema.optionalKey(described(Schema.NonEmptyString, "Pergunta completa. Obrigatória sem direct, com anexo ou se precisar acrescentar contexto.")),
 	recall: Schema.optionalKey(described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)), "Para retomar um combinado, um nome próprio ou termo distintivo do pedido. Só o bot consultado recebe o trecho correspondente da conversa dele com a pessoa.")),
-	direct: Schema.optionalKey(described(Schema.Boolean, "true entrega a resposta do outro bot diretamente à pessoa e encerra seu turno. Prefira para um pedido simples que só depende dele. Envie o pedido completo. Dispensa wait e send_message.")),
+	direct: Schema.optionalKey(described(Schema.Boolean, "true entrega a resposta do outro bot diretamente à pessoa e encerra seu turno. Prefira para um pedido simples que só depende dele. Dispensa wait e send_message.")),
 	wait: Schema.optionalKey(described(Schema.Boolean, "true segura o turno até ele responder. Deixe false para continuar a conversa e receber a resposta depois.")),
 });
 
@@ -434,13 +436,17 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const listed = yield* bots.list;
 			return yield* json(listed.filter((bot) => bot.id !== turn.chat.botId).map((bot) => ({ name: bot.name, purpose: bot.purpose })));
 		}),
-		set_purpose: Effect.fn("Toolkit.set_purpose")(function* ({ text }) {
+		set_purpose: Effect.fn("Toolkit.set_purpose")(function* ({ text, reply }) {
 			const turn = yield* Turn;
 			if (turn.chat.askedBy !== undefined) {
 				return yield* Effect.fail("Só a conversa com a pessoa muda o seu propósito.");
 			}
 			const previous = Option.match(yield* bots.read(turn.chat.botId), { onNone: () => null, onSome: (bot) => bot.purpose });
 			yield* bots.update(turn.chat.botId, { purpose: text }).pipe(Effect.mapError(reason));
+			if (reply !== undefined) {
+				yield* turn.speak({ text: reply, done: true, attachments: [] });
+				return yield* json({ previous, sent: true });
+			}
 			return yield* json({ previous });
 		}),
 		ask_bot: Effect.fn("Toolkit.ask_bot")(function* (input) {
@@ -448,7 +454,11 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const { direct, wait, ...question } = input;
 			const fallback = wait || direct ? "wait" : "later";
 			const mode = direct && turn.fromUser ? "direct" : fallback;
-			return yield* json(yield* turn.ask({ ...question, mode }));
+			const prompt = question.prompt ?? (mode === "direct" ? turn.original : null);
+			if (!prompt?.trim()) {
+				return yield* Effect.fail("Envie a pergunta completa em prompt.");
+			}
+			return yield* json(yield* turn.ask({ ...question, mode, prompt }));
 		}),
 		ask_user: Effect.fn("Toolkit.ask_user")(function* (form) {
 			const turn = yield* Turn;

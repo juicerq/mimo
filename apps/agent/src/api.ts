@@ -47,15 +47,15 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	});
 
 	const listed = Effect.gen(function* () {
-		const all = yield* bots.list;
+		const all = yield* conversations.listed;
 		const last = yield* records.lastMessages.pipe(Effect.orDie);
-		return yield* Effect.forEach(all, (bot) => conversations.state(bot.id).pipe(Effect.map((state): Bot.Listed => ({
+		return all.map(({ bot, state }): Bot.Listed => ({
 			id: bot.id,
 			name: bot.name,
 			createdAt: bot.createdAt,
 			state,
 			last: last.get(bot.id) ?? null,
-		}))));
+		}));
 	});
 
 	const ownedProfile = Effect.fn("Api.ownedProfile")(function* (botId: Bot.Id, id: ProfileId) {

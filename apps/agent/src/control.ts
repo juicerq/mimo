@@ -58,10 +58,8 @@ const handlers = HttpApiBuilder.group(Control.Api, "bots", Effect.fn(function* (
 
 	return group.handleAll({
 		list: Effect.fn("Control.list")(function* () {
-			const listed = yield* bots.list.pipe(Effect.orDie);
-			return yield* Effect.forEach(listed, (bot) => conversations.state(bot.id).pipe(
-				Effect.map((state): Control.Listed => ({ name: bot.name, purpose: bot.purpose, state: state.kind })),
-			));
+			const listed = yield* conversations.listed;
+			return listed.map(({ bot, state }): Control.Listed => ({ name: bot.name, purpose: bot.purpose, state: state.kind }));
 		}),
 		send: Effect.fn("Control.send")(function* ({ params, payload }) {
 			const bot = yield* find(params.name);

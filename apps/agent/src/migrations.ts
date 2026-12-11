@@ -343,6 +343,20 @@ const reminders = Effect.gen(function* () {
 	yield* sql`CREATE INDEX reminders_due ON reminders (due)`;
 });
 
+const conversationIndexes = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE INDEX turn_order ON turns (conversationId, seq)`;
+	yield* sql`CREATE INDEX message_order ON messages (conversationId, seq)`;
+	yield* sql`CREATE INDEX record_turn ON records (turnId, kind, seq)`;
+	yield* sql`CREATE INDEX record_answers ON records (seq) WHERE kind = 'answered'`;
+	yield* sql`CREATE INDEX delivery_lookup ON deliveries (id)`;
+});
+
+const sessionInstructions = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE provider_sessions ADD COLUMN instructionsHash text`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -355,4 +369,6 @@ export const all = {
 	"9_browser_profiles": browserProfiles,
 	"10_speech_files": speechFiles,
 	"11_reminders": reminders,
+	"12_conversation_indexes": conversationIndexes,
+	"13_session_instructions": sessionInstructions,
 };
