@@ -385,10 +385,10 @@ const sharedProfiles = Effect.gen(function* () {
 	yield* sql`INSERT INTO browser_access SELECT botId, id FROM private_profiles`;
 	yield* sql`CREATE TABLE browser_default (
 		slot integer PRIMARY KEY CHECK (slot = 1),
-		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade
+		profileId text REFERENCES browser_profiles(id) ON DELETE SET NULL
 	)`;
 	yield* sql`CREATE TRIGGER default_browser_access AFTER INSERT ON bots BEGIN
-		INSERT INTO browser_access SELECT NEW.id, profileId FROM browser_default;
+		INSERT INTO browser_access SELECT NEW.id, profileId FROM browser_default WHERE profileId IS NOT NULL;
 	END`;
 	yield* sql`CREATE TABLE browser_sites (
 		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,

@@ -273,7 +273,7 @@ export const Profiles = Html.component({
 	view: (h, model) => {
 		const profiles = AsyncResult.getOrElse(h.queries.profiles, () => []);
 		return h.section.attr("aria-label", "Perfis do navegador").children(
-			h.p.class("mb-4 text-sm text-muted-foreground").children("Escolha quem pode usar os sites e logins de cada perfil. Dar acesso a outro Principal substitui o anterior para aquele bot, sem apagar os dados."),
+			h.p.class("mb-4 text-sm text-muted-foreground").children("Os bots com acesso ao mesmo perfil compartilham os logins. Trocar o Principal de um bot preserva os dados do anterior."),
 			h.div.class("mt-2.5 divide-y overflow-hidden rounded-xl border bg-subtle").children(
 				profiles.map((profile) => Row(h, { key: profile.id, props: { profile } })),
 				model.adding

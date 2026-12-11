@@ -52,7 +52,21 @@ export function find(profiles: readonly Browser.Profile[], name: string): Option
 	return Option.fromNullishOr(profiles.find((profile) => plain(profile.name) === wanted));
 }
 
+export interface SessionHints {
+	readonly google: number;
+	readonly domains: number;
+}
+
+type Inspect = (id: Browser.ProfileId) => Effect.Effect<SessionHints>;
+
+const decodeCandidates = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+	id: Browser.ProfileId,
+	saved: Schema.Number,
+	sites: Schema.Number,
+})));
+
 export interface Interface {
+	readonly initialize: (inspect: Inspect) => Effect.Effect<void>;
 	readonly list: (botId: Bot.Id) => Effect.Effect<readonly Browser.Profile[]>;
 	readonly login: (id: Browser.ProfileId, origin: string) => Effect.Effect<Option.Option<string>>;
 	readonly remember: (id: Browser.ProfileId, origin: string) => Effect.Effect<void>;
@@ -105,6 +119,40 @@ const make = Effect.gen(function* () {
 		return { id, name };
 	});
 
+	const principal = Effect.fnUntraced(function* (inspect: Inspect) {
+		const candidates = yield* sql`SELECT p.id, count(s.sealed) AS saved, count(s.origin) AS sites
+			FROM browser_profiles p LEFT JOIN browser_sites s ON s.profileId = p.id
+			WHERE p.name = ${FIRST} GROUP BY p.id ORDER BY p.createdAt, p.rowid`.pipe(Effect.flatMap(decodeCandidates));
+		if (candidates.length === 0) {
+			return (yield* insert(null, FIRST)).id;
+		}
+		const ranked = yield* Effect.forEach(candidates, (profile) => inspect(profile.id).pipe(
+			Effect.map((hints) => ({ ...profile, ...hints })),
+		));
+		const [best] = ranked.toSorted((left, right) =>
+			right.google - left.google || right.saved - left.saved || right.sites - left.sites || right.domains - left.domains
+		);
+		if (!best) {
+			return yield* Effect.die("No principal candidate");
+		}
+		return best.id;
+	});
+
+	const initialize = Effect.fn("Profiles.initialize")(function* (inspect: Inspect) {
+		const initialized = yield* sql`SELECT 1 FROM browser_default`;
+		if (initialized.length > 0) {
+			return;
+		}
+		const id = yield* principal(inspect);
+		yield* sql`INSERT INTO browser_default VALUES (1, ${id})`;
+		yield* sql`DELETE FROM browser_access WHERE profileId IN (SELECT id FROM browser_profiles WHERE name = ${FIRST})`;
+		yield* sql`INSERT INTO browser_access (botId, profileId)
+			SELECT b.id, ${id} FROM bots b WHERE
+			(SELECT count(*) FROM browser_access WHERE botId = b.id) < ${Browser.MAX_PROFILES}
+			AND NOT EXISTS (SELECT 1 FROM browser_access a JOIN browser_profiles p ON a.profileId = p.id
+				WHERE a.botId = b.id AND lower(p.name) = lower(${FIRST}))`;
+	}, sql.withTransaction, Effect.orDie);
+
 	const list = Effect.fn("Profiles.list")(function* (botId: Bot.Id) {
 		const current = yield* stored(botId);
 		if (current.length > 0) {
@@ -148,7 +196,7 @@ const make = Effect.gen(function* () {
 
 	const setDefault = Effect.fn("Profiles.setDefault")(function* (id: Browser.ProfileId | null) {
 		if (id === null) {
-			yield* sql`DELETE FROM browser_default`;
+			yield* sql`UPDATE browser_default SET profileId = NULL`;
 			return;
 		}
 		yield* lookup(id);
@@ -182,7 +230,7 @@ const make = Effect.gen(function* () {
 
 	const allowed = (botId: Bot.Id, id: Browser.ProfileId) => stored(botId).pipe(Effect.map((rows) => rows.some((profile) => profile.id === id)));
 
-	return Service.of({ allowed, catalog, lookup, access, setDefault, list, create, rename, remove, login, remember, clear });
+	return Service.of({ initialize, allowed, catalog, lookup, access, setDefault, list, create, rename, remove, login, remember, clear });
 });
 
 export const layer = Layer.effect(Service, make);

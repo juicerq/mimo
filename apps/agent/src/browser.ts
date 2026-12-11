@@ -55,6 +55,7 @@ export interface View {
 }
 
 export class Views extends Context.Service<Views, {
+	readonly inspect: (profile: BrowserContract.ProfileId) => Effect.Effect<Profiles.SessionHints>;
 	readonly make: (profile: BrowserContract.ProfileId) => Effect.Effect<View, Failed, Scope.Scope>;
 	readonly erase: (profile: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
 }>()("Browser.Views") {}
@@ -107,6 +108,7 @@ const make = Effect.gen(function* () {
 	const views = yield* Views;
 	const reactivity = yield* Reactivity.Reactivity;
 	const profiles = yield* Profiles.Service;
+	yield* profiles.initialize(views.inspect);
 	const scope = yield* Effect.scope;
 	const sessions = yield* Ref.make(new Map<Bot.Id, Session>());
 	const busy = yield* Ref.make<readonly Bot.Id[]>([]);

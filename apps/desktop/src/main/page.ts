@@ -324,6 +324,18 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 	return { view: opened, close };
 };
 
+const inspect = (profile: BrowserContract.ProfileId) => Effect.tryPromise({
+	try: async () => {
+		const cookies = await session.fromPartition(partitionOf(profile)).cookies.get({ secure: true, httpOnly: true, session: false });
+		const domains = cookies.map((cookie) => cookie.domain?.replace(/^\./u, "") ?? "");
+		return {
+			google: domains.filter((domain) => domain === "google.com" || domain === "accounts.google.com").length,
+			domains: new Set(domains).size,
+		};
+	},
+	catch: () => failed("Não consegui verificar os sites do perfil."),
+}).pipe(Effect.catch(() => Effect.logWarning("browser.profile_inspection_failed").pipe(Effect.as({ google: 0, domains: 0 }))));
+
 const erase = (profile: BrowserContract.ProfileId, origin?: string) => wipe(partitionOf(profile), origin);
 
 const wipe = (partition: string, origin?: string) => Effect.tryPromise({
@@ -344,6 +356,7 @@ export const layer = Layer.effect(Browser.Views, Effect.gen(function* () {
 	const window = yield* Window.Service;
 	yield* wipe(LEGACY_PARTITION).pipe(Effect.ignore);
 	return Browser.Views.of({
+		inspect,
 		make: (profile) => Effect.acquireRelease(Effect.sync(() => make(window.window, profile)), (page) => page.close).pipe(Effect.map((page) => page.view)),
 		erase,
 	});
