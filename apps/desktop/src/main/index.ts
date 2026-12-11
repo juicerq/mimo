@@ -1,78 +1,66 @@
-import { join } from "node:path";
-import { installBrowser } from "@agent/browser/registry";
-import { refreshModels } from "@agent/model/models";
-import { startRoutines } from "@agent/routines/dispatcher";
-import { database } from "@agent/storage/database";
-import { loadEnv } from "@agent/storage/home";
-import { RPCHandler } from "@orpc/server/message-port";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
-import { PageView } from "./browser/view";
-import { claimPictures, servePictures } from "./pictures";
-import { router } from "./router";
+import * as Agent from "@agent/agent.ts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import { app, dialog } from "electron";
+import * as Page from "./page.ts";
+import * as Pictures from "./pictures.ts";
+import * as Server from "./server.ts";
+import * as Window from "./window.ts";
 
-loadEnv();
 if (!app.requestSingleInstanceLock()) {
 	app.quit();
 }
 app.setDesktopName("mimo.desktop");
 
-if (process.env.XDG_SESSION_TYPE === "wayland") {
+if (process.env["MIMO_SOFTWARE_RENDERING"] === "1") {
 	app.commandLine.appendSwitch("disable-gpu-compositing");
 }
 
-claimPictures();
+Pictures.claim();
 
-const handler = new RPCHandler(router);
+const agent = Agent.layer.pipe(Layer.provide(Page.layer));
 
-ipcMain.on("rpc", (event) => {
-	const window = BrowserWindow.fromWebContents(event.sender);
-	if (!window) {
-		throw new Error("The rpc port came from outside a window.");
-	}
-	for (const port of event.ports) {
-		handler.upgrade(port, { context: { window } });
-		port.start();
-	}
+const main = Layer.mergeAll(Server.layer, Pictures.layer).pipe(
+	Layer.provide(Window.handlers),
+	Layer.provideMerge(agent),
+	Layer.provideMerge(Window.layer),
+);
+
+const closed = Effect.callback<void>((resume) => {
+	app.once("window-all-closed", () => resume(Effect.void));
 });
 
-function openWindow(): void {
-	const window = new BrowserWindow({
-		width: 1100,
-		height: 720,
-		minWidth: 720,
-		minHeight: 400,
-		frame: false,
-		title: "mimo",
-		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
-		webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs") },
-	});
-	installBrowser(() => new PageView(window));
-	window.webContents.on("will-navigate", (event) => event.preventDefault());
-	window.webContents.setWindowOpenHandler(({ url }) => {
-		if (/^https?:\/\//u.test(url)) {
-			void shell.openExternal(url);
-		}
-		return { action: "deny" };
-	});
-	const devServer = process.env.ELECTRON_RENDERER_URL;
-	if (devServer) {
-		void window.loadURL(devServer);
+const runtime = ManagedRuntime.make(main);
+const state = { leaving: false };
+
+const leave = () => {
+	state.leaving = true;
+	void runtime.dispose().finally(() => app.quit());
+};
+
+app.on("before-quit", (event) => {
+	if (state.leaving) {
 		return;
 	}
-	void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
-}
-
-app.on("window-all-closed", () => app.quit());
-
-void app.whenReady().then(async () => {
-	database();
-	await refreshModels();
-	servePictures();
-	void startRoutines();
-	openWindow();
-}).catch((error: unknown) => {
-	const message = error instanceof Error ? error.message : String(error);
-	console.error(message);
-	dialog.showErrorBox("O Mimo não conseguiu abrir os dados", message);
-	app.quit();
+	event.preventDefault();
+	leave();
 });
+
+const report = (exit: Exit.Exit<void, unknown>) => {
+	if (Exit.isFailure(exit) && !Exit.hasInterrupts(exit)) {
+		const message = String(Exit.findErrorOption(exit).pipe((found) => found._tag === "Some" ? found.value : exit.cause));
+		console.error(message);
+		dialog.showErrorBox("O Mimo não conseguiu abrir", message);
+	}
+};
+
+void app.whenReady()
+	.then(() => runtime.runPromiseExit(Window.show.pipe(Effect.andThen(closed))))
+	.then((exit) => {
+		report(exit);
+		if (!state.leaving) {
+			leave();
+		}
+	});

@@ -1,0 +1,79 @@
+import { Rpcs } from "@mimo/contracts/rpcs";
+import * as Layer from "effect/Layer";
+import * as UiRpc from "effect/ui/UiRpc";
+import { Client } from "./client.ts";
+
+const target = { group: Rpcs, client: Client } as const;
+
+export class Bots extends UiRpc.StreamService<Bots>()("mimo/Bots", { ...target, tag: "Bots.watch" }) {}
+export class CreateBot extends UiRpc.CommandService<CreateBot>()("mimo/CreateBot", { ...target, tag: "Bots.create" }) {}
+export class DeleteBot extends UiRpc.CommandService<DeleteBot>()("mimo/DeleteBot", { ...target, tag: "Bots.delete" }) {}
+
+export class ReadBot extends UiRpc.QueryService<ReadBot>()("mimo/ReadBot", { ...target, tag: "Bot.read", staleTime: "1 second", refetchInterval: "1 second" }) {}
+export class Models extends UiRpc.QueryService<Models>()("mimo/Models", { ...target, tag: "Bot.models", staleTime: "10 minutes" }) {}
+export class SelectModel extends UiRpc.CommandService<SelectModel>()("mimo/SelectModel", {
+	...target,
+	tag: "Bot.selectModel",
+	invalidates: ({ botId }) => [ReadBot.entry({ botId })],
+	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
+}) {}
+export class SetPurpose extends UiRpc.CommandService<SetPurpose>()("mimo/SetPurpose", {
+	...target,
+	tag: "Bot.setPurpose",
+	invalidates: ({ botId }) => [ReadBot.entry({ botId })],
+	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
+}) {}
+
+export class Send extends UiRpc.CommandService<Send>()("mimo/Send", { ...target, tag: "Conversation.send" }) {}
+export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...target, tag: "Conversation.answer" }) {}
+export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
+
+export class Accounts extends UiRpc.QueryService<Accounts>()("mimo/Accounts", { ...target, tag: "Providers.accounts", staleTime: "1 minute" }) {}
+export class DisconnectAccount extends UiRpc.CommandService<DisconnectAccount>()("mimo/DisconnectAccount", {
+	...target,
+	tag: "Providers.disconnect",
+	invalidates: () => [Accounts, Models],
+}) {}
+
+export class RenameAccount extends UiRpc.CommandService<RenameAccount>()("mimo/RenameAccount", {
+	...target,
+	tag: "Providers.rename",
+	invalidates: () => [Accounts, Models, Limits],
+}) {}
+
+export class Limits extends UiRpc.QueryService<Limits>()("mimo/Limits", { ...target, tag: "Usage.limits", staleTime: "1 minute" }) {}
+export class Spent extends UiRpc.QueryService<Spent>()("mimo/Spent", { ...target, tag: "Usage.spent", staleTime: "1 second" }) {}
+
+export class StartLogin extends UiRpc.CommandService<StartLogin>()("mimo/StartLogin", { ...target, tag: "Login.start" }) {}
+export class AnswerLogin extends UiRpc.CommandService<AnswerLogin>()("mimo/AnswerLogin", { ...target, tag: "Login.answer" }) {}
+export class CancelLogin extends UiRpc.CommandService<CancelLogin>()("mimo/CancelLogin", { ...target, tag: "Login.cancel" }) {}
+
+export class Mailboxes extends UiRpc.QueryService<Mailboxes>()("mimo/Mailboxes", { ...target, tag: "Gmail.accounts", staleTime: "1 minute" }) {}
+export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconnect", {
+	...target,
+	tag: "Gmail.disconnect",
+	invalidates: () => [Mailboxes],
+}) {}
+
+export class Present extends UiRpc.CommandService<Present>()("mimo/Present", { ...target, tag: "Browser.present" }) {}
+export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer" }) {}
+
+export class Maximized extends UiRpc.StreamService<Maximized>()("mimo/Maximized", { ...target, tag: "Window.maximized" }) {}
+export class Minimize extends UiRpc.CommandService<Minimize>()("mimo/Minimize", { ...target, tag: "Window.minimize" }) {}
+export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mimo/ToggleMaximized", { ...target, tag: "Window.toggleMaximized" }) {}
+export class Close extends UiRpc.CommandService<Close>()("mimo/Close", { ...target, tag: "Window.close" }) {}
+
+export class ReadPreferences extends UiRpc.QueryService<ReadPreferences>()("mimo/ReadPreferences", { ...target, tag: "Preferences.read", staleTime: "1 hour" }) {}
+export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mimo/SavePreferences", { ...target, tag: "Preferences.save" }) {}
+
+export const layer = Layer.mergeAll(
+	Bots.layer, CreateBot.layer, DeleteBot.layer,
+	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
+	Send.layer, Answer.layer, Cancel.layer,
+	Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
+	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
+	Mailboxes.layer, Disconnect.layer,
+	Present.layer, AnswerBrowser.layer,
+	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
+	ReadPreferences.layer, SavePreferences.layer,
+);

@@ -1,0 +1,180 @@
+import * as Conversation from "@mimo/contracts/conversation";
+import * as Schema from "effect/Schema";
+
+export const Result = Schema.Struct({ text: Schema.String, failed: Schema.Boolean });
+export type Result = typeof Result.Type;
+
+const Outcome = Schema.Literals(["approved", "denied"]);
+
+export const Row = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("you"), from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("asked"), peer: Schema.String, prompt: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("answered"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
+	Schema.Struct({ kind: Schema.Literal("tool"), id: Schema.String, name: Schema.String, input: Schema.Unknown, result: Schema.NullOr(Result) }),
+	Schema.Struct({ kind: Schema.Literal("approval"), approval: Conversation.Approval, outcome: Schema.NullOr(Outcome) }),
+	Schema.Struct({ kind: Schema.Literal("warning"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("error"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("stopped") }),
+]);
+export type Row = typeof Row.Type;
+
+export const Turn = Schema.Literals(["idle", "thinking", "working", "waiting"]);
+export type Turn = typeof Turn.Type;
+
+export const schema = Schema.Struct({
+	ready: Schema.Boolean,
+	cursor: Schema.Number,
+	rows: Schema.Array(Row),
+	turn: Turn,
+});
+export type Feed = typeof schema.Type;
+
+export const Failure = Schema.Struct({ at: Schema.Int, text: Schema.String });
+export type Failure = typeof Failure.Type;
+
+export const empty: Feed = { ready: false, cursor: 0, rows: [], turn: "idle" };
+
+type Type = Conversation.Event["type"];
+type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
+type Edit<Event> = (rows: Row[], event: Event) => boolean;
+type Edits = { readonly [T in Type]: Edit<Of<T>> };
+
+const MCP_PREFIX = /^mcp__.+?__/u;
+
+const bareName = (name: string): string => name.replace(MCP_PREFIX, "");
+
+const adds = <Event>(make: (event: Event) => Row | null): Edit<Event> => (rows, event) => {
+	const row = make(event);
+	if (row === null) {
+		return false;
+	}
+	rows.push(row);
+	return true;
+};
+
+const unchanged = (): boolean => false;
+
+const settleTool = (rows: Row[], call: Pick<Of<"tool-result">, "id" | "toolName">, result: Result): boolean => {
+	const at = rows.findLastIndex((row) => row.kind === "tool" && row.id === call.id);
+	const row = rows[at];
+	if (row?.kind !== "tool") {
+		rows.push({ kind: "tool", id: call.id, name: bareName(call.toolName), input: undefined, result });
+		return true;
+	}
+	rows[at] = { ...row, result };
+	return true;
+};
+
+const resolveApproval = (rows: Row[], event: Of<"approval-resolved">): boolean => {
+	const at = rows.findLastIndex((row) => row.kind === "approval" && row.approval.id === event.id && row.outcome === null);
+	const row = rows[at];
+	if (row?.kind !== "approval") {
+		return false;
+	}
+	rows[at] = { ...row, outcome: event.outcome };
+	return true;
+};
+
+const EDITS: Edits = {
+	user: adds((event) => ({ kind: "you", from: null, text: event.text, images: event.images })),
+	external: adds((event) => ({ kind: "you", from: event.from, text: event.text, images: event.images })),
+	summary: adds((event) => ({ kind: "summary", text: event.text })),
+	warning: adds((event) => ({ kind: "warning", text: event.text })),
+	routine: adds((event) => ({ kind: "routine", name: event.name, prompt: event.prompt })),
+	reply: adds((event) => (event.text || event.media.length > 0 ? { kind: "reply", text: event.text, media: event.media } : null)),
+	tool: adds((event) => ({ kind: "tool", id: event.id, name: bareName(event.toolName), input: event.input, result: null })),
+	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),
+	answered: adds((event) => ({ kind: "answered", peer: event.peer, text: event.text, failed: event.failed })),
+	"tool-result": (rows, event) => settleTool(rows, event, { text: event.output, failed: false }),
+	"tool-warned": adds((event) => ({ kind: "warning", text: event.message })),
+	"tool-failed": (rows, event) => settleTool(rows, event, { text: event.message, failed: true }),
+	approval: adds((event) => ({ kind: "approval", approval: event.approval, outcome: null })),
+	"approval-resolved": resolveApproval,
+	usage: unchanged,
+	"turn-started": unchanged,
+	"turn-finished": unchanged,
+	"turn-failed": adds((event) => ({ kind: "error", text: event.message })),
+	"turn-cancelled": adds((event) => (event.reason === "user" ? { kind: "stopped" } : null)),
+};
+
+const TURN_AFTER: Partial<Record<Type, Turn>> = {
+	"turn-started": "thinking",
+	approval: "waiting",
+	"approval-resolved": "thinking",
+	"turn-finished": "idle",
+	"turn-failed": "idle",
+	"turn-cancelled": "idle",
+};
+
+const edit = <T extends Type>(rows: Row[], type: T, event: Of<T>): boolean => {
+	const apply: Edit<Of<T>> = EDITS[type];
+	return apply(rows, event);
+};
+
+const turnAfter = (turn: Turn, event: Conversation.Event): Turn => {
+	if (event.type === "tool" && turn === "thinking") {
+		return "working";
+	}
+	return TURN_AFTER[event.type] ?? turn;
+};
+
+const applyEvents = (feed: Feed, events: readonly Conversation.Event[]): Feed => {
+	const rows = [...feed.rows];
+	let changed = false;
+	let turn = feed.turn;
+	for (const event of events) {
+		changed = edit(rows, event.type, event) || changed;
+		turn = turnAfter(turn, event);
+	}
+	if (changed) {
+		return { ...feed, ready: true, rows, turn };
+	}
+	return { ...feed, ready: true, turn };
+};
+
+export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {
+	if (!batch.reset && batch.cursor <= feed.cursor) {
+		return feed;
+	}
+	const base = batch.reset ? empty : feed;
+	return { ...applyEvents(base, batch.events), cursor: batch.cursor };
+};
+
+export const warn = (feed: Feed, text: string): Feed => {
+	const last = feed.rows.at(-1);
+	if (last?.kind === "warning" && last.text === text) {
+		return feed;
+	}
+	return { ...feed, ready: true, rows: [...feed.rows, { kind: "warning", text }] };
+};
+
+export const withFailures = (rows: readonly Row[], failures: readonly Failure[]): readonly Row[] => {
+	if (failures.length === 0) {
+		return rows;
+	}
+	const errors = (match: (at: number) => boolean): readonly Row[] =>
+		failures.filter((failure) => match(failure.at)).map((failure): Row => ({ kind: "error", text: failure.text }));
+	return [
+		...rows.flatMap((row, index): readonly Row[] => [...errors((at) => at === index), row]),
+		...errors((at) => at >= rows.length),
+	];
+};
+
+const PAGE_ROWS = 40;
+const PAGE_CHARACTERS = 6000;
+
+export const pageStart = (rows: readonly Row[], end: number): number => {
+	let start = end;
+	let characters = 0;
+	while (start > 0 && end - start < PAGE_ROWS && characters < PAGE_CHARACTERS) {
+		start -= 1;
+		const row = rows[start];
+		if (row !== undefined && "text" in row) {
+			characters += row.text.length;
+		}
+	}
+	return start;
+};

@@ -28,12 +28,12 @@ Preconditions:
 - **Parar.** `$CONTROL browser click '[aria-label="Parar"]'` e `$CONTROL wait 'Você parou' 20`. Um segundo depois, `$CONTROL state` volta a `parado`.
 - **Tool na tela.** Ponha o Detalhe em `Completo` (veja [settings.md](./settings.md)). `$CONTROL send 'que horas são? use a tool e responda em uma linha'`; `$CONTROL wait 'current_time' 30` acha o nome da tool na árvore.
 - **Contexto.** `$CONTROL send 'nesta conversa, guarde o código 73'` e `$CONTROL send 'qual código eu pedi para guardar?'`. A última resposta contém `73`.
-- **Falha.** Escolha na barra Sobre um modelo de um provedor sem credencial ou sem saldo e envie qualquer mensagem. A conversa mostra a linha de erro e `$CONTROL state` imprime `falhou`. Troque para um modelo bom e envie `continue`: o estado volta ao normal. Reporte como não verificado quando não puder provocar a falha.
+- **Falha.** Com o bot num modelo do Claude, apague só o symlink da credencial na sandbox (`test -L "$($CONTROL home)/.claude/.credentials.json" && rm "$($CONTROL home)/.claude/.credentials.json"`; o arquivo real em `~/.claude` não é tocado) e envie qualquer mensagem: o Claude abre sem login e o Turno falha. A conversa mostra a linha de erro, `$CONTROL state` imprime `falhou` e `$CONTROL db 'select status, failure from turns order by seq desc limit 1'` traz `failed` com o motivo. Recrie o link (`ln -s ~/.claude/.credentials.json "$($CONTROL home)/.claude/.credentials.json"`) e envie `continue`: o estado volta ao normal. Reporte como não verificado quando não puder provocar a falha.
 - **Prova.** `$CONTROL capture 02-chat`.
 
 ## Gotchas
 
 - Com o Detalhe em `Breve` (padrão), as linhas de tool não existem na árvore. `wait` num nome de tool falha por isso, não porque a tool não rodou.
 - `send` decide o fim do turno pelo estado do título, que atualiza a cada segundo. Um turno muito curto pode nem aparecer como `trabalhando`; o `send` avisa e retorna depois de 8 s.
-- A resposta chega em pedaços; espere o marcador final, não o primeiro trecho.
+- Cada Fala é uma `send_message` inteira, gravada antes de aparecer; o texto que o modelo escreve fora dela é rascunho e não aparece na tela. Um turno pode ter várias Falas: espere o marcador final (a Fala com `done`), não a primeira.
 - O campo guarda o rascunho por bot enquanto o app está aberto.

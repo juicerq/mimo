@@ -4,6 +4,16 @@ set -e
 app=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 main="$app/out/main/index.js"
 
+case "${1:-}" in
+	bots|ask|stop|help|-h|--help|--version)
+		if ! command -v bun >/dev/null 2>&1; then
+			echo "mimo: a linha de comando precisa do Bun. Instale em https://bun.sh" >&2
+			exit 1
+		fi
+		exec bun "$app/src/cli/main.ts" "$@"
+		;;
+esac
+
 if [ ! -f "$main" ]; then
 	echo "mimo: o app ainda não foi compilado. Rode: bun run build" >&2
 	exit 1

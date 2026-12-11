@@ -1,5 +1,5 @@
 import { palette, traits } from "blobatar";
-import type { State } from "./bots";
+export type State = "idle" | "working" | "waiting" | "failed";
 
 const R = 50;
 const SEP = 22;

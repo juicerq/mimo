@@ -7,132 +7,176 @@ Este contexto define como uma pessoa cria e usa Bots pessoais num app de desktop
 **Bot**:
 Um agente pessoal criado e nomeado pela pessoa, com Memória e Registro próprios. Seu Propósito se desenvolve pelo uso, sem especialidade predeterminada, e a pessoa pode criar quantos Bots quiser.
 _Evitar_: Assistente, agente
-_Dono_: `apps/agent/src/conversation/conversation.ts` (classe `Conversation`); em disco, `apps/agent/src/bot/store.ts`; quem está aberto, `apps/agent/src/bot/registry.ts`
+_Dono_: em disco, `apps/agent/src/bots.ts` (`Bots.Service`, tabela `bots`); o formato, `packages/contracts/src/bot.ts`; quem está aberto e em que estado, `apps/agent/src/conversations.ts` (`state`, `forget`)
 
 **Registro**:
-A conversa inteira de um Bot, que só cresce e nunca perde nada. Sobrevive a reinícios e à troca de Bot, e é o que a pessoa rola na tela. A pessoa nunca começa outro Registro nem o compacta à mão. Ele guarda os fatos aceitos pela aplicação, separados da transcrição técnica do modelo. A tela recebe uma fotografia inicial e depois os fatos seguintes, numerados; reabrir e acompanhar ao vivo mostram o mesmo Registro. Ele é gravado enquanto o Turno acontece, e não só no fim: uma queda no meio do Turno não apaga o que já foi feito. Um Bot tem o Registro da conversa com a pessoa e mais um por Conversa entre bots.
+A conversa inteira de um Bot, que só cresce e nunca perde nada. Sobrevive a reinícios e à troca de Bot, e é o que a pessoa rola na tela. A pessoa nunca começa outro Registro nem o compacta à mão. Ele guarda os fatos aceitos pela aplicação, separados da transcrição técnica do modelo. A tela recebe uma fotografia inicial e depois os fatos seguintes, numerados; reabrir e acompanhar ao vivo mostram o mesmo Registro. Ele é gravado enquanto o Turno acontece, e não só no fim: uma queda no meio do Turno não apaga o que já foi feito. Um Bot tem o Registro da conversa com a pessoa e mais um por Conversa entre bots. O Registro é do mimo: a sessão do provedor é só cache dele.
 _Evitar_: Sessão, chat, conversa nova, histórico arquivado
-_Dono_: `apps/agent/src/conversation/record.ts` (`ConversationRecord`); tabelas em `apps/agent/src/storage/schema.ts`;  o trecho fora da Janela, `apps/agent/src/history/history.ts`
+_Dono_: `apps/agent/src/records.ts` (`Records.Service`); as tabelas, `apps/agent/src/migrations.ts`; os fatos que a tela lê, `packages/contracts/src/conversation.ts` (`Event`, `Batch`); o trecho fora da Janela, `apps/agent/src/history.ts`
 
 **Selo**:
 O que fecha uma ação que ficou sem resposta no Registro. Ao abrir o Bot, toda chamada de tool sem resultado ganha um resultado com o aviso de que o mimo fechou antes dela terminar e que ela pode ou não ter acontecido. A chamada de uma resposta cortada no meio fica sem Selo: ela nunca rodou e o modelo não recebe essa resposta de volta. O Bot lê esse aviso como qualquer outro resultado, a pessoa vê a linha `⚠` na tela, e a Janela volta válida para o modelo. O Selo não refaz a ação nem promete que ela falhou.
 _Evitar_: Recuperar, retomar, replay
-_Dono_: `apps/agent/src/bot/seal.ts` (`unansweredCalls`); gravação, `apps/agent/src/conversation/record.ts` (`seal`)
+_Dono_: `apps/agent/src/transcript.ts` (`unanswered`, `SEAL_WARNING`); gravação, `apps/agent/src/records.ts` (`seal`)
 
 **Janela**:
 O trecho do Registro que vai para o modelo. Começa no Resumo mais novo. O prompt de sistema ocupa um piso dentro da janela que a Compactação não corta, então ela mede o que guardar pelo espaço que sobra e avisa quando esse piso passa da metade. Quando o Registro passa do teto do modelo, a Compactação anexa outro Resumo e a Janela encolhe; o resto do Registro continua no lugar, e o Bot alcança ele por `search_history`.
 _Evitar_: Contexto, sessão
-_Dono_: `apps/agent/src/conversation/record.ts` (`window`, `archive`, `compact`); o Resumo, `apps/agent/src/bot/compaction.ts`; quando roda, `apps/agent/src/bot/execution.ts` (`compact`)
+_Dono_: `apps/agent/src/records.ts` (`window`, `archive`, `compact`); onde cortar e quando está cheia, `apps/agent/src/passage.ts` (`cut`, `budget`, `crowded`, `COMPACT_AT`); quando roda, `apps/agent/src/conversations.ts` (`compact`)
 
 **Resumo**:
 O que a Compactação escreve no Registro quando a Janela chega a 80% do modelo: um texto que substitui o trecho antigo na Janela. Entra marcado com `[resumo]`, aparece na conversa como um bloco fechado "Resumo do que veio antes" e nunca como fala da pessoa. Uma Compactação que falha avisa e o Turno segue.
 _Evitar_: Sumário, compactação manual
-_Dono_: `apps/agent/src/bot/compaction.ts`; a marca, `apps/agent/src/bot/events.ts`; na tela, `apps/desktop/src/renderer/transcript.tsx`
+_Dono_: o pedido ao provedor, `apps/agent/src/passage.ts` (`SUMMARY_PROMPT`) e `apps/agent/src/conversations.ts` (`compact`); a marca, `apps/agent/src/transcript.ts`; na tela, `apps/desktop/src/renderer/transcript.ts`
 
 **Turno**:
-O trabalho iniciado por uma mensagem da pessoa, uma pergunta de outro Bot, uma resposta que chega depois ou um disparo de Rotina. Uma nova mensagem da pessoa interrompe o Turno atual em silêncio e começa outro, sem fila; Falas e ações já concluídas permanecem no Registro. Confirmar de novo o mesmo envio não cria outro Turno nem interrompe o atual. “Você parou” aparece apenas ao usar o botão Parar. Uma Aprovação pendente é recusada ao interromper. Fechar o app encerra o trabalho em aberto, sem refazê-lo ao reabrir.
+O trabalho iniciado por uma mensagem da pessoa, uma pergunta de outro Bot, uma resposta que chega depois ou um disparo de Rotina. Uma nova mensagem da pessoa interrompe o Turno atual em silêncio e começa outro, sem fila; Falas e ações já concluídas permanecem no Registro. Confirmar de novo o mesmo envio não cria outro Turno nem interrompe o atual. “Você parou” aparece apenas ao usar o botão Parar. Uma Aprovação pendente é recusada ao interromper, e o Turno no provedor é interrompido junto. Fechar o app encerra o trabalho em aberto, sem refazê-lo ao reabrir.
 _Evitar_: Rodada, requisição, tarefa em fila
-_Dono_: `apps/agent/src/conversation/conversation.ts` (`submit`, `cancel`); estado e entrega aceita, `apps/agent/src/conversation/record.ts` (`start`, `finish`, `recover`); execução, `apps/agent/src/bot/execution.ts`
+_Dono_: `apps/agent/src/conversations.ts` (`send`, `cancel`, `submit`, `interrupt`, `run`); estado e entrega aceita, `apps/agent/src/records.ts` (`start`, `finish`, `recover`, `cancel`)
+
+**Provedor**:
+Quem executa o modelo de um Bot: o Claude (Anthropic) ou o Codex (OpenAI, pela assinatura do ChatGPT). O mimo não guarda chave de modelo: usa a Conta que a pessoa tem logada. O catálogo de modelos de cada Conta é lido ao vivo do Provedor, e a ordem das mensagens, o prompt e as tools são do mimo.
+_Evitar_: Harness, motor, backend, API
+_Dono_: `apps/agent/src/providers.ts` (`Providers.Service`: catálogo, contas, limites, escolha do adaptador); o contrato e os eventos, `apps/agent/src/provider.ts`; os adaptadores, `apps/agent/src/claude.ts` e `apps/agent/src/codex.ts`; o cliente do protocolo do Codex, `packages/codex-app-server`
+
+**Conta**:
+Um login num Provedor. A Conta da máquina é o login que a pessoa já tem nas CLIs `claude` e `codex` (`~/.claude`, `~/.codex`), e tem o identificador do próprio provedor. Uma Conta encontrada é uma pasta `~/.claude-<nome>` que já tem login (como as do t3code): o mimo a descobre sozinho, usa a pasta como `CLAUDE_CONFIG_DIR`, tem o identificador `claude:<nome>` e esconde a que repete o e-mail de uma Conta anterior da lista. Uma Conta adicionada pelo mimo mora numa pasta sua, `accounts/<id>` na Casa, que vira o `CLAUDE_CONFIG_DIR` ou o `CODEX_HOME` dos Turnos dela. Toda Conta pode ter um nome da pessoa (tabela `account_names`), que aparece no lugar do e-mail na lista, no seletor de modelos e no Uso. Pode haver várias Contas por Provedor: adicionar uma nunca tira a que já está, e desconectar sai só daquela (a da máquina sai também da CLI do terminal, e a tela avisa antes). O catálogo é por Conta, e o Bot guarda em qual Conta roda. Um Bot cuja Conta saiu não perde o Registro: a pessoa escolhe outro modelo.
+_Evitar_: Perfil, credencial, usuário
+_Dono_: `apps/agent/src/accounts.ts` (`Accounts.Service`, tabela `accounts`, as pastas); entrar e sair, `apps/agent/src/providers.ts` (`add`, `disconnect`) e `apps/agent/src/logins.ts`; o formato, `packages/contracts/src/model.ts` (`Account`, `AccountId`); na tela, `apps/desktop/src/renderer/accounts.ts`
+
+**Sessão do provedor**:
+A sessão que o Claude ou o Codex guarda para uma Conversa. É cache e nunca fonte: o mimo a retoma só quando o provedor e o modelo são os mesmos, e manda só o que a sessão perdeu desde o último Turno; com outro provedor ou outro modelo, ou depois de uma falha ou de um Resumo, abre uma sessão nova com a Passagem. Perder a sessão não perde nada da conversa.
+_Evitar_: Thread, contexto
+_Dono_: `apps/agent/src/records.ts` (`session`, `keepSession`, `dropSession`, tabela `provider_sessions`); quando retomar, `apps/agent/src/conversations.ts` (`run`)
+
+**Passagem**:
+A Janela escrita como texto, para abrir uma sessão nova num provedor: o Resumo mais novo e os Turnos seguintes, com as entregas, as Falas e as tools resumidas. Vai na frente da primeira mensagem, sob "A conversa até aqui", nos dois provedores. Quando a sessão é retomada e perdeu algo (uma Rotina, uma resposta de outro Bot), o que passou vai na frente da mensagem sob "Enquanto isso". É o jeito de o Registro, que é do mimo, caber em qualquer provedor.
+_Evitar_: Handoff, contexto injetado, histórico
+_Dono_: `apps/agent/src/passage.ts` (`render`, `tokens`); quem monta, `apps/agent/src/conversations.ts` (`run`)
+
+**Gateway**:
+O servidor MCP local por onde as tools do mimo chegam ao provedor: HTTP em `127.0.0.1`, numa porta efêmera, com um token por Conversa que só vale enquanto um Turno dela roda. As tools do mimo são as de `Toolkit.Tools` (`send_message`, Memória, Rotinas, Gmail, `browse`, `ask_bot` e as outras); o computador (shell, arquivos) e a busca na web são tools do próprio provedor, e rodam sem pedir permissão.
+_Evitar_: Plugin, servidor de tools, API interna
+_Dono_: as tools e seus erros, `apps/agent/src/toolkit.ts` (`Tools`, `handlers`, `Turn`); o servidor e os tokens, `apps/agent/src/gateway.ts`
 
 **Modelo do Bot**:
-A escolha de provedor, modelo e esforço para as próximas respostas de um Bot. Permanece salva e pode mudar a qualquer momento. Uma resposta em andamento mantém a escolha com que começou, inclusive enquanto espera Aprovação.
+A escolha de Conta, modelo e esforço para as próximas respostas de um Bot. Permanece salva e pode mudar a qualquer momento, entre o Claude e o Codex inclusive: o Registro é do mimo, então a conversa continua. Um Bot novo nasce com o primeiro modelo da primeira Conta conectada. Uma resposta em andamento mantém a escolha com que começou, inclusive enquanto espera Aprovação. O seletor separa os modelos por Conta e tem Favoritos: a pessoa marca a estrela de um modelo (`<conta>|<modelo>`), e a lista de favoritos vale para todos os Bots.
 _Evitar_: Modelo global, modelo da sessão
-_Dono_: `apps/agent/src/model/catalog.ts`; os modelos novos da OpenAI, `apps/agent/src/model/codex.ts`; na tela, `apps/desktop/src/renderer/about.tsx`
+_Dono_: `apps/agent/src/providers.ts` (`catalog`, `describe`, `initial`); o formato, `packages/contracts/src/model.ts`; os favoritos, a preferência `mimo:favorites` em `packages/contracts/src/preferences.ts`; na tela, `apps/desktop/src/renderer/about.ts`
 
-**Imagem colada**:
-Uma imagem que a pessoa cola no campo de mensagem e manda junto com o texto. Os bytes ficam em arquivo (`bots/<id>/images/<hash>.png`) e o Registro guarda só a marca `[imagem: <hash>.png]` na frente do texto, do mesmo jeito que `[resumo]` e `[rotina:]`; a imagem de verdade entra só na Janela, montada a cada chamada do modelo, e não duplica seus bytes no Registro. Na conversa ela aparece acima do balão da pessoa, fora dele. Um Bot com Modelo que não lê imagem recusa antes de gravar qualquer coisa, e a pessoa recebe o texto e a imagem de volta no campo.
-_Evitar_: Anexo, upload, arquivo
-_Dono_: `apps/agent/src/images/images.ts`; a marca no Registro, `apps/agent/src/bot/events.ts`; na tela, `apps/desktop/src/renderer/composer.tsx` e `apps/desktop/src/renderer/transcript.tsx`; quem serve o arquivo, `apps/desktop/src/main/pictures.ts`
+**Anexo**:
+Um arquivo que viaja com uma mensagem, nos dois sentidos. A pessoa cola, solta ou escolhe (clipe) uma imagem ou um vídeo e manda junto com o texto, e as miniaturas ficam dentro do campo de mensagem, sobre o texto; um vídeo mostra o primeiro quadro e um play. O Bot anexa a uma Fala, pelo campo `attachments` de `send_message`, o caminho de uma imagem, de um vídeo ou de uma página `.html`. Os bytes ficam em arquivo (`bots/<id>/images/<hash>.<ext>`) e o Registro guarda só o nome: a marca `[imagem: <hash>.png]` ou `[video: <hash>.mp4]` na frente do texto da pessoa, do mesmo jeito que `[resumo]` e `[rotina:]`, e a lista `media` na Fala. A imagem de verdade entra só na mensagem que vai ao provedor, montada a cada Turno; um vídeo entra como a linha `[vídeo anexado: <caminho>]`, para o Bot usar com as tools de terminal. Os limites são 20 MB por imagem, 64 MB por vídeo e 4 MB por página. Um Bot com Modelo que não lê imagem recusa antes de gravar qualquer coisa, e a pessoa recebe o texto e a imagem de volta no campo. A página `.html` do Bot é um arquivo único, copiado na hora do envio, que a conversa mostra num quadro isolado: sem rede, sem acesso ao mimo e com os scripts dela rodando, porque a resposta do protocolo `mimo-image://` leva uma política que proíbe o resto.
+_Evitar_: Upload, arquivo solto, preview
+_Dono_: `apps/agent/src/images.ts` (`save`, `keep`); a marca no Registro, `apps/agent/src/transcript.ts` (`markMedia`, `splitMedia`); a Fala com anexos, `apps/agent/src/records.ts` (`speak`) e `apps/agent/src/toolkit.ts` (`SendMessage`); na tela, `apps/desktop/src/renderer/composer.ts`, `apps/desktop/src/renderer/media.ts` e `apps/desktop/src/renderer/transcript.ts`; quem serve o arquivo e impõe o isolamento, `apps/desktop/src/main/pictures.ts`
 
 **Conversa entre bots**:
 O Registro que dois Bots têm à parte, um por direção. Nasce quando um Bot chama `ask_bot`, e a pessoa abre pela linha no meio da conversa: ela lê e não escreve. Todo Bot é igual, então qualquer um pergunta a qualquer outro. Por padrão a pergunta não segura o Turno: quem perguntou continua com a pessoa e a resposta chega depois, num Turno novo. Quando a pessoa muda o pedido ou para, as perguntas pendentes são interrompidas e respostas atrasadas não retomam o pedido anterior. Um Bot que já está na corrente de perguntas não pode ser perguntado de volta, e a corrente para em três.
 _Evitar_: Bot filho, equipe, delegação, subagente
-_Dono_: `apps/agent/src/peers/tools.ts`; a conversa, `apps/agent/src/conversation/conversation.ts` (`ask`, `relay`); em disco, `apps/agent/src/conversation/record.ts`; na tela, `apps/desktop/src/renderer/conversation.ts` (`useConversation`)
+_Dono_: as tools, `apps/agent/src/toolkit.ts` (`AskBot`, `ListBots`); a conversa, `apps/agent/src/conversations.ts` (`ask`, `relay`); em disco, `apps/agent/src/records.ts`; na tela, `apps/desktop/src/renderer/watch.ts` e `apps/desktop/src/renderer/conversation.ts`
 
 **Rotina**:
 Um trabalho de um Bot, executado numa frequência escolhida enquanto o app está aberto e entregue em seu Registro. Tem um nome curto e único dentro do Bot, que as tools usam para tratá-la. Aparece na conversa como "Rotina <nome> começou", nunca como entrega da pessoa. Continua pertencendo ao mesmo Bot depois de uma Compactação.
 _Evitar_: Agendamento, cron job, automação
-_Dono_: `apps/agent/src/routines/routines.ts`; o disparo, `apps/agent/src/routines/dispatcher.ts`; a marca `[rotina: <nome>]`, `apps/agent/src/bot/events.ts`
+_Dono_: `apps/agent/src/routines.ts` (`Routines.Service`, `isDue`, `later`); o disparo, `apps/agent/src/dispatcher.ts`; a entrega no Registro, `apps/agent/src/conversations.ts` (`routine`); a marca `[rotina: <nome>]`, `apps/agent/src/transcript.ts`
 
 **Fala**:
-O que o Bot manda para a pessoa com `send_message`, e o único jeito de ele falar com ela. Cada Fala vira um balão na conversa; o texto que o modelo escreve fora dessa tool é rascunho e não aparece em lugar nenhum, nem ao vivo, nem no Registro reaberto, nem na Barra de bots. O Bot fala durante o Turno para contar o que vai fazer e o que muda o trabalho, não cada passo, e a Fala aceita com `done: true` encerra o Turno depois do passo atual. A Fala e seu recibo são gravados juntos antes de aparecerem na tela. Uma tentativa recusada nunca vira Fala; repetir o mesmo identificador e conteúdo devolve o recibo já salvo, sem outro balão. Textos iguais enviados por chamadas diferentes continuam sendo Falas diferentes. A última Fala do Turno é o que outro Bot recebe de volta numa Conversa entre bots.
+O que o Bot manda para a pessoa com `send_message`, e o único jeito de ele falar com ela. Cada Fala vira um balão na conversa, com os Anexos dela logo abaixo; o texto que o modelo escreve fora dessa tool é rascunho e não aparece em lugar nenhum, nem ao vivo, nem no Registro reaberto, nem na Barra de bots. O Bot fala durante o Turno para contar o que vai fazer e o que muda o trabalho, não cada passo, e a Fala aceita com `done: true` encerra o Turno depois do passo atual. A Fala e seu recibo são gravados juntos antes de aparecerem na tela. Uma tentativa recusada nunca vira Fala; repetir o mesmo identificador e conteúdo devolve o recibo já salvo, sem outro balão. Textos iguais enviados por chamadas diferentes continuam sendo Falas diferentes. A última Fala do Turno é o que outro Bot recebe de volta numa Conversa entre bots. Se o provedor termina o Turno sem uma Fala final, o texto que o modelo escreveu depois da última tool vira essa Fala; sem texto nenhum, o Turno falha.
 _Evitar_: Resposta livre, texto do modelo, streaming
-_Dono_: `apps/agent/src/speech/tools.ts`; aceitação e Registro, `apps/agent/src/conversation/record.ts` (`speak`, `lastMessage`); como falar, `apps/agent/src/instructions.md`
+_Dono_: a tool, `apps/agent/src/toolkit.ts` (`SendMessage`); aceitação e Registro, `apps/agent/src/records.ts` (`speak`, `lastMessage`); a Fala final sem a tool, `apps/agent/src/conversations.ts` (`settle`); como falar, `apps/agent/src/instructions/base.md`
 
 **Detalhe**:
 Tudo que aparece na conversa e não é a entrega da pessoa nem a Fala do Bot: a tool e o disparo de uma Rotina. A pessoa escolhe quanto ver em Configurações: Breve mostra uma linha por item e Completo acrescenta a chamada da tool e o conteúdo. O card do Gmail e o card do Navegador aparecem nos dois níveis, porque pedem uma resposta dela.
 _Evitar_: Tool view, log, verbosidade
-_Dono_: `apps/desktop/src/renderer/transcript.tsx` (`DETAIL_LEVELS`, `verbose`)
+_Dono_: `apps/desktop/src/renderer/transcript.ts` (`verbose`, o filtro por nível); o nome de cada tool na tela, `apps/desktop/src/renderer/tools.ts`; a preferência, `apps/desktop/src/renderer/preferences.ts` (`Detail`)
 
 **Barra de bots**:
-A coluna da esquerda, sempre visível, com todos os Bots e a marca do estado de cada um: trabalhando, esperando Aprovação, falhou, parado. Também é por onde se troca de Bot. Cada Bot mostra um rosto e a última mensagem, e o mais recente fica no topo.
+A coluna da esquerda, sempre visível, com todos os Bots e a marca do estado de cada um: trabalhando, esperando a pessoa (Aprovação ou Pergunta), falhou, parado. Também é por onde se troca de Bot. Cada Bot mostra um rosto e a última mensagem, e o mais recente fica no topo. O clique direito num Bot abre Fixar e Apagar: os Bots fixados saem da lista e ficam no alto, só com o rosto e o nome, até três por linha, separados da lista por uma linha. Os fixados ficam na preferência `mimo:pinned`.
 _Evitar_: sidebar, lista de bots, rail
-_Dono_: `apps/desktop/src/renderer/bar.tsx`, a lista e a ordem em `apps/desktop/src/renderer/bots.ts` e o rosto em `apps/desktop/src/renderer/avatar.tsx`; o estado de cada Bot, `apps/agent/src/bot/registry.ts` (`activity`); a última mensagem, `apps/agent/src/conversation/record.ts` (`lastMessage`)
+_Dono_: `apps/desktop/src/renderer/bar.ts` e o rosto em `apps/desktop/src/renderer/avatar.ts` (desenhado por `apps/desktop/src/renderer/face.ts`); a lista com o estado e a última mensagem, `apps/agent/src/api.ts` (`Bots.watch`); o estado de cada Bot, `apps/agent/src/conversations.ts` (`state`); a última mensagem, `apps/agent/src/records.ts` (`lastMessages`)
 
 **Regras**:
 O `~/.mimo/MIMO.md`, que entra no prompt de todo Turno de um Bot. É só do mimo: as regras que a pessoa escreve para agentes de código não chegam aos Bots. É o único arquivo tratado como instrução da pessoa, e não como dado. Lido a cada Turno, então editar vale no Turno seguinte, sem reiniciar.
 _Evitar_: Configuração, perfil, memória
-_Dono_: `apps/agent/src/rules/rules.ts` (`botRules`); no prompt, `apps/agent/src/bot/execution.ts` (`run`)
+_Dono_: `apps/agent/src/rules.ts` (`Rules.Service`); no prompt, `apps/agent/src/prompt.ts` (`instructions`)
 
 **Memória**:
 Fatos, preferências e decisões duráveis que um Bot guarda para os próximos turnos, inclusive depois de uma compactação. Pertence ao Bot e não é compartilhada automaticamente com outros Bots.
 _Evitar_: Contexto, histórico
-_Dono_: `apps/agent/src/memory/memory.ts`
+_Dono_: `apps/agent/src/memory.ts`; as tools, `apps/agent/src/toolkit.ts` (`SaveMemory`, `RemoveMemory`)
 
 **Propósito**:
 Para que a pessoa usa um Bot, em uma ou duas frases. Ao fechar cada Turno, o próprio Bot procura um padrão nos pedidos da pessoa e escreve ou ajusta o Propósito quando acha um que o texto ainda não diz, ou quando a pessoa diz para que quer o Bot; um pedido só não forma padrão. O Propósito diz o uso, não o jeito de uma tarefa, e não se repete na Memória. A pessoa lê e edita em Sobre o bot, e o Bot reescreve partindo do texto atual. Só a conversa com a pessoa muda o Propósito, nunca uma Conversa entre bots. Entra no prompt de todo Turno do Bot, e os outros Bots leem o Propósito para saber a quem perguntar. Cada troca feita pelo Bot aparece na conversa como Detalhe.
 _Evitar_: Instrução, papel, descrição, perfil
-_Dono_: `apps/agent/src/peers/tools.ts` (`set_purpose`, `list_bots`); em disco, `apps/agent/src/bot/store.ts`; como o Bot escreve, `apps/agent/src/instructions.md`; na tela, `apps/desktop/src/renderer/about.tsx`
+_Dono_: as tools, `apps/agent/src/toolkit.ts` (`SetPurpose`, `ListBots`); em disco, `apps/agent/src/bots.ts` (`update`); o formato, `packages/contracts/src/bot.ts` (`Purpose`); como o Bot escreve, `apps/agent/src/instructions/base.md`; na tela, `apps/desktop/src/renderer/about.ts`
 
 **Aprovação**:
-A confirmação da pessoa antes de enviar um e-mail. É o único freio do app: o resto das ações acontece direto e fica no registro de ações. A resposta fica gravada antes de liberar a ação. Reiniciar encerra pedidos pendentes como recusados. O Turno para até a pessoa responder; ela não perde o pedido ao trocar de Bot, porque ele volta à tela quando o Bot reabre.
+A confirmação da pessoa antes de enviar um e-mail. É o único freio do app: o resto das ações acontece direto e fica no registro de ações. A resposta fica gravada antes de liberar a ação. Reiniciar encerra pedidos pendentes como recusados. O Turno para até a pessoa responder; ela não perde o pedido ao trocar de Bot, porque ele volta à tela quando o Bot reabre. A Aprovação e a Pergunta dividem a mesma fila, então a pessoa vê um cartão de cada vez.
 _Evitar_: Permissão, consentimento, modo
-_Dono_: quais tools pedem, `apps/agent/src/gmail/tools.ts` (`approvalInput`); a fila de pendentes, `apps/agent/src/bot/approvals.ts`; quem pergunta, `apps/agent/src/conversation/conversation.ts`; na tela, `apps/desktop/src/renderer/transcript.tsx`
+_Dono_: quais tools pedem, `apps/agent/src/toolkit.ts` (`SendEmail`, que chama `approve`); a fila de pendentes, `apps/agent/src/approvals.ts`; quem pergunta, `apps/agent/src/conversations.ts` (`run`); na tela, `apps/desktop/src/renderer/cards.ts` (`Approval`)
+
+**Pergunta**:
+Um cartão que o Bot põe na conversa com `ask_user` quando precisa de uma escolha, de um dado que só a pessoa tem ou de uma senha, no lugar de adivinhar ou de pedir em texto solto. Tem um título e até seis campos: `text`, `choice` (uma entre as opções), `confirm` (sim ou não) e `secret`. O Turno espera a resposta, e a pessoa pode recusar. Um `secret` nunca chega ao Bot, ao Registro nem à transcrição como texto: o valor vai para `bots/<id>/secrets/<nome>` (modo 0600, pasta 0700) e o Bot recebe só o caminho, para ler dentro do comando que o usa. A Pergunta usa a fila da Aprovação, então o Bot de uma Conversa entre bots pergunta na tela da pessoa.
+_Evitar_: Formulário, prompt, input
+_Dono_: a tool, `apps/agent/src/toolkit.ts` (`AskUser`); o formato, `packages/contracts/src/conversation.ts` (`Form`, `Field`, `Answers`); o arquivo do segredo, `apps/agent/src/secrets.ts`; a fila, `apps/agent/src/approvals.ts`; na tela, `apps/desktop/src/renderer/cards.ts` (`Inquiry`); como perguntar, `apps/agent/src/instructions/chat.md`
+
+**Agente externo**:
+Um programa ou agente de fora do mimo que fala com um Bot pela CLI. A CLI `mimo` (`bots`, `ask`, `stop`) usa o app aberto: o main publica `control.json` na Casa (`url` e `token`, modo 0600) e serve uma API HTTP em `127.0.0.1`, numa porta efêmera, protegida pelo token. `mimo ask <bot> <mensagem>` manda uma mensagem, espera o Turno acabar e imprime a Fala final, mais os caminhos dos arquivos que ela anexou. A mensagem entra no Registro do Bot como `[agente externo: <nome>]` e aparece na conversa com o nome de quem falou, então a pessoa acompanha. Se o Bot está trabalhando, a CLI espera e tenta de novo, em vez de interromper o Turno. Com o app fechado a CLI diz isso e sai com erro.
+_Evitar_: API pública, webhook, integração, bot externo
+_Dono_: o contrato, `packages/contracts/src/control.ts`; o servidor, `apps/agent/src/control.ts`; a entrega no Registro, `apps/agent/src/conversations.ts` (`external`, `reply`) e `apps/agent/src/transcript.ts`; a CLI, `apps/desktop/src/cli/main.ts` e o despacho em `apps/desktop/bin/mimo`; como o Bot responde, `apps/agent/src/instructions/chat.md`
+
+**Uso**:
+O diálogo ao lado das Configurações, com o que os Bots gastam. Limites mostra, por Conta, as janelas do plano que o Provedor informa (a sessão de 5 horas e a semana, com o percentual e quando renovam), lidas ao vivo e guardadas por um minuto. Bots mostra os tokens de entrada e saída de cada Bot nos últimos 7 dias, do maior para o menor; o cache de contexto fica de fora da soma. O gasto é gravado a cada Turno, e Turnos de antes da contagem não aparecem.
+_Evitar_: Custo, cobrança, dashboard
+_Dono_: os limites, `apps/agent/src/providers.ts` (`limits`) e os adaptadores (`limits`); o gasto, `apps/agent/src/records.ts` (`spend`, `spent`, tabela `spends`) e `apps/agent/src/conversations.ts` (`conversation`); o formato, `packages/contracts/src/usage.ts`; na tela, `apps/desktop/src/renderer/usage.ts`
 
 **Rascunho**:
 Um e-mail escrito pelo Bot que fica no Gmail para a pessoa revisar e enviar por lá. O Bot não envia um Rascunho.
 _Evitar_: Minuta
-_Dono_: `apps/agent/src/gmail/tools.ts`
+_Dono_: a tool, `apps/agent/src/toolkit.ts` (`CreateDraft`); o Gmail, `apps/agent/src/gmail.ts` (`draft`)
 
 **Navegador**:
 A página que um Bot abre e usa pela tool `browse`. Ele lê a página em texto, com um `ref` por elemento que aceita clique, e nunca vê uma foto. A pessoa acompanha pela prévia em Sobre o bot e, quando o Bot chama `handoff`, assume o Navegador em tela cheia pelo card da conversa.
 _Evitar_: Browser, aba, webview
-_Dono_: `apps/agent/src/browser/browser.ts` (`BrowserSession`); quem abre de verdade, `apps/desktop/src/main/browser/view.ts`; na tela, `apps/desktop/src/renderer/preview.tsx` e `apps/desktop/src/renderer/browsing.tsx`
+_Dono_: `apps/agent/src/browser.ts` (`Browser.Service`, `Views`); a tool, `apps/agent/src/toolkit.ts` (`Browse`); quem abre de verdade, `apps/desktop/src/main/page.ts`; na tela, `apps/desktop/src/renderer/preview.ts`, `apps/desktop/src/renderer/browsing.ts` e `apps/desktop/src/renderer/cards.ts` (`Handoff`)
 
 **Sobre o bot**:
 O painel da direita, com o Propósito, o Modelo do Bot, o esforço, a data de criação e, enquanto ele navega, a prévia do Navegador. Abre e fecha pelo ⓘ e lembra se ficou aberto.
 _Evitar_: Sidebar, drawer, detalhes
-_Dono_: `apps/desktop/src/renderer/info.tsx` (abrir e fechar); o conteúdo, `apps/desktop/src/renderer/about.tsx`
+_Dono_: `apps/desktop/src/renderer/info.ts` (abrir e fechar); o conteúdo, `apps/desktop/src/renderer/about.ts`; o que lembra, a preferência `mimo:info` em `packages/contracts/src/preferences.ts`
 
 **Configurações**:
-A janela da engrenagem, com Aplicativo (tema e Detalhe) e Contas (entrar num provedor, ver e desconectar as contas de Gmail). É administração: o que vale para o app todo, não para um Bot.
+A janela da engrenagem, com Aplicativo (tema, Detalhe e a largura do chat: confortável, larga ou total) e Contas (entrar no Claude e na OpenAI, adicionar outra Conta de cada um sem tirar a atual, ver as Contas encontradas na máquina, dar um nome a cada Conta, desconectar qualquer Conta, e entrar no Gmail). É administração: o que vale para o app todo, não para um Bot. Tem o tamanho do diálogo do t3code (até 80 rem por 60 rem) e borra o app atrás; o Uso usa o mesmo esqueleto.
 _Evitar_: Preferências, opções, painel
-_Dono_: `apps/desktop/src/renderer/settings.tsx`; as contas, `apps/desktop/src/renderer/accounts.tsx`
+_Dono_: `apps/desktop/src/renderer/settings.ts`; o esqueleto dos dois diálogos, `apps/desktop/src/renderer/panel.ts`; as contas, `apps/desktop/src/renderer/accounts.ts`; os logins, `apps/agent/src/logins.ts` e `apps/desktop/src/renderer/logins.ts`; a largura, a preferência `mimo:width` em `packages/contracts/src/preferences.ts`
 
 **Casa**:
-Onde o mimo guarda tudo: `~/.mimo`, com o banco `mimo.sqlite`, as imagens, as regras e as chaves em `.env`. Não depende da pasta de onde o mimo foi chamado. `MIMO_DATA_DIR` troca o lugar dos dados; as chaves e as credenciais seguem o `$HOME`, porque pertencem à pessoa e não ao Sandbox.
+Onde o mimo guarda tudo: `~/.mimo`, com o banco `mimo.sqlite`, os Anexos, os segredos das Perguntas, as pastas das Contas adicionadas (`accounts/`), as regras, as chaves em `.env`, o `control.json` da CLI (só existe com o app aberto) e o `CODEX_HOME` do Codex do mimo (`codex/`). Não depende da pasta de onde o mimo foi chamado. `MIMO_DATA_DIR` troca o lugar dos dados; as chaves e as credenciais seguem o `$HOME`, porque pertencem à pessoa e não ao Sandbox: o login do Claude e do Codex fica em `~/.claude` e `~/.codex`, onde as CLIs o guardam.
 _Evitar_: Diretório de dados, data dir, raiz
-_Dono_: `apps/agent/src/storage/home.ts` (`dataPath`, `homePath`, `loadEnv`)
+_Dono_: `apps/agent/src/home.ts` (`Home.Service`: `data`, `personal`, `user`; `configLayer`, que lê o `.env`)
 
 **Sandbox**:
 Uma Casa separada (`MIMO_DATA_DIR`) usada para experimentar sem tocar nos dados reais.
 _Evitar_: Máquina, VM, computador
-_Dono_: `apps/agent/src/storage/home.ts` (`dataPath`); a receita, `.agents/skills/verify-mimo`
+_Dono_: `apps/agent/src/home.ts` (`data`); a receita, `.agents/skills/verify-mimo`
 
 ## Onde as coisas rodam
 
-O mimo é um app Electron. A janela e o agente pertencem ao mesmo app, sem servidor externo: a entrada é `apps/desktop/src/main/index.ts`, que lê as chaves, chama `startRoutines()` e abre a janela. `apps/desktop` é a tela e `apps/agent` é o agente; o alias `@agent/*` aponta para `apps/agent/src`. A seta vai só num sentido: a tela importa do agente, nunca o contrário. `apps/site` é a landing page, servida pelo Bun com `bun run --filter @mimo/site dev`; ela importa o rosto dos Bots de `apps/desktop/src/renderer/face.ts` e nada importa dela.
+O mimo é um app Electron. A janela e o agente pertencem ao mesmo app, sem servidor externo: a entrada é `apps/desktop/src/main/index.ts`, que monta as layers (o agente de `apps/agent/src/agent.ts`, a janela, as vistas do Navegador, o protocolo das imagens e o servidor RPC) e só depois manda a janela carregar a tela. `apps/desktop` é a tela e o processo principal, `apps/agent` é o agente e `packages/contracts` é o que os dois combinam: os `Schema` e o `RpcGroup`. O alias `@agent/*` aponta para `apps/agent/src` e só o processo principal o usa. A seta vai só num sentido: o processo principal importa do agente, a tela importa só de `packages/contracts`, e nada importa da tela. `apps/site` é a landing page, servida pelo Bun com `bun run --filter @mimo/site dev`; ela importa o rosto dos Bots de `apps/desktop/src/renderer/face.ts` e nada importa dela.
 
-O agente roda no processo principal do Electron. A tela fala com ele por oRPC sobre `MessagePort`, e o router em `apps/desktop/src/main/router.ts` é a única porta. `bun run dev` abre o app em desenvolvimento, sempre na Casa `.data-desktop`; `bun run build` compila e o comando `mimo` abre o app compilado, na Casa real.
+O agente roda no processo principal do Electron. A tela fala com ele por RPC do Effect sobre uma `MessagePort`: `apps/desktop/src/main/server.ts` serve o `Rpcs` de `packages/contracts/src/rpcs.ts`, e `apps/agent/src/api.ts` é a única porta para os services do agente. A tela abre a porta pelo preload (`apps/desktop/src/preload/index.ts`) e a usa por `apps/desktop/src/renderer/client.ts` e `api.ts`. `bun run dev` abre o app em desenvolvimento, sempre na Casa `.data-desktop`; `bun run build` compila e o comando `mimo` abre o app compilado, na Casa real.
 
 O dispatcher de Rotinas vive dentro do processo principal e faz um tick por minuto. Com o app fechado, nenhuma Rotina dispara.
 
-Os blocos de instruções ficam em `apps/agent/src/<área>/instructions.md`, e `botInstructions` em `apps/agent/src/tools/index.ts` junta todos, sempre os mesmos: todo Bot recebe o prompt inteiro e todas as tools.
+O mesmo processo serve a CLI: `apps/agent/src/control.ts` abre uma API HTTP tipada (`HttpApi`, descrita em `packages/contracts/src/control.ts`) em `127.0.0.1`, numa porta efêmera, e publica o endereço e o token em `control.json` na Casa. A CLI (`apps/desktop/src/cli/main.ts`, rodada com o Bun pelo `apps/desktop/bin/mimo` quando o primeiro argumento é `bots`, `ask`, `stop` ou `help`) lê esse arquivo e usa o mesmo contrato como cliente. `MIMO_DATA_DIR` vale para a CLI também.
 
-Tudo o que dura fica na Casa (`MIMO_DATA_DIR`, padrão `~/.mimo`): `mimo.sqlite`, acessado pelo Drizzle. O schema e as migrações versionadas ficam em `apps/agent/src/storage/`. O banco guarda Bots, Registros, transcrições técnicas, Turnos, entregas aceitas, Falas, Memória, Rotinas, ações, preferências da tela e os modelos do Codex que a integração não conhece. Imagens, `MIMO.md`, `.env` e credenciais continuam em arquivos. As chaves entram por `loadEnv()`, chamado no começo de `main()`: ele lê `~/.mimo/.env` e não sobrescreve variável já definida no ambiente.
+Os blocos de instruções ficam em `apps/agent/src/instructions/*.md`, e `instructions` em `apps/agent/src/prompt.ts` junta todos com o Propósito, as Regras e a Memória, sempre os mesmos: todo Bot recebe o prompt inteiro e todas as tools.
 
-Quem está aberto agora mora em `apps/agent/src/bot/registry.ts`: ele guarda o mapa das conversas vivas por identificador de conversa, garante que dois pedidos para abrir a mesma conversa recebem a mesma instância (`openOnce`), responde o que a Barra de bots mostra (`activity`) e apaga um Bot com as rotinas e as Conversas entre bots dele (`deleteBot`).
+Tudo o que dura fica na Casa (`MIMO_DATA_DIR`, padrão `~/.mimo`): `mimo.sqlite`, acessado por `effect/sql` com `@effect/sql-sqlite-node`. O schema e as migrações ficam em `apps/agent/src/migrations.ts`, e quem abre o banco é `apps/agent/src/database.ts`. O banco guarda Bots, Contas, Registros, transcrições técnicas, Turnos, entregas aceitas, Falas, Compactações, o gasto de tokens de cada Turno, Memória, Rotinas, ações, preferências da tela, os catálogos de modelos de cada Conta e as sessões do provedor. Anexos, segredos, `MIMO.md`, `.env` e credenciais continuam em arquivos. As chaves entram pelo `ConfigProvider` de `Home.configLayer`, que lê `~/.mimo/.env` e deixa valer a variável já definida no ambiente.
 
-Algumas armadilhas do app. O build é electron-vite 5 com Vite 7: o electron-vite 5 não suporta o Vite 8 e, com ele, embute o próprio `electron` no bundle. A janela não tem moldura e, no Wayland, o app desliga a composição pela GPU, porque com NVIDIA a janela sem moldura para de desenhar depois de maximizar. O app nunca abre `--remote-debugging-port`: com essa porta, qualquer processo local lê a janela do mimo, e o CDP do Navegador já é interno ao processo. A tela roda com uma política de segurança declarada em `apps/desktop/src/renderer/index.html`: um esquema novo, como o `mimo-image://` das imagens coladas, só carrega depois de entrar nela. `apps/desktop/src/renderer/components/ui` é do shadcn e entra pela CLI (`bunx shadcn add`), por isso fica fora do lint e do knip.
+Quem está aberto agora mora em `apps/agent/src/conversations.ts`: ele guarda as conversas vivas por identificador de conversa, garante que dois pedidos para abrir a mesma conversa recebem a mesma, responde o que a Barra de bots mostra (`state`) e fecha as conversas de um Bot apagado (`forget`). Apagar o Bot é de `apps/agent/src/api.ts` (`Bots.delete`).
+
+O desenho do agente e o que mudou do plano estão em `docs/arquitetura-effect.md`.
+
+Algumas armadilhas do app. O build é electron-vite 5 com Vite 7: o electron-vite 5 não suporta o Vite 8 e, com ele, embute o próprio `electron` no bundle. A janela não tem moldura e usa a GPU para compor, como o t3code. O app já desligou a composição pela GPU no Wayland, porque a janela sem moldura parava de desenhar depois de maximizar com NVIDIA, mas isso deixava o desfoque dos diálogos e qualquer hover dentro deles pesados (quadros de 25 a 33 ms contra o orçamento de 8,3 ms a 120 Hz); com a GPU ligada o compositor gasta cerca de 0,5 ms por quadro. `MIMO_SOFTWARE_RENDERING=1` volta à composição por CPU, caso o travamento apareça em alguma máquina. O app nunca abre `--remote-debugging-port` por conta própria: com essa porta, qualquer processo local lê a janela do mimo, e o CDP do Navegador já é interno ao processo. Só o `verify-mimo` a abre, em desenvolvimento, numa porta livre de `127.0.0.1` e com o Electron sem janela (`--ozone-platform=headless`). A tela roda com uma política de segurança declarada em `apps/desktop/src/renderer/index.html`: um esquema novo, como o `mimo-image://` dos Anexos, só carrega depois de entrar nela, e o vídeo do compositor só gera o primeiro quadro porque `media-src` aceita `blob:`. `packages/codex-app-server` é o cliente do protocolo do Codex, vindo do t3code (MIT), e por isso fica fora do lint e das exportações do knip. O Codex do mimo roda com um `CODEX_HOME` próprio dentro da Casa e entra na conta pelos tokens de `~/.codex/auth.json`; o Claude usa só o login de `~/.claude` e não lê as configurações da pessoa.
 
 A verificação não tem suíte: ela é dirigir o app de verdade. A receita por feature está em `.agents/skills/verify-mimo/features/`.

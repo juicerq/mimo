@@ -21,9 +21,10 @@ Preconditions:
 
 - Um Bot aberto e Detalhe Completo para acompanhar a ação demorada.
 
-- **Trabalhar.** `$CONTROL send --no-wait 'Envie MIMO-ANTES com done false. Execute sleep 45 com bash. Só depois envie MIMO-ANTIGO com done true.'`. Aguarde a linha do comando e capture com `$CONTROL capture 01-antes`.
+- **Trabalhar.** `$CONTROL send --no-wait 'Envie MIMO-ANTES com done false. Execute sleep 45 no shell. Só depois envie MIMO-ANTIGO com done true.'`. Aguarde a linha do comando e capture com `$CONTROL capture 01-antes`.
 - **Interromper.** `$CONTROL send --no-wait 'Mudei o pedido. Responda apenas MIMO-NOVO.'`. Espere o marcador na resposta. Não existe `Na fila` nem um novo aviso `Você parou`; MIMO-ANTIGO não vira Fala.
-- **No disco.** `$CONTROL db 'select id, status, failure from turns order by seq'` mostra o primeiro Turno interrompido e o segundo concluído. `$CONTROL db 'select id, turnId, entry from deliveries'` mostra uma entrega por Turno. `$CONTROL db 'select text from speeches'` preserva MIMO-ANTES e contém MIMO-NOVO, sem MIMO-ANTIGO.
+- **No disco.** `$CONTROL db 'select id, status, failure, interruptedBy from turns order by seq'` mostra o primeiro Turno `interrupted`, com `interruptedBy` igual a `message`, e o segundo `finished`. `$CONTROL db 'select id, turnId, entry from deliveries'` mostra uma entrega por Turno. `$CONTROL db 'select text from speeches'` preserva MIMO-ANTES e contém MIMO-NOVO, sem MIMO-ANTIGO.
+- **Provedor.** Logo depois de interromper, o processo do provedor daquele Turno não fica para trás: com `PID="$(cat "$(dirname "$($CONTROL log)")/pid.txt")"`, `pgrep -g "$PID" -fa claude` não lista um `claude` do Turno interrompido (o Claude abre um por Turno). O `codex app-server` é um só e fica vivo, ocioso, por até 10 minutos: o que some é o Turno dentro dele, e `$CONTROL db 'select status from turns order by seq desc limit 1'` não fica em `running`.
 - **Confirmação.** Peça envio para example@example.com, sem aprovar. Quando o card abrir, envie `Não envie. Responda MIMO-CANCELADO.`. O card fica recusado, a resposta chega e nenhum envio é executado.
 - **Outro Bot.** Crie Buko, peça uma consulta com espera e faça Buko executar sleep 45. Envie outro pedido a quem perguntou. Os dois Turnos são interrompidos, a nova resposta chega e a antiga não reaparece.
 - **Reabrir.** Capture, pare a instância e rode `launch --data` com a mesma Casa. As mensagens aparecem uma vez, sem Fila e sem reiniciar o trabalho interrompido.

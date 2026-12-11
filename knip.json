@@ -1,5 +1,18 @@
 {
 	"ignoreIssues": {
-		"apps/desktop/src/renderer/components/ui/**": ["exports", "types"]
+		"packages/codex-app-server/**": [
+			"exports",
+			"types"
+		]
+	},
+	"ignoreDependencies": [
+		"@effect/language-service"
+	],
+	"workspaces": {
+		"apps/desktop": {
+			"entry": [
+				"src/cli/main.ts"
+			]
+		}
 	}
 }

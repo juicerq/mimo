@@ -1,7 +1,5 @@
-import { cpSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "electron-vite";
 import agent from "../agent/package.json" with { type: "json" };
 
@@ -15,17 +13,17 @@ const markdownAsText: Plugin = {
 	},
 };
 
+const workspace = (name: string): boolean => name.startsWith("@mimo/");
+
 export default defineConfig({
 	main: {
-		plugins: [markdownAsText, {
-			name: "sqlite-migrations",
-			closeBundle() {
-				cpSync(fileURLToPath(new URL("../agent/src/storage/migrations", import.meta.url)), fileURLToPath(new URL("./out/main/migrations", import.meta.url)), { recursive: true });
-			},
-		}],
+		plugins: [markdownAsText],
 		resolve: { alias: { "@agent": fileURLToPath(new URL("../agent/src", import.meta.url)) } },
 		build: {
-			externalizeDeps: { include: Object.keys(agent.dependencies) },
+			externalizeDeps: {
+				include: Object.keys(agent.dependencies).filter((name) => !workspace(name)),
+				exclude: ["@mimo/contracts", "@mimo/codex-app-server"],
+			},
 		},
 	},
 	preload: {
@@ -34,7 +32,7 @@ export default defineConfig({
 		},
 	},
 	renderer: {
-		plugins: [react(), tailwindcss()],
+		plugins: [tailwindcss()],
 		resolve: { alias: { "@renderer": fileURLToPath(new URL("src/renderer", import.meta.url)) } },
 	},
 });
