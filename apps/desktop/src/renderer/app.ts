@@ -44,11 +44,13 @@ const ShellModel = Schema.Struct({
 	docked: Schema.Boolean,
 	overlay: Schema.Boolean,
 	overlaid: Schema.Boolean,
+	found: Schema.NullOr(Schema.Struct({ botId: Bot.Id, seq: Schema.Number, nonce: Schema.Number })),
 });
 type ShellModel = typeof ShellModel.Type;
 
 const ShellMessage = UiSchema.TaggedEnum({
 	SelectedBot: { botId: Bot.Id },
+	FoundMessage: { botId: Bot.Id, seq: Schema.Number },
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
 	ChangedWidth: { width: Width },
@@ -113,9 +115,15 @@ const emptyView = (h: Html.H<ShellMessage>) =>
 
 const conversationView = (
 	h: Html.H<ShellMessage>,
-	options: { readonly bots: readonly Bot.Listed[] | null; readonly bot: Bot.Listed | null; readonly thread: Thread | null; readonly level: Detail },
+	options: {
+		readonly bots: readonly Bot.Listed[] | null;
+		readonly bot: Bot.Listed | null;
+		readonly thread: Thread | null;
+		readonly level: Detail;
+		readonly found: ShellModel["found"];
+	},
 ) => {
-	const { bots, bot, thread, level } = options;
+	const { bots, bot, thread, level, found } = options;
 	if (thread !== null) {
 		return Conversation(h, {
 			key: `${thread.botId}:${thread.askedBy}`,
@@ -125,6 +133,7 @@ const conversationView = (
 				name: thread.peer,
 				level,
 				note: `${thread.asker} e ${thread.peer} conversam aqui. Você só lê.`,
+				found: null,
 			},
 			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }) },
 		});
@@ -132,7 +141,14 @@ const conversationView = (
 	if (bot !== null) {
 		return Conversation(h, {
 			key: bot.id,
-			props: { botId: bot.id, askedBy: null, name: bot.name, level, note: null },
+			props: {
+				botId: bot.id,
+				askedBy: null,
+				name: bot.name,
+				level,
+				note: null,
+				found: found !== null && found.botId === bot.id ? { seq: found.seq, nonce: found.nonce } : null,
+			},
 			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }) },
 		});
 	}
@@ -161,10 +177,15 @@ const Shell = Html.component({
 		docked: $.props.preferences["mimo:info"] === "open",
 		overlay: $.props.narrow,
 		overlaid: false,
+		found: null,
 	}),
 	update: {
 		SelectedBot: ($, { botId }) => {
-			const next = { ...$.model, chosen: botId, thread: null };
+			const next = { ...$.model, chosen: botId, thread: null, found: null };
+			return $.set(next).run(save(next));
+		},
+		FoundMessage: ($, { botId, seq }) => {
+			const next = { ...$.model, chosen: botId, thread: null, found: { botId, seq, nonce: ($.model.found?.nonce ?? 0) + 1 } };
 			return $.set(next).run(save(next));
 		},
 		ChangedTheme: ($, { theme }) => {
@@ -195,9 +216,9 @@ const Shell = Html.component({
 			if (target === undefined) {
 				return $.model;
 			}
-			return $.set({ ...$.model, thread: { botId: target.id, askedBy: fromId, peer: target.name, asker: from } });
+			return $.set({ ...$.model, found: null, thread: { botId: target.id, askedBy: fromId, peer: target.name, asker: from } });
 		},
-		ClickedBack: ($) => $.evolve({ thread: null }),
+		ClickedBack: ($) => $.evolve({ thread: null, found: null }),
 		ToggledInfo: ($) => {
 			if ($.model.overlay) {
 				return $.evolve({ overlaid: !$.model.overlaid });
@@ -230,6 +251,7 @@ const Shell = Html.component({
 				onEmit: {
 					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),
+					Found: ({ botId, seq }) => ShellMessage.FoundMessage({ botId, seq }),
 					ChangedTheme: ({ theme }) => ShellMessage.ChangedTheme({ theme }),
 					ChangedLevel: ({ level }) => ShellMessage.ChangedLevel({ level }),
 					ChangedWidth: ({ width }) => ShellMessage.ChangedWidth({ width }),
@@ -242,7 +264,7 @@ const Shell = Html.component({
 					onEmit: { ClickedBack: () => ShellMessage.ClickedBack(), ToggledInfo: () => ShellMessage.ToggledInfo() },
 				}),
 				h.div.class("flex min-h-0 flex-1").children(
-					h.main.class("flex min-w-0 flex-1 flex-col").children(conversationView(h, { bots, bot, thread, level: model.level })),
+					h.main.class("flex min-w-0 flex-1 flex-col").children(conversationView(h, { bots, bot, thread, level: model.level, found: model.found })),
 					bot !== null && thread === null && Info(h, {
 						props: { botId: bot.id, name: bot.name, open, overlay: model.overlay, favorites: model.favorites },
 						onEmit: {

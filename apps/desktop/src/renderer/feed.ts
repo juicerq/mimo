@@ -7,8 +7,8 @@ export type Result = typeof Result.Type;
 const Outcome = Schema.Literals(["approved", "denied"]);
 
 export const Row = Schema.Union([
-	Schema.Struct({ kind: Schema.Literal("you"), from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
-	Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("reply"), seq: Schema.Number, text: Schema.String, media: Schema.Array(Schema.String) }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("resumed") }),
@@ -40,15 +40,15 @@ export const empty: Feed = { ready: false, cursor: 0, rows: [], turn: "idle" };
 
 type Type = Conversation.Event["type"];
 type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
-type Edit<Event> = (rows: Row[], event: Event) => boolean;
+type Edit<Event> = (rows: Row[], event: Event, seq: number) => boolean;
 type Edits = { readonly [T in Type]: Edit<Of<T>> };
 
 const MCP_PREFIX = /^mcp__.+?__/u;
 
 const bareName = (name: string): string => name.replace(MCP_PREFIX, "");
 
-const adds = <Event>(make: (event: Event) => Row | null): Edit<Event> => (rows, event) => {
-	const row = make(event);
+const adds = <Event>(make: (event: Event, seq: number) => Row | null): Edit<Event> => (rows, event, seq) => {
+	const row = make(event, seq);
 	if (row === null) {
 		return false;
 	}
@@ -80,13 +80,13 @@ const resolveApproval = (rows: Row[], event: Of<"approval-resolved">): boolean =
 };
 
 const EDITS: Edits = {
-	user: adds((event) => ({ kind: "you", from: null, text: event.text, images: event.images })),
-	external: adds((event) => ({ kind: "you", from: event.from, text: event.text, images: event.images })),
+	user: adds((event, seq) => ({ kind: "you", seq, from: null, text: event.text, images: event.images })),
+	external: adds((event, seq) => ({ kind: "you", seq, from: event.from, text: event.text, images: event.images })),
 	summary: adds((event) => ({ kind: "summary", text: event.text })),
 	warning: adds((event) => ({ kind: "warning", text: event.text })),
 	routine: adds((event) => ({ kind: "routine", name: event.name, prompt: event.prompt })),
 	resumed: adds(() => ({ kind: "resumed" })),
-	reply: adds((event) => (event.text || event.media.length > 0 ? { kind: "reply", text: event.text, media: event.media } : null)),
+	reply: adds((event, seq) => (event.text || event.media.length > 0 ? { kind: "reply", seq, text: event.text, media: event.media } : null)),
 	tool: adds((event) => ({ kind: "tool", id: event.id, name: bareName(event.toolName), input: event.input, result: null })),
 	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),
 	answered: adds((event) => ({ kind: "answered", peer: event.peer, text: event.text, failed: event.failed })),
@@ -111,9 +111,9 @@ const TURN_AFTER: Partial<Record<Type, Turn>> = {
 	"turn-cancelled": "idle",
 };
 
-const edit = <T extends Type>(rows: Row[], type: T, event: Of<T>): boolean => {
+const edit = <T extends Type>(rows: Row[], type: T, event: Of<T>, seq: number): boolean => {
 	const apply: Edit<Of<T>> = EDITS[type];
-	return apply(rows, event);
+	return apply(rows, event, seq);
 };
 
 const turnAfter = (turn: Turn, event: Conversation.Event): Turn => {
@@ -123,12 +123,12 @@ const turnAfter = (turn: Turn, event: Conversation.Event): Turn => {
 	return TURN_AFTER[event.type] ?? turn;
 };
 
-const applyEvents = (feed: Feed, events: readonly Conversation.Event[]): Feed => {
+const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed => {
 	const rows = [...feed.rows];
 	let changed = false;
 	let turn = feed.turn;
-	for (const event of events) {
-		changed = edit(rows, event.type, event) || changed;
+	for (const { seq, event } of events) {
+		changed = edit(rows, event.type, event, seq) || changed;
 		turn = turnAfter(turn, event);
 	}
 	if (changed) {

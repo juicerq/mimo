@@ -7,6 +7,7 @@ import * as Conversation from "./conversation.ts";
 import * as Login from "./login.ts";
 import * as Model from "./model.ts";
 import * as Preferences from "./preferences.ts";
+import * as Search from "./search.ts";
 import * as Update from "./update.ts";
 import * as Usage from "./usage.ts";
 
@@ -52,6 +53,8 @@ export const AgentRpcs = RpcGroup.make(
 		payload: BotInput,
 		error: Schema.Union([BotErrors, Conversation.Broken]),
 	}),
+
+	Rpc.make("Search.run", { payload: { query: Schema.String.check(Schema.isMaxLength(Search.MAX_QUERY)) }, success: Search.schema }),
 
 	Rpc.make("Providers.accounts", { success: Schema.Array(Model.Account) }),
 	Rpc.make("Providers.disconnect", { payload: { account: Model.AccountId }, error: Conversation.Refused }),

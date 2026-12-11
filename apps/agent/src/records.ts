@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as Facts from "./facts.ts";
+import type * as Search from "./search.ts";
 import * as Transcript from "./transcript.ts";
 
 export class Failed extends Schema.TaggedError<Failed>()("Records.Failed", {
@@ -106,6 +107,7 @@ export interface Interface {
 	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
+	readonly spoken: Effect.Effect<readonly Search.Spoken[], Failed>;
 	readonly watch: (key: string) => Stream.Stream<Conversation.Batch, Failed>;
 	readonly changes: (key: string) => Stream.Stream<void, Failed>;
 	readonly emit: (key: string, event: Conversation.Event, turnId?: string) => Effect.Effect<void, Failed>;
@@ -174,6 +176,7 @@ function completion(turn: Turn, failure: Option.Option<string>): { status: "inte
 
 const MessageRow = Schema.Struct({ seq: Schema.Number, id: Schema.String, message: Schema.String });
 const RecordRow = Schema.Struct({ seq: Schema.Number, event: Schema.String });
+const SpokenRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, conversationId: Bot.Id, event: Schema.String });
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
 const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
@@ -184,6 +187,7 @@ const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, do
 const sameNames = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((name, index) => name === right[index]);
 const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(MessageRow));
 const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(RecordRow));
+const decodeSpoken = Schema.decodeUnknownEffect(Schema.Array(SpokenRow));
 const decodeLast = Schema.decodeUnknownEffect(Schema.Array(LastRow));
 const decodeCompactions = Schema.decodeUnknownEffect(Schema.Array(CompactionRow));
 const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
@@ -249,7 +253,7 @@ const make = Effect.gen(function* () {
 		const rows = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND seq > ${cursor} ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 		return {
 			cursor: rows.at(-1)?.seq ?? cursor,
-			events: rows.flatMap((row) => Option.toArray(decodeEvent(row.event))),
+			events: rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Conversation.Recorded => ({ seq: row.seq, event })))),
 		};
 	});
 
@@ -325,6 +329,15 @@ const make = Effect.gen(function* () {
 		}
 		return found;
 	}).pipe(failing("lastMessages"), Effect.withSpan("Records.lastMessages"));
+
+	const spoken = Effect.gen(function* () {
+		const rows = yield* sql`
+			SELECT r.seq, r.at, r.conversationId, r.event FROM records r
+			JOIN conversations c ON c.id = r.conversationId
+			WHERE c.askedBy IS NULL AND r.kind IN ('user', 'reply', 'external')
+			ORDER BY r.seq DESC`.pipe(Effect.flatMap(decodeSpoken));
+		return rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Search.Spoken => ({ botId: row.conversationId, seq: row.seq, at: row.at, event }))));
+	}).pipe(failing("spoken"), Effect.withSpan("Records.spoken"));
 
 	const changes = (conversationId: string) => reactivity.stream([`records:${conversationId}`], Effect.void).pipe(Stream.mapError((cause) => new Failed({ operation: "changes", cause })));
 
@@ -536,7 +549,7 @@ const make = Effect.gen(function* () {
 	}, failing("dropSession"));
 
 	return Service.of({
-		open, active, latest, window, archive, compact, lastMessage, lastMessages, watch, changes, emit, accepted, start,
+		open, active, latest, window, archive, compact, lastMessage, lastMessages, spoken, watch, changes, emit, accepted, start,
 		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });

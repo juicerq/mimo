@@ -7,7 +7,7 @@ import * as Html from "effect/ui/html/Html";
 import { Composer } from "./composer.ts";
 import * as Feed from "./feed.ts";
 import { Detail } from "@mimo/contracts/preferences";
-import { Transcript } from "./transcript.ts";
+import { Found, Transcript } from "./transcript.ts";
 import { Watch } from "./watch.ts";
 
 const ConversationEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
@@ -25,6 +25,7 @@ export const Conversation = Html.component({
 		name: Schema.String,
 		level: Detail,
 		note: Schema.NullOr(Schema.String),
+		found: Schema.NullOr(Found),
 	}),
 	model: Schema.Struct({ failures: Schema.Array(Feed.Failure) }),
 	message: ConversationMessage,
@@ -40,12 +41,12 @@ export const Conversation = Html.component({
 		OpenedPeer: ($, { peer }) => $.emit(ConversationEvents.OpenedPeer({ peer })),
 	},
 	view: (h, model) => {
-		const { botId, askedBy, name, level, note } = h.props;
+		const { botId, askedBy, name, level, note, found } = h.props;
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
 		return h.div.class("flex min-h-0 flex-1 flex-col").children(
 			Transcript(h, {
 				key: `${botId}:${askedBy ?? ""}`,
-				props: { botId, askedBy, name, level, failures: model.failures },
+				props: { botId, askedBy, name, level, failures: model.failures, found },
 				slots: {
 					dock:
 						askedBy === null

@@ -15,6 +15,7 @@ import * as Logins from "./logins.ts";
 import * as Preferences from "./preferences.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
+import * as Search from "./search.ts";
 
 const DAY = 86_400_000;
 
@@ -88,6 +89,12 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		}),
 		"Conversation.answer": ({ botId, id, approved, answers }) => conversations.answer(botId, id, { approved, answers: answers ?? {} }),
 		"Conversation.cancel": ({ botId }) => conversations.cancel(botId),
+
+		"Search.run": Effect.fn("Api.search")(function* ({ query }) {
+			const all = yield* bots.list;
+			const rows = yield* records.spoken;
+			return Search.run({ bots: all.map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose })), rows, query });
+		}, Effect.orDie),
 
 		"Providers.accounts": () => providers.accounts,
 		"Providers.disconnect": ({ account }) => providers.disconnect(account).pipe(Effect.mapError(refused)),

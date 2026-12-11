@@ -69,6 +69,25 @@ const WatchEarlier = Mount.makeStream("WatchEarlier", {}, (node: HTMLElement) =>
 	),
 );
 
+export const Found = Schema.Struct({ seq: Schema.Number, nonce: Schema.Number });
+export type Found = typeof Found.Type;
+
+const REVEAL_MS = 2400;
+const SURROUND_ROWS = 4;
+
+const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
+	Effect.sync(() => {
+		node.scrollIntoView({ block: "center" });
+		node.animate(
+			[
+				{ backgroundColor: "color-mix(in oklab, var(--warning) 30%, transparent)", borderRadius: "0.75rem" },
+				{ backgroundColor: "transparent", borderRadius: "0.75rem" },
+			],
+			{ duration: REVEAL_MS, easing: "ease-out" },
+		);
+	}).pipe(Effect.as(Component.noop)),
+);
+
 const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
@@ -257,11 +276,17 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 	}
 };
 
-const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id, joined: boolean, face: boolean, name: string, busy: boolean) => {
+const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id, joined: boolean, face: boolean, name: string, busy: boolean, found: number | null) => {
 	switch (row.kind) {
 		case "you":
+			if (found !== null) {
+				return youView(h, row, botId, joined).key(`${index}:found:${found}`).onMount(Reveal());
+			}
 			return youView(h, row, botId, joined).key(String(index));
 		case "reply":
+			if (found !== null) {
+				return replyView(h, row, botId, { joined, face }, name).key(`${index}:found:${found}`).onMount(Reveal());
+			}
 			return replyView(h, row, botId, { joined, face }, name).key(String(index));
 		case "summary":
 			return summaryView(h, row).key(String(index));
@@ -285,12 +310,15 @@ interface Scope {
 	readonly name: string;
 	readonly botId: Bot.Id;
 	readonly busy: boolean;
+	readonly found: Found | null;
 }
 
 interface Place {
 	readonly joined: boolean;
 	readonly face: boolean;
 }
+
+const isFound = (row: Feed.Row, found: Found | null): boolean => found !== null && (row.kind === "you" || row.kind === "reply") && row.seq === found.seq;
 
 const botBubble = (row: Feed.Row): boolean => row.kind === "reply" || row.kind === "approval" || (row.kind === "tool" && (row.name === CONNECT_GMAIL || handoffReason(row) !== null));
 
@@ -321,7 +349,7 @@ const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Pla
 	if (reason !== null && row.kind === "tool") {
 		return lane(h, bubble, Handoff(h, { props: { botId: scope.botId, reason, result: row.result } })).key(key);
 	}
-	return h.lazy(plainRow, row, index, scope.level, scope.botId, place.joined, place.face, scope.name, scope.busy);
+	return h.lazy(plainRow, row, index, scope.level, scope.botId, place.joined, place.face, scope.name, scope.busy, isFound(row, scope.found) ? (scope.found?.nonce ?? null) : null);
 };
 
 const emptyView = (h: Tags, name: string) =>
@@ -343,6 +371,7 @@ export const Transcript = Html.component({
 		name: Schema.String,
 		level: Detail,
 		failures: Schema.Array(Feed.Failure),
+		found: Schema.NullOr(Found),
 	}),
 	model: Schema.Struct({ from: Schema.NullOr(Schema.Int) }),
 	message: TranscriptMessage,
@@ -368,9 +397,11 @@ export const Transcript = Html.component({
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
 		const rows = Feed.withFailures(feed.rows, h.props.failures);
 		const empty = rows.length === 0 && feed.turn === "idle";
-		const start = model.from ?? Feed.pageStart(rows, rows.length);
+		const target = rows.findIndex((row) => isFound(row, h.props.found));
+		const paged = model.from ?? Feed.pageStart(rows, rows.length);
+		const start = target === -1 ? paged : Math.max(0, Math.min(paged, target - SURROUND_ROWS));
 		const label = turnLabel(feed.turn);
-		const scope: Scope = { level, name, botId, busy: feed.turn !== "idle" };
+		const scope: Scope = { level, name, botId, busy: feed.turn !== "idle", found: h.props.found };
 		const visible = rows
 			.slice(start)
 			.map((row, offset) => ({ row, index: start + offset }))

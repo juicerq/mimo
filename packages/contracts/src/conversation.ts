@@ -63,10 +63,16 @@ export const Event = Schema.Union([
 ]);
 export type Event = typeof Event.Type;
 
+export const Recorded = Schema.Struct({
+	seq: Schema.Number,
+	event: Event,
+});
+export type Recorded = typeof Recorded.Type;
+
 export const Batch = Schema.Struct({
 	reset: Schema.Boolean,
 	cursor: Schema.Number,
-	events: Schema.Array(Event),
+	events: Schema.Array(Recorded),
 });
 export type Batch = typeof Batch.Type;
 

@@ -84,6 +84,7 @@ O núcleo decide e a borda executa. São núcleo, sem o tipo `Effect`, só `Sche
 | a tradução do que o provedor fez em fatos do Registro | `facts.ts` |
 | a Passagem (a Janela vira texto) e a Compactação (quando está cheia, onde cortar, quanto sobra) | `passage.ts` |
 | a busca no que saiu da Janela | `history.ts` |
+| a Busca da tela: separar `@bot` das palavras, comparar sem acento nem maiúscula e montar os trechos com o destaque | `search.ts` |
 | a agenda das Rotinas: quando é o próximo disparo e se está vencida | `routines.ts` (`later`, `isDue`) |
 | o prompt de sistema: os blocos de `instructions/*.md` mais Propósito, Regras e Memória | `prompt.ts` |
 | o e-mail: cabeçalhos, corpo, HTML para texto, mensagem crua | `mail.ts` |

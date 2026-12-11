@@ -16,6 +16,7 @@ import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { watchSidebar } from "./face.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
+import { SearchDialog } from "./search.ts";
 import { Settings } from "./settings.ts";
 import { UpdateButton } from "./update.ts";
 import { UsageDialog } from "./usage.ts";
@@ -40,6 +41,7 @@ const decodeMenuValue = Schema.decodeUnknownOption(MENU_VALUES);
 const BarEvents = UiSchema.TaggedEnum({
 	Selected: { botId: Bot.Id },
 	Created: { botId: Bot.Id },
+	Found: { botId: Bot.Id, seq: Schema.Number },
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
 	ChangedWidth: { width: Width },
@@ -50,6 +52,7 @@ const BarMessage = UiSchema.TaggedEnum({
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
 	ChangedWidth: { width: Width },
+	PickedMessage: { botId: Bot.Id, seq: Schema.Number },
 	PickedPinBot: { botId: Bot.Id },
 	PickedUnpinBot: { botId: Bot.Id },
 	ClickedNewBot: {},
@@ -352,6 +355,7 @@ export const Bar = Html
 				$.evolve({ adding: false, name: "", creating: false, failure: null }).emit(BarEvents.Created({ botId })),
 			FailedCreateBot: ($, { reason }) => $.evolve({ creating: false, failure: reason }),
 			ClickedBot: ($, { botId }) => $.emit(BarEvents.Selected({ botId })),
+			PickedMessage: ($, { botId, seq }) => $.emit(BarEvents.Found({ botId, seq })),
 			RequestedOpenMenu: ($, { botId }) => $.evolve({ menu: botId }),
 			RequestedCloseMenu: ($, { botId }) => {
 				if ($.model.menu !== botId) {
@@ -394,8 +398,17 @@ export const Bar = Html
 				.onMount(WatchSidebar())
 				.children(
 					h.header
-						.class("drag flex h-bar shrink-0 items-center justify-end px-3")
-						.children(IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, Plus))),
+						.class("drag flex h-bar shrink-0 items-center justify-end gap-1 px-3")
+						.children(
+							SearchDialog(h, {
+								props: {},
+								onEmit: {
+									PickedBot: ({ botId }) => BarMessage.ClickedBot({ botId }),
+									PickedMessage: ({ botId, seq }) => BarMessage.PickedMessage({ botId, seq }),
+								},
+							}),
+							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, Plus)),
+						),
 					h.div
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")
 						.children(
