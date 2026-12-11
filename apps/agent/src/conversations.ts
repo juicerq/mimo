@@ -25,7 +25,6 @@ import * as Gateway from "./gateway.ts";
 import * as History from "./history.ts";
 import * as Home from "./home.ts";
 import * as Images from "./images.ts";
-import * as Instant from "./instant.ts";
 import * as Memory from "./memory.ts";
 import * as Passage from "./passage.ts";
 import * as Profiles from "./profiles.ts";
@@ -506,41 +505,19 @@ const make = Effect.gen(function* () {
 		return yield* settle(chat, turnId, bot.model, instructionsHash, outcome);
 	}, Effect.scoped);
 
-	const repeat = Effect.fnUntraced(function* (botId: Bot.Id, question: string) {
-		if (question.length > 500 || !question.endsWith("?") || question.includes("@") || question.split(/\s+/u).length < 4) {
-			return null;
-		}
-		const previous = yield* records.repeat(botId, question);
-		if (Option.isNone(previous) || previous.value === botId || (yield* memory.list(botId)).length || Option.isSome(yield* rules.read)) {
-			return null;
-		}
-		const current = yield* bots.read(botId);
-		const peer = yield* bots.read(previous.value);
-		if (Option.isNone(current) || Option.isNone(peer) || current.value.model.account !== peer.value.model.account || !peer.value.purpose) {
-			return null;
-		}
-		return { bot: peer.value.name, prompt: question };
-	});
-
-	const direct = Effect.fnUntraced(function* (chat: Chat, turnId: string, target: { readonly bot: string; readonly prompt: string }) {
-		yield* records.emit(chat.key, { type: "asked", id: turnId, peer: target.bot, prompt: target.prompt }, turnId);
-		const answer = yield* ask(chat, { ...target, mode: "direct" }).pipe(Effect.result);
-		if (answer._tag === "Failure") {
-			return Option.some(answer.failure);
-		}
-		if ("sent" in answer.success) {
-			return Option.none<string>();
-		}
-		return Option.some(NO_FINAL);
-	});
-
 	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
-		if (entry.kind === "user" && !entry.images.length) {
-			const target = entry.text.startsWith("@")
-				? Bot.addressed(yield* bots.list, chat.chat.botId, entry.text)
-				: yield* repeat(chat.chat.botId, entry.text);
+		if (entry.kind === "user" && !entry.images.length && entry.text.startsWith("@")) {
+			const target = Bot.addressed(yield* bots.list, chat.chat.botId, entry.text);
 			if (target) {
-				return yield* direct(chat, turnId, target);
+				yield* records.emit(chat.key, { type: "asked", id: turnId, peer: target.bot, prompt: target.prompt }, turnId);
+				const answer = yield* ask(chat, { ...target, mode: "direct" }).pipe(Effect.result);
+				if (answer._tag === "Failure") {
+					return Option.some(answer.failure);
+				}
+				if ("sent" in answer.success) {
+					return Option.none<string>();
+				}
+				return Option.some(NO_FINAL);
 			}
 		}
 		return yield* runModel(chat, turnId, entry, stopped);
@@ -596,17 +573,6 @@ const make = Effect.gen(function* () {
 		}
 	});
 
-	const instantFor = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry) {
-		if (entry.kind !== "user" || entry.images.length) {
-			return null;
-		}
-		const answer = Instant.answer(entry.text, yield* Clock.currentTimeMillis);
-		if (!answer || (yield* memory.list(botId)).length || Option.isSome(yield* rules.read)) {
-			return null;
-		}
-		return answer;
-	});
-
 	const submit: (chat: Chat, delivery: Delivery) => Effect.Effect<Option.Option<string>, Conversation.Refused | Conversation.Broken> = Effect.fn("Conversations.submit")(function* (chat: Chat, delivery: Delivery) {
 		const stops = yield* Ref.get(chat.stops);
 		return yield* chat.accepting.withPermits(1)(Effect.gen(function* () {
@@ -635,21 +601,18 @@ const make = Effect.gen(function* () {
 			}
 			yield* awaitRunning(chat);
 			yield* ensureOpen(chat);
-			const instant = yield* instantFor(chat.chat.botId, delivery.entry);
 			if (stops !== (yield* Ref.get(chat.stops))) {
 				return yield* new Conversation.Refused({ reason: CANCELLED });
 			}
 			return yield* Effect.uninterruptible(Effect.gen(function* () {
 				yield* records.seal(chat.key);
-				const turnId = yield* records.start(chat.key, delivery.id, delivery.entry, instant).pipe(
+				const turnId = yield* records.start(chat.key, delivery.id, delivery.entry).pipe(
 					Effect.catchTag("Records.Refused", (error) => Effect.fail(new Conversation.Refused({ reason: error.reason }))),
 				);
 				if (delivery.entry.kind !== "answer") {
 					yield* Ref.set(chat.request, Option.some(turnId));
 				}
-				if (instant === null) {
-					yield* launch(chat, turnId, delivery.entry);
-				}
+				yield* launch(chat, turnId, delivery.entry);
 				return Option.some(turnId);
 			}));
 		}).pipe(Effect.catchTag("Records.Failed", faulted(chat))));

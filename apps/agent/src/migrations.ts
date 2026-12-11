@@ -348,8 +348,6 @@ const conversationIndexes = Effect.gen(function* () {
 	yield* sql`CREATE INDEX turn_order ON turns (conversationId, seq)`;
 	yield* sql`CREATE INDEX message_order ON messages (conversationId, seq)`;
 	yield* sql`CREATE INDEX record_turn ON records (turnId, kind, seq)`;
-	yield* sql`CREATE INDEX record_answers ON records (seq) WHERE kind = 'answered'`;
-	yield* sql`CREATE INDEX delivery_lookup ON deliveries (id)`;
 });
 
 const sessionInstructions = Effect.gen(function* () {

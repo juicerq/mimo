@@ -192,7 +192,6 @@ const ListBots = makeEmpty("list_bots", "Lista os outros bots da pessoa, com o p
 
 const SetPurpose = make("set_purpose", "Reescreve o seu propósito: para que a pessoa usa você. Ele entra no seu prompt e os outros bots leem ele em list_bots.", {
 	text: described(Bot.Purpose, "O propósito inteiro, em uma ou duas frases."),
-	reply: Schema.optionalKey(described(Schema.Trim.check(Schema.isMinLength(1)), "Se já tiver uma resposta curta para a pessoa, inclua aqui a Fala final. O mimo a entrega agora. Não repita.")),
 });
 
 const AskBot = make("ask_bot", "Pergunta a outro bot da pessoa. Ele só vê a pergunta. Com direct e um pedido de texto que já basta, omita prompt para repassar a mensagem original.", {
@@ -436,17 +435,13 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const listed = yield* bots.list;
 			return yield* json(listed.filter((bot) => bot.id !== turn.chat.botId).map((bot) => ({ name: bot.name, purpose: bot.purpose })));
 		}),
-		set_purpose: Effect.fn("Toolkit.set_purpose")(function* ({ text, reply }) {
+		set_purpose: Effect.fn("Toolkit.set_purpose")(function* ({ text }) {
 			const turn = yield* Turn;
 			if (turn.chat.askedBy !== undefined) {
 				return yield* Effect.fail("Só a conversa com a pessoa muda o seu propósito.");
 			}
 			const previous = Option.match(yield* bots.read(turn.chat.botId), { onNone: () => null, onSome: (bot) => bot.purpose });
 			yield* bots.update(turn.chat.botId, { purpose: text }).pipe(Effect.mapError(reason));
-			if (reply !== undefined) {
-				yield* turn.speak({ text: reply, done: true, attachments: [] });
-				return yield* json({ previous, sent: true });
-			}
 			return yield* json({ previous });
 		}),
 		ask_bot: Effect.fn("Toolkit.ask_bot")(function* (input) {

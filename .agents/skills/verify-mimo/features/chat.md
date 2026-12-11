@@ -23,7 +23,6 @@ Preconditions:
 
 - Um bot aberto e `$CONTROL state` em `parado`.
 
-- **Resposta local.** Num bot sem Memória e sem regras pessoais, envie `$CONTROL send --no-wait 'Quanto é 15% de 340?'` e confira `$CONTROL wait '51' 10`. Confira o Turno completo em `$CONTROL db "select status, finalSpeech from turns order by seq desc limit 1"`. A fala começa com `instant:`. Peça uma explicação e confira se o modelo recebeu a conta.
 - **Menção.** Com Ana e outro bot, abra o outro. Use `$CONTROL browser fill '[aria-label="Mensagem"]' '@An'`, `$CONTROL browser press Tab`, `$CONTROL browser keyboard inserttext 'qual é a capital da Bolívia?'` e `$CONTROL browser press Enter`. Confira `$CONTROL wait 'Ana respondeu' 45`. Abra a linha pelo snapshot e confira a conversa. Repita interrompendo com Parar. Confira os dois cancelamentos em `$CONTROL db "select seq, kind from records order by seq desc limit 12"`.
 - **Prévia no ChatGPT.** Envie `$CONTROL send --no-wait 'Escreva uma crônica longa sobre a feira de domingo'`. Capture durante a escrita e ao terminar. Confira que o texto cresce em um balão e só o texto completo chega a `$CONTROL db "select text from speeches"`. Repita com `@Ana, ` no começo, clique em Parar durante a escrita e confira que a prévia desaparece e continua ausente ao reabrir.
 - **Enviar.** `$CONTROL send 'responda apenas com MIMO-CHAT-OK'`. O comando imprime `estado: parado` quando o turno termina. `$CONTROL wait 'MIMO-CHAT-OK' 30` confirma a resposta na árvore.

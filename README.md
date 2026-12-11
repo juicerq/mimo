@@ -23,7 +23,6 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 ## Destaques
 
 - **O propósito se escreve sozinho.** Mande a primeira mensagem para criar o Bot. Se deixar o nome em branco, ele se chama Mimo. Quando ele vê um padrão nos seus pedidos, escreve o Propósito, e você edita em Sobre o bot.
-- **Confira a hora, a data e contas simples na hora.** Pergunte “Que horas são?” ou “Quanto é 15% de 340?”. O mimo usa o relógio do computador e faz contas exatas localmente. Se o Bot tem Memória, há regras pessoais, você anexou algo ou quer uma explicação, o modelo responde.
 - **Leia enquanto o Bot escreve.** Quando o ChatGPT identifica a resposta final desde o começo, o texto aparece aos poucos. Se você parar no meio, o trecho incompleto desaparece. Em Breve, só o rosto e os três pontos aparecem enquanto você espera.
 - **A conversa nunca recomeça.** O Registro só cresce. Quando passa de 80% do modelo, a parte antiga vira um Resumo e continua pesquisável pelo Bot.
 - **O Registro é seu, não do modelo.** O mimo guarda a conversa e conta ela de novo para o modelo que você escolher, então dá para trocar do Claude para o ChatGPT no meio da conversa sem perder o fio.
@@ -50,7 +49,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 
 Para perguntar direto a outro Bot, digite `@` no começo da mensagem. Escolha o nome com as setas e aperte Tab ou Enter. Complete a pergunta, como em “@Nina, o que levo para repetir o jantar que a Bia adorou?”. A resposta chega na conversa aberta. O atalho vale para texto com uma única menção. Também aceita `@Nina: pedido` ou `@Nina pedido` quando o nome é inequívoco.
 
-Também dá para fazer o pedido sem indicar ninguém. Para ajudar o Bot a escolher quem consultar, o mimo pode incluir no pedido ao modelo os nomes e um trecho do Propósito de até oito outros Bots com respostas próprias. Quem recebe a pergunta pode conferir o que combinou com você na própria conversa. Se a resposta já resolve o pedido, o mimo entrega a mensagem direto. Quando há mais trabalho, o Bot pode combinar as informações ou continuar enquanto espera. Se você repetir a mesma pergunta e o histórico indicar com segurança quem respondeu, o mimo pode consultar aquele Bot direto. Ele responde de novo com o que sabe agora.
+Também dá para fazer o pedido sem indicar ninguém. Para ajudar o Bot a escolher quem consultar, o mimo pode incluir no pedido ao modelo os nomes e um trecho do Propósito de até oito outros Bots com respostas próprias. Quem recebe a pergunta pode conferir o que combinou com você na própria conversa. Se a resposta já resolve o pedido, o mimo entrega a mensagem direto. Quando há mais trabalho, o Bot pode combinar as informações ou continuar enquanto espera.
 
 A linha "Perguntou para" no meio da conversa abre a Conversa entre bots. Você lê e não escreve.
 
