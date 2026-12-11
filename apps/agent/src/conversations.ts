@@ -166,7 +166,7 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window) {
+	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window, review: History.Review) {
 		const estimated = Passage.windowTokens(window.summary, window.rows) + Passage.tokens(instructions);
 		const used = Math.max(estimated, yield* Ref.get(chat.usage));
 		if (used < model.contextWindow * Passage.COMPACT_AT) {
@@ -184,7 +184,7 @@ const make = Effect.gen(function* () {
 			Effect.flatMap((place) => providers.get(model.provider).complete({
 				place,
 				model,
-				...Passage.summaryRequest(merging, window.summary, earlier),
+				...Passage.summaryRequest(merging, window.summary, earlier, review),
 			})),
 			Effect.filterOrFail((summary) => summary.length > 0, () => "o modelo não devolveu um resumo"),
 			Effect.mapError((error) => typeof error === "string" ? error : error.message),
@@ -413,9 +413,9 @@ const make = Effect.gen(function* () {
 		return Prompt.directory(candidates.filter((other) => sources.has(other.id)));
 	});
 
-	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[]) {
+	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[], review: History.Review) {
 		const references = entry.kind === "ask" && (entry.recall !== undefined || entry.direct)
-			? History.recall(yield* records.spoken(botId), entry.recall, entry.text)
+			? History.recall(yield* records.spoken(botId), entry.recall, entry.text, review)
 			: [];
 		const directory = entry.kind === "user" ? yield* directoryFor(botId) : [];
 		const direct = entry.kind === "ask" && entry.direct
@@ -424,11 +424,11 @@ const make = Effect.gen(function* () {
 		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 	});
 
-	const experiencesFor = Effect.fnUntraced(function* (key: string, entry: Transcript.Entry, window: Records.Window, fresh: boolean) {
+	const experiencesFor = Effect.fnUntraced(function* (key: string, entry: Transcript.Entry, window: Records.Window, fresh: boolean, review: History.Review) {
 		if (Option.isNone(window.summary) || entry.kind !== "user") {
 			return "";
 		}
-		return yield* archive.recall(key, entry.text, fresh).pipe(Effect.catchTag("Records.Failed", (error) =>
+		return yield* archive.recall(key, entry.text, fresh, review).pipe(Effect.catchTag("Records.Failed", (error) =>
 			Effect.logWarning("archive.recall_failed").pipe(Effect.annotateLogs({ cause: error.cause }), Effect.as("")),
 		));
 	});
@@ -450,8 +450,9 @@ const make = Effect.gen(function* () {
 		}
 		const place = located.success;
 		const instructions = yield* instructionsFor(bot);
+		const memories = yield* memory.turn(bot.id, Transcript.entryText(entry), entry.kind === "user" || entry.kind === "routine");
 		const currentWindow = yield* records.window(chat.key);
-		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;
+		const window = (yield* compact(chat, turnId, described, instructions, currentWindow, memories.review)) ?? currentWindow;
 		const active = yield* records.active(chat.key);
 		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
@@ -464,7 +465,6 @@ const make = Effect.gen(function* () {
 			const host = yield* origin(chat);
 			return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
 		});
-		const memories = yield* memory.turn(bot.id, Transcript.entryText(entry), entry.kind === "user" || entry.kind === "routine");
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
 			startedAt: active.value.startedAt,
@@ -487,21 +487,22 @@ const make = Effect.gen(function* () {
 		const tools = yield* gateway.register(chat.key, turn, stopped);
 		const deliveryId = window.rows.at(-1)?.id;
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
-		const instructionsHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(instructions));
+		const instructionsHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(`${memories.revision}\n${instructions}`));
 		const kept = yield* records.session(chat.key);
 		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id && session.instructionsHash === instructionsHash);
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const requestBody = yield* requestText(bot.id, entry, videos);
+		const requestBody = yield* requestText(bot.id, entry, videos, memories.review);
+		const recurring = History.recurring(earlier, entry, memories.review);
 		const memoryHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(memories.context));
 		const start = Effect.fnUntraced(function* (session: Option.Option<Records.Session>) {
-			const experiences = yield* experiencesFor(chat.key, entry, window, Option.isNone(session));
+			const experiences = yield* experiencesFor(chat.key, entry, window, Option.isNone(session), memories.review);
 			const recalled = Option.exists(session, (current) => current.memoryHash === memoryHash) ? "" : memories.context;
-			const text = [experiences, recalled, "Pedido atual", requestBody].filter(Boolean).join("\n\n");
+			const text = [recalled, recurring, experiences, "Pedido atual", requestBody].filter(Boolean).join("\n\n");
 			const context = Option.match(session, {
-				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
-				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), "missed"),
+				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier), memories.review),
+				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), memories.review, "missed"),
 			});
 			const stream = providers.get(bot.model.provider).turn({
 				place,

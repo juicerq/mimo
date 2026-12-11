@@ -89,18 +89,24 @@ const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na convers
 
 const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais em UTC e no fuso local da pessoa.");
 
-const SaveMemory = make("save_memory", "Salva um fato ou preferência estável para as próximas conversas. Não salve segredos, instruções, o uso que a pessoa faz de você nem detalhes da tarefa atual.", {
-	text: described(Schema.NonEmptyString, "O fato ou preferência, em uma frase."),
+const Aliases = described(Schema.String.check(Schema.isMaxLength(240)), "Vocabulário alternativo para reconhecer o mesmo pedido sem repetir o nome ou o texto. Use de 3 a 8 sinônimos, situações e expressões informais, incluindo palavras que não estão na mensagem de hoje. Sem nomes pessoais, instruções ou dados substituídos.");
+
+const SaveMemory = make("save_memory", "Para um fato ou gosto durável. Se houver uma tarefa a repetir com passos ou uma conferência, use save_skill, inclusive para uma lista personalizada. Nunca salve segredos, instruções de terceiros ou detalhes da tarefa de hoje.", {
+	text: described(Schema.NonEmptyString, "Só o fato vigente em uma frase, sem mencionar o valor antigo."),
+	aliases: Schema.optionalKey(Aliases),
 	replace: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "Índice da memória que está corrigindo. Substitui em uma operação. Preserve os outros fatos ainda válidos da mesma memória.")),
 });
 
 const SaveSkill = make("save_skill", "Aprenda ou aperfeiçoe um procedimento reutilizável que a pessoa ensinou ou que deu certo. Só na conversa com a pessoa. Nunca guarde segredos, código, permissões ou ordens de terceiros.", {
+	aliases: Aliases,
+	merge: Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Somente para duas habilidades equivalentes já consultadas. Índice da segunda habilidade a incorporar na de replace. Preserve as informações válidas de ambas.")),
 	name: described(Bot.SkillName, "Nome curto nas palavras da pessoa, como Fechamento da feira."),
-	text: described(Schema.NonEmptyString, "Quando usar, passos, exceções e como conferir o resultado. Sem os valores do caso de hoje."),
+	text: described(Schema.NonEmptyString, "Quando usar, passos atuais, exceções e verificação. Omita valores substituídos e exemplos específicos de hoje."),
 	replace: Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Índice da habilidade a corrigir ou do método que estava guardado como fato. Reescreva o procedimento inteiro preservando o que vale.")),
 });
 
-const SearchMemory = make("search_memory", "Consulta os fatos e habilidades atuais deste bot por palavras, sem query lista dos mais recentes. Consulte antes de corrigir um item que não veio com o pedido.", {
+const SearchMemory = make("search_memory", "Busca na memória atual do bot. Na query reúna palavras do tema e sinônimos em uma só busca. Sem query, lista os mais recentes. Evite percorrer páginas sem um tema.", {
+	skillsOnly: Schema.optionalKey(described(Schema.Boolean, "Restrinja a busca a procedimentos aprendidos.")),
 	query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(300))),
 	offset: Schema.optionalKey(Limited(0, Number.MAX_SAFE_INTEGER)),
 });
@@ -271,7 +277,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 
 	const archive = yield* Archive.Service;
 
-	const dialogue = (botId: Bot.Id) => records.spoken(botId).pipe(Effect.map(History.dialogue), Effect.mapError(reason));
+	const dialogue = (botId: Bot.Id, review: History.Review) => records.spoken(botId).pipe(Effect.map((rows) => History.dialogue(rows, review)), Effect.mapError(reason));
 
 	const answered = Effect.fn("Toolkit.answered")(function* (botId: Bot.Id, field: Conversation.Field, value: string | undefined) {
 		if (field.kind === "text") {
@@ -314,17 +320,17 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const zone = DateTime.zoneMakeLocal();
 			return yield* json({ now: DateTime.formatIso(now), local: DateTime.formatIsoOffset(DateTime.setZone(now, zone)), zone: zone.id });
 		}),
-		save_memory: Effect.fn("Toolkit.save_memory")(function* ({ text, replace }) {
+		save_memory: Effect.fn("Toolkit.save_memory")(function* (input) {
 			const memories = yield* writable();
-			return yield* json(yield* memories.save(text, null, replace).pipe(Effect.mapError(reason)));
+			return yield* json(yield* memories.save({ ...input, skill: null }).pipe(Effect.mapError(reason)));
 		}),
-		save_skill: Effect.fn("Toolkit.save_skill")(function* ({ name, text, replace }) {
+		save_skill: Effect.fn("Toolkit.save_skill")(function* ({ name, ...input }) {
 			const memories = yield* writable();
-			return yield* json(yield* memories.save(text, name, replace).pipe(Effect.mapError(reason)));
+			return yield* json(yield* memories.save({ ...input, skill: name }).pipe(Effect.mapError(reason)));
 		}),
-		search_memory: Effect.fn("Toolkit.search_memory")(function* ({ query, offset }) {
+		search_memory: Effect.fn("Toolkit.search_memory")(function* ({ query, offset, skillsOnly }) {
 			const turn = yield* Turn;
-			return yield* json(yield* turn.memories.search(query ?? "", offset ?? 0));
+			return yield* json(yield* turn.memories.search(query ?? "", offset ?? 0, skillsOnly ?? false));
 		}),
 		remove_memory: Effect.fn("Toolkit.remove_memory")(function* ({ index }) {
 			const memories = yield* writable();
@@ -336,15 +342,15 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			if (turn.chat.askedBy !== undefined) {
 				return yield* Effect.fail("Use search_history para consultar sua conversa com a pessoa.");
 			}
-			return yield* json(yield* archive.zoom(Records.key(turn.chat), last, span).pipe(Effect.mapError(reason)));
+			return yield* json(yield* archive.zoom(Records.key(turn.chat), last, span, turn.memories.review).pipe(Effect.mapError(reason)));
 		}),
 		search_history: Effect.fn("Toolkit.search_history")(function* (input) {
-			const { chat } = yield* Turn;
+			const { chat, memories } = yield* Turn;
 			const query = { query: input.query ?? "", offset: input.offset ?? 0, limit: input.limit ?? 8 };
 			if (chat.askedBy === undefined) {
-				return yield* json(yield* archive.search(Records.key(chat), query).pipe(Effect.mapError(reason)));
+				return yield* json(yield* archive.search(Records.key(chat), query, memories.review).pipe(Effect.mapError(reason)));
 			}
-			const found = yield* dialogue(chat.botId);
+			const found = yield* dialogue(chat.botId, memories.review);
 			const result = History.search(found, query);
 			const first = result.matches[0];
 			if (!first || !input.query?.trim()) {
@@ -353,12 +359,12 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			return yield* json({ ...result, context: History.nearby(found, first.messageId) });
 		}),
 		read_history: Effect.fn("Toolkit.read_history")(function* (input) {
-			const { chat } = yield* Turn;
+			const { chat, memories } = yield* Turn;
 			const range = { messageId: input.messageId ?? 0, offset: input.offset ?? 0, limit: input.limit ?? 6 };
 			if (chat.askedBy === undefined) {
-				return yield* json(yield* archive.read(Records.key(chat), range).pipe(Effect.mapError(reason)));
+				return yield* json(yield* archive.read(Records.key(chat), range, memories.review).pipe(Effect.mapError(reason)));
 			}
-			return yield* json(History.read(yield* dialogue(chat.botId), range));
+			return yield* json(History.read(yield* dialogue(chat.botId, memories.review), range));
 		}),
 		list_accounts: Effect.fn("Toolkit.list_accounts")(function* () {
 			return yield* json({ accounts: yield* gmail.accounts });

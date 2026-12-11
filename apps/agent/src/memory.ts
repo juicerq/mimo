@@ -1,4 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,11 +9,17 @@ import * as Schema from "effect/Schema";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Stream from "effect/Stream";
+import * as Forgetting from "./forgetting.ts";
 import * as History from "./history.ts";
 
 const BUDGET = 4_000;
 const PAGE = 8;
 const RECENT = 4;
+const RECENT_SKILLS = 2;
+const decodeRevisions = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.Int })));
+const encodeSignatures = Schema.encodeEffect(Forgetting.Change.fields.signatures);
+const decodeChanges = Schema.decodeUnknownEffect(Schema.Array(Forgetting.Change));
+const decodeVersions = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ...Bot.Memory.fields, aliases: Schema.String })));
 const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(Bot.Memory));
 const CHANGED = "Essa memória mudou. Confira a versão atual antes de tentar de novo.";
 
@@ -49,10 +56,47 @@ function recalled(items: readonly Bot.Memory[], more: boolean): string {
 	].join("\n");
 }
 
+type Scope = "all" | "facts" | "skills";
+
+interface Save {
+	readonly text: string;
+	readonly skill: string | null;
+	readonly aliases?: string;
+	readonly replace?: number;
+	readonly merge?: number;
+}
+
+interface Edit {
+	readonly text: string;
+	readonly skill: string | null;
+	readonly aliases: string;
+	readonly previous: Bot.Memory | null;
+	readonly merge: Bot.Memory | null;
+	readonly action: "save" | "restore";
+}
+
+function similar(name: string, text: string, other: Bot.Memory): boolean {
+	if (!other.skill) {
+		return false;
+	}
+	const title = History.keywords(name);
+	const candidate = History.keywords(other.skill);
+	const overlap = title.filter((word) => candidate.includes(word)).length;
+	if (overlap && overlap === title.length && overlap === candidate.length) {
+		return true;
+	}
+	const terms = History.keywords(text);
+	const known = History.keywords(other.text);
+	const common = terms.filter((word) => known.includes(word)).length;
+	return common >= 5 && common >= Math.max(terms.length, known.length) * 0.8;
+}
+
 export interface Turn {
+	readonly revision: number;
+	readonly review: History.Review;
 	readonly context: string;
-	readonly search: (query: string, offset: number) => Effect.Effect<{ items: readonly Bot.Memory[]; next: number | null }>;
-	readonly save: (text: string, skill: string | null, replace?: number) => Effect.Effect<Bot.Memory, Refused>;
+	readonly search: (query: string, offset: number, onlySkills: boolean) => Effect.Effect<{ items: readonly Bot.Memory[]; next: number | null }>;
+	readonly save: (input: Save) => Effect.Effect<Bot.Memory, Refused>;
 	readonly remove: (index: number) => Effect.Effect<void, Refused>;
 }
 
@@ -72,81 +116,137 @@ const make = Effect.gen(function* () {
 	const recent = sql`ORDER BY m.changed DESC, m.position DESC`;
 	const termsOf = (text: string) => History.normalize(text).match(/[\p{L}\p{N}]+/gu)?.slice(0, 24) ?? [];
 
-	const find = Effect.fnUntraced(function* (botId: Bot.Id, skills: boolean, terms: readonly string[], offset: number, limit: number) {
-		const scope = skills ? sql`m.botId = ${botId}` : sql`m.botId = ${botId} AND m.skill IS NULL`;
+	const find = Effect.fnUntraced(function* (botId: Bot.Id, kind: Scope, terms: readonly string[], offset: number, limit: number) {
+		const filter = { all: sql``, facts: sql`AND m.skill IS NULL`, skills: sql`AND m.skill IS NOT NULL` };
+		const scope = sql`m.botId = ${botId} ${filter[kind]}`;
 		if (!terms.length) {
-			return yield* sql`SELECT ${fields} FROM memories m WHERE ${scope} ${recent} LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.flatMap(decodeEntries));
+			return yield* sql`SELECT ${fields} FROM current_memories m WHERE ${scope} ${recent} LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.flatMap(decodeEntries));
 		}
 		const match = terms.map((word) => `"${word}"*`).join(" OR ");
-		return yield* sql`SELECT ${fields} FROM memory_search JOIN memories m ON m.rowid = memory_search.rowid
+		return yield* sql`SELECT ${fields} FROM memory_search JOIN current_memories m ON m.rowid = memory_search.rowid
 			WHERE ${scope} AND memory_search MATCH ${match}
-			ORDER BY bm25(memory_search, 5, 1), m.changed DESC, m.position DESC LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.flatMap(decodeEntries));
+			ORDER BY bm25(memory_search, 5, 1, 3), m.changed DESC, m.position DESC LIMIT ${limit} OFFSET ${offset}`.pipe(Effect.flatMap(decodeEntries));
 	}, Effect.orDie);
 
-	const watch = (botId: Bot.Id, query: string, limit: number) => reactivity.stream(keys(botId), find(botId, true, termsOf(query), 0, limit));
+	const watch = (botId: Bot.Id, query: string, limit: number) => reactivity.stream(keys(botId), find(botId, "all", termsOf(query), 0, limit));
 
 	const checkCurrent = Effect.fnUntraced(function* (botId: Bot.Id, previous: Bot.Memory) {
-		const rows = yield* sql`SELECT ${fields} FROM memories m WHERE m.botId = ${botId} AND m.position = ${previous.index}`.pipe(Effect.flatMap(decodeEntries));
+		const rows = yield* sql`SELECT ${fields} FROM current_memories m WHERE m.botId = ${botId} AND m.position = ${previous.index}`.pipe(Effect.flatMap(decodeEntries));
 		const current = rows[0];
 		if (!current || current.text !== previous.text || current.skill !== previous.skill || current.version !== previous.version) {
 			return yield* new Refused({ reason: CHANGED });
 		}
 	});
 
-	const write = Effect.fn("Memory.write")(function* (botId: Bot.Id, text: string, skill: string | null, previous: Bot.Memory | null, action: "save" | "restore") {
-		const normalized = text.trim().replaceAll(/\s+/gu, " ");
-		if (!normalized || normalized.length > Bot.MEMORY_LIMIT) {
+	const retire = Effect.fnUntraced(function* (botId: Bot.Id, previous: Bot.Memory, replacement: string, changed: number) {
+		const signatures = yield* encodeSignatures(Forgetting.signatures(botId, previous, replacement));
+		yield* sql`INSERT INTO memory_changes ${sql.insert({ botId, changed, signatures })}`;
+	});
+
+	const checkEdit = Effect.fnUntraced(function* (botId: Bot.Id, { previous, merge, skill, text }: Edit) {
+		if (previous) {
+			yield* checkCurrent(botId, previous);
+		}
+		if (merge) {
+			if (!previous?.skill || !merge.skill || merge.index === previous.index || !skill) {
+				return yield* new Refused({ reason: "Para juntar duas habilidades, indique índices diferentes em replace e merge." });
+			}
+			yield* checkCurrent(botId, merge);
+		}
+		const excluded = [previous?.index, merge?.index];
+		const existing = yield* sql`SELECT ${fields} FROM current_memories m WHERE m.botId = ${botId} AND (m.text = ${text} OR m.skill = ${skill})`.pipe(Effect.flatMap(decodeEntries));
+		for (const item of existing) {
+			if (excluded.includes(item.index)) {
+				continue;
+			}
+			if (!previous && item.text === text && item.skill === skill) {
+				return item;
+			}
+			return yield* new Refused({ reason: `Já existe a memória ${item.index} com esse nome ou texto. Confira antes de substituir.` });
+		}
+	});
+
+	const create = Effect.fnUntraced(function* (botId: Bot.Id, { skill, text, aliases }: Edit, changed: number) {
+		if (skill) {
+			const candidates = yield* find(botId, "skills", History.keywords(`${skill} ${aliases} ${text}`), 0, PAGE);
+			const duplicate = candidates.find((item) => similar(skill, text, item));
+			if (duplicate) {
+				return yield* new Refused({ reason: `Confira a habilidade ${duplicate.index} “${duplicate.skill}” com search_memory. Se for o mesmo procedimento, use replace. Caso contrário, diferencie o nome e os passos.` });
+			}
+		}
+		const rows = yield* sql`INSERT INTO memories (botId, position, text, skill, aliases, changed)
+			SELECT ${botId}, coalesce(max(position), -1) + 1, ${text}, ${skill}, ${aliases}, ${changed} FROM memories WHERE botId = ${botId}
+			RETURNING position AS "index", text, skill, version`.pipe(Effect.flatMap(decodeEntries));
+		const saved = rows[0];
+		if (!saved) {
+			return yield* new Refused({ reason: "Não consegui guardar essa memória." });
+		}
+		return saved;
+	});
+
+	const revise = Effect.fnUntraced(function* (botId: Bot.Id, previous: Bot.Memory, { skill, text, aliases, action, merge }: Edit, changed: number) {
+		const position = previous.index;
+		if (action === "save" && !merge && previous.text === text && previous.skill === skill) {
+			if (aliases) {
+				yield* sql`UPDATE memories SET aliases = ${aliases} WHERE botId = ${botId} AND position = ${position}`;
+			}
+			return previous;
+		}
+		yield* retire(botId, previous, text, changed);
+		let version = previous.version;
+		if (action === "restore") {
+			version -= 1;
+		} else if (skill !== null) {
+			yield* sql`INSERT INTO skill_versions (botId, position, version, skill, text, aliases)
+				SELECT botId, position, version, skill, text, aliases FROM memories WHERE botId = ${botId} AND position = ${position}`;
+			if (merge) {
+				yield* retire(botId, merge, text, changed);
+				yield* sql`INSERT INTO skill_merges ${sql.insert({ botId, position, version })}`;
+				yield* sql`UPDATE memories SET merged = (SELECT id FROM skill_merges WHERE botId = ${botId} AND position = ${position} AND version = ${version})
+					WHERE botId = ${botId} AND position = ${merge.index}`;
+			}
+			version += 1;
+		}
+		yield* sql`UPDATE memories SET text = ${text}, skill = ${skill}, aliases = ${aliases}, version = ${version}, changed = ${changed}
+			WHERE botId = ${botId} AND position = ${position}`;
+		if (action === "restore") {
+			const merged = sql`SELECT id FROM skill_merges WHERE botId = ${botId} AND position = ${position} AND version = ${version}`;
+			const conflict = yield* sql`SELECT 1 FROM memories m JOIN current_memories c ON c.botId = m.botId AND (m.skill = c.skill OR m.text = c.text)
+				WHERE m.merged IN (${merged}) LIMIT 1`;
+			if (conflict.length) {
+				return yield* new Refused({ reason: "Outra memória já ocupa o nome ou texto da habilidade anterior." });
+			}
+			yield* sql`UPDATE memories SET merged = NULL, changed = ${changed} WHERE merged IN (${merged})`;
+			yield* sql`DELETE FROM skill_versions WHERE botId = ${botId} AND position = ${position} AND version = ${version}`;
+		}
+		return { index: position, text, skill, version };
+	});
+
+	const write = Effect.fn("Memory.write")(function* (botId: Bot.Id, input: Edit) {
+		const text = input.text.trim().replaceAll(/\s+/gu, " ");
+		if (!text || text.length > Bot.MEMORY_LIMIT) {
 			return yield* new Refused({ reason: `Escreva uma memória de 1 a ${Bot.MEMORY_LIMIT} caracteres.` });
 		}
+		const edit = { ...input, text };
 		const changed = yield* Clock.currentTimeMillis;
 		return yield* reactivity.mutation(keys(botId), sql.withTransaction(Effect.gen(function* () {
-			const existing = yield* sql`SELECT ${fields} FROM memories m WHERE m.botId = ${botId} AND (m.text = ${normalized} OR m.skill = ${skill})`.pipe(Effect.flatMap(decodeEntries));
-			if (previous) {
-				yield* checkCurrent(botId, previous);
+			const existing = yield* checkEdit(botId, edit);
+			if (existing) {
+				return existing;
 			}
-			for (const item of existing) {
-				if (item.index === previous?.index) {
-					continue;
-				}
-				if (!previous && item.text === normalized && item.skill === skill) {
-					return item;
-				}
-				return yield* new Refused({ reason: `Já existe a memória ${item.index} com esse nome ou texto. Confira antes de substituir.` });
+			if (!edit.previous) {
+				return yield* create(botId, edit, changed);
 			}
-			if (!previous) {
-				const rows = yield* sql`INSERT INTO memories (botId, position, text, skill, changed)
-					SELECT ${botId}, coalesce(max(position), -1) + 1, ${normalized}, ${skill}, ${changed} FROM memories WHERE botId = ${botId}
-					RETURNING position AS "index", text, skill, version`.pipe(Effect.flatMap(decodeEntries));
-				const saved = rows[0];
-				if (!saved) {
-					return yield* new Refused({ reason: "Não consegui guardar essa memória." });
-				}
-				return saved;
-			}
-			if (previous.text === normalized && previous.skill === skill) {
-				return previous;
-			}
-			const position = previous.index;
-			let version = previous.version;
-			if (action === "restore") {
-				version -= 1;
-				yield* sql`DELETE FROM skill_versions WHERE botId = ${botId} AND position = ${position} AND version = ${version}`;
-			} else if (skill !== null) {
-				yield* sql`INSERT INTO skill_versions ${sql.insert({ botId, position, version, skill: previous.skill, text: previous.text })}`;
-				version += 1;
-			}
-			yield* sql`UPDATE memories SET text = ${normalized}, skill = ${skill}, version = ${version}, changed = ${changed}
-				WHERE botId = ${botId} AND position = ${position}`;
-			return { index: position, text: normalized, skill, version };
+			return yield* revise(botId, edit.previous, edit, changed);
 		}))).pipe(Effect.catchTags({ SqlError: Effect.die, SchemaError: Effect.die }));
 	});
 
 	const remove = Effect.fn("Memory.remove")(function* (botId: Bot.Id, previous: Bot.Memory) {
-		const removed = yield* reactivity.mutation(keys(botId), sql`DELETE FROM memories WHERE botId = ${botId} AND position = ${previous.index}
-			AND text = ${previous.text} AND skill IS ${previous.skill} AND version = ${previous.version} RETURNING position`).pipe(Effect.orDie);
-		if (!removed.length) {
-			return yield* new Refused({ reason: CHANGED });
-		}
+		yield* reactivity.mutation(keys(botId), sql.withTransaction(Effect.gen(function* () {
+			yield* checkCurrent(botId, previous);
+			yield* retire(botId, previous, "", yield* Clock.currentTimeMillis);
+			yield* sql`DELETE FROM memories WHERE botId = ${botId} AND position = ${previous.index}`;
+		}))).pipe(Effect.catchTags({ SqlError: Effect.die, SchemaError: Effect.die }));
 	});
 
 	const change = Effect.fn("Memory.change")(function* (botId: Bot.Id, input: typeof Bot.MemoryChange.Type) {
@@ -154,27 +254,46 @@ const make = Effect.gen(function* () {
 		switch (input.kind) {
 			case "remove":
 				return yield* remove(botId, input.previous);
-			case "save":
-				yield* write(botId, input.text, previous?.skill ?? null, previous, "save");
+			case "save": {
+				const skill = previous?.skill ?? null;
+				const current = previous && skill ? yield* sql`SELECT ${fields}, m.aliases FROM current_memories m
+					WHERE m.botId = ${botId} AND m.position = ${previous.index}`.pipe(Effect.flatMap(decodeVersions), Effect.orDie) : [];
+				const aliases = current[0] ? Forgetting.aliases(current[0].text, input.text, current[0].aliases) : "";
+				yield* write(botId, { text: input.text, skill, previous, action: "save", aliases, merge: null });
 				return;
+			}
 			case "restore": {
-				const rows = yield* sql`SELECT position AS "index", text, skill, version FROM skill_versions
-					WHERE botId = ${botId} AND position = ${input.previous.index} AND version = ${input.previous.version - 1}`.pipe(Effect.flatMap(decodeEntries), Effect.orDie);
+				const rows = yield* sql`SELECT position AS "index", text, skill, version, aliases FROM skill_versions
+					WHERE botId = ${botId} AND position = ${input.previous.index} AND version = ${input.previous.version - 1}`.pipe(Effect.flatMap(decodeVersions), Effect.orDie);
 				const prior = rows[0];
 				if (!prior) {
 					return yield* new Refused({ reason: CHANGED });
 				}
-				yield* write(botId, prior.text, prior.skill, input.previous, "restore");
+				yield* write(botId, { ...prior, previous: input.previous, action: "restore", merge: null });
 			}
 		}
 	});
 
+	const reviews = yield* Cache.make({
+		capacity: 8,
+		timeToLive: "5 minutes",
+		lookup: Effect.fnUntraced(function* ({ botId, revision }: { readonly botId: Bot.Id; readonly revision: number }) {
+			const changes = yield* sql`SELECT id, changed, signatures FROM memory_changes
+				WHERE botId = ${botId} AND id <= ${revision}`.pipe(Effect.flatMap(decodeChanges), Effect.orDie);
+			return Forgetting.review(botId, changes);
+		}),
+	});
+
 	const turn = Effect.fn("Memory.turn")(function* (botId: Bot.Id, query: string, skills: boolean) {
+		const [latestChange] = yield* sql`SELECT id FROM memory_changes WHERE botId = ${botId} ORDER BY id DESC LIMIT 1`.pipe(Effect.flatMap(decodeRevisions), Effect.orDie);
+		const revision = latestChange?.id ?? 0;
+		const scope = skills ? "all" : "facts";
 		const terms = History.keywords(query);
-		const matches = terms.length ? yield* find(botId, skills, terms, 0, PAGE) : [];
-		const latest = yield* find(botId, false, [], 0, RECENT);
-		const items = selected([...matches, ...latest]);
-		const more = (yield* find(botId, skills, [], items.length, 1)).length > 0;
+		const matches = terms.length ? yield* find(botId, scope, terms, 0, PAGE) : [];
+		const latest = yield* find(botId, "facts", [], 0, RECENT);
+		const methods = skills ? yield* find(botId, "skills", [], 0, RECENT_SKILLS) : [];
+		const items = selected([...matches, ...latest, ...methods]);
+		const more = (yield* find(botId, scope, [], items.length, 1)).length > 0;
 		const seen = yield* Ref.make(new Map(items.map((item) => [item.index, item])));
 		const remember = (entries: readonly Bot.Memory[]) => Ref.update(seen, (known) => {
 			const next = new Map(known);
@@ -191,20 +310,27 @@ const make = Effect.gen(function* () {
 			return item;
 		});
 		return {
+			revision,
+			review: yield* Cache.get(reviews, { botId, revision }),
 			context: recalled(items, more),
-			search: Effect.fn("Memory.search")(function* (text: string, offset: number) {
+			search: Effect.fn("Memory.search")(function* (text: string, offset: number, onlySkills: boolean) {
+				if (onlySkills && !skills) {
+					return { items: [], next: null };
+				}
 				const words = termsOf(text);
-				const found = yield* find(botId, skills, words, offset, PAGE + 1);
+				const found = yield* find(botId, onlySkills ? "skills" : scope, words, offset, PAGE + 1);
 				const page = found.slice(0, PAGE);
 				yield* remember(page);
 				return { items: page, next: found.length > PAGE ? offset + PAGE : null };
 			}),
-			save: Effect.fn("Memory.save")(function* (text: string, skill: string | null, replace?: number) {
+			save: Effect.fn("Memory.save")(function* ({ text, skill, replace, aliases, merge }: Save) {
 				const previous = replace === undefined ? null : yield* get(replace);
 				if (previous?.skill && skill === null) {
 					return yield* new Refused({ reason: "Para corrigir uma habilidade, use save_skill com replace." });
 				}
-				const saved = yield* write(botId, text, skill, previous, "save");
+				const combined = merge === undefined ? null : yield* get(merge);
+				const cues = Forgetting.aliases(previous?.text ?? "", text, aliases ?? "");
+				const saved = yield* write(botId, { text, skill, previous, aliases: cues, merge: combined, action: "save" });
 				yield* remember([saved]);
 				return saved;
 			}),

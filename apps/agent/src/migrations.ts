@@ -429,6 +429,52 @@ const archive = Effect.gen(function* () {
 	)`;
 });
 
+const recall = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE memory_changes (
+		id integer PRIMARY KEY,
+		botId text NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		changed integer NOT NULL,
+		signatures text NOT NULL
+	)`;
+	yield* sql`CREATE INDEX changes_by_bot ON memory_changes (botId, id)`;
+	yield* sql`CREATE TABLE skill_merges (
+		id integer PRIMARY KEY,
+		botId text NOT NULL,
+		position integer NOT NULL,
+		version integer NOT NULL,
+		UNIQUE(botId, position, version),
+		FOREIGN KEY (botId, position, version) REFERENCES skill_versions(botId, position, version) ON DELETE CASCADE
+	)`;
+	yield* sql`ALTER TABLE memories ADD merged integer REFERENCES skill_merges(id) ON DELETE CASCADE`;
+	yield* sql`ALTER TABLE memories ADD aliases text NOT NULL DEFAULT ''`;
+	yield* sql`ALTER TABLE skill_versions ADD aliases text NOT NULL DEFAULT ''`;
+	yield* sql`ALTER TABLE archive_entries ADD at integer NOT NULL DEFAULT 0`;
+	yield* sql`CREATE INDEX merged_skills ON memories (merged) WHERE merged IS NOT NULL`;
+	yield* sql`CREATE INDEX recent_skills ON memories (botId, changed, position) WHERE skill IS NOT NULL AND merged IS NULL`;
+	yield* sql`DROP INDEX skill_name`;
+	yield* sql`DROP INDEX memory_text`;
+	yield* sql`CREATE UNIQUE INDEX skill_name ON memories (botId, skill) WHERE merged IS NULL`;
+	yield* sql`CREATE UNIQUE INDEX memory_text ON memories (botId, text) WHERE merged IS NULL`;
+	yield* sql`DROP TRIGGER memory_insert`;
+	yield* sql`DROP TRIGGER memory_update`;
+	yield* sql`DROP TRIGGER memory_delete`;
+	yield* sql`DROP TABLE memory_search`;
+	yield* sql`CREATE VIEW current_memories AS SELECT rowid, * FROM memories WHERE merged IS NULL`;
+	yield* sql`CREATE VIRTUAL TABLE memory_search USING fts5(skill, text, aliases, content='current_memories', tokenize='unicode61 remove_diacritics 2')`;
+	yield* sql`INSERT INTO memory_search(memory_search) VALUES('rebuild')`;
+	yield* sql`CREATE TRIGGER memory_insert AFTER INSERT ON memories WHEN new.merged IS NULL BEGIN
+		INSERT INTO memory_search(rowid, skill, text, aliases) VALUES(new.rowid, new.skill, new.text, new.aliases);
+	END`;
+	yield* sql`CREATE TRIGGER memory_delete AFTER DELETE ON memories WHEN old.merged IS NULL BEGIN
+		INSERT INTO memory_search(memory_search, rowid, skill, text, aliases) VALUES('delete', old.rowid, old.skill, old.text, old.aliases);
+	END`;
+	yield* sql`CREATE TRIGGER memory_update AFTER UPDATE ON memories BEGIN
+		INSERT INTO memory_search(memory_search, rowid, skill, text, aliases) SELECT 'delete', old.rowid, old.skill, old.text, old.aliases WHERE old.merged IS NULL;
+		INSERT INTO memory_search(rowid, skill, text, aliases) SELECT new.rowid, new.skill, new.text, new.aliases WHERE new.merged IS NULL;
+	END`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -446,4 +492,5 @@ export const all = {
 	"14_browser_sites": browserSites,
 	"15_learning": learning,
 	"16_archive": archive,
+	"17_recall": recall,
 };

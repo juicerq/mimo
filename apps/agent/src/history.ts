@@ -7,13 +7,17 @@ const RESPONSE_CHARACTERS = 12_000;
 const SNIPPET_CHARACTERS = 600;
 const SNIPPET_LEAD = 120;
 
+export type Review = (text: string, at?: number) => string;
+
 export const Message = Schema.Struct({
+	at: Schema.optionalKey(Schema.Int),
 	messageId: Schema.Int,
 	kind: Schema.Literals(["user", "assistant", "tool_call", "tool_result"]),
 	text: Schema.String,
 });
 export type Message = typeof Message.Type;
 
+const Completed = Schema.Struct({ done: Schema.Literal(true) });
 const Speech = Schema.Struct({ text: Schema.String });
 
 function project(item: Transcript.Item): readonly (Omit<Message, "messageId"> & { readonly spoken?: boolean })[] {
@@ -36,15 +40,15 @@ function project(item: Transcript.Item): readonly (Omit<Message, "messageId"> & 
 }
 
 export function messages(archive: readonly Transcript.Item[]) {
-	return archive.flatMap(project).map((message, messageId) => ({ ...message, messageId }));
+	return archive.flatMap((item) => project(item).map((message) => ({ ...message, at: item.at }))).map((message, messageId) => ({ ...message, messageId }));
 }
 
-export function dialogue(newestFirst: readonly Search.Spoken[]): readonly Message[] {
-	return newestFirst.toReversed().flatMap(({ event }, messageId): readonly Message[] => {
+export function dialogue(newestFirst: readonly Search.Spoken[], review: Review): readonly Message[] {
+	return newestFirst.toReversed().flatMap(({ event, at }, messageId): readonly Message[] => {
 		if (event.type !== "user" && event.type !== "reply") {
 			return [];
 		}
-		return [{ messageId, kind: event.type === "user" ? "user" : "assistant", text: event.text }];
+		return [{ messageId, kind: event.type === "user" ? "user" : "assistant", text: review(event.text, at) }];
 	});
 }
 
@@ -56,14 +60,16 @@ export interface Query {
 	readonly limit: number;
 }
 
-export function snippet(message: Message, terms: readonly string[]) {
-	const text = normalize(message.text);
+export function snippet(message: Message, terms: readonly string[], review?: Review) {
+	const source = review ? review(message.text, message.at) : message.text;
+	const text = normalize(source);
 	const first = terms.find((term) => text.includes(term));
 	const start = Math.max(0, (first === undefined ? 0 : text.indexOf(first)) - SNIPPET_LEAD);
-	return { messageId: message.messageId, kind: message.kind, snippet: message.text.slice(start, start + SNIPPET_CHARACTERS) };
+	const excerpt = first === undefined && terms.length ? "" : source.slice(start, start + SNIPPET_CHARACTERS);
+	return { messageId: message.messageId, kind: message.kind, snippet: excerpt };
 }
 
-export function search(history: readonly Message[], input: Query) {
+export function search(history: readonly Message[], input: Query, review?: Review) {
 	const terms = normalize(input.query).split(/\s+/u).filter(Boolean);
 	const matches: ReturnType<typeof snippet>[] = [];
 	let total = 0;
@@ -75,12 +81,13 @@ export function search(history: readonly Message[], input: Query) {
 		if (terms.length === 0 && message.kind !== "user") {
 			continue;
 		}
-		const text = normalize(message.text);
-		if (!terms.every((term) => text.includes(term))) {
+		const source = review ? review(message.text, message.at) : message.text;
+		const text = normalize(source);
+		if (!text || !terms.every((term) => text.includes(term))) {
 			continue;
 		}
 		if (total >= input.offset && matches.length < input.limit) {
-			matches.push(snippet(message, terms));
+			matches.push(snippet({ ...message, text: source }, terms));
 		}
 		total += 1;
 	}
@@ -100,8 +107,43 @@ const words = (text: string) => new Set(normalize(text).match(/[\p{L}\p{N}]{3,}/
 
 const COMMON = new Set("agora ainda ajudar algum alguma ali antes apenas aquela aquele aqui assim ate cada coisa com como consegue consigo das depois dos ela ele era essa esse esta este faz fazer foi gostaria hoje isso lembra mais mesmo meu meus minha minhas nao nome nos onde para pela pelo pode poderia por pra precisa quais qual quando que quem quero sem ser seu sim sobre sua tem uma vamos voce".split(" "));
 
-export function keywords(text: string): readonly string[] {
-	return [...words(text)].filter((word) => !COMMON.has(word)).slice(0, 24);
+export function keywords(text: string, limit = 24): readonly string[] {
+	return [...words(text)].filter((word) => !COMMON.has(word)).slice(0, limit);
+}
+
+export function recurring(rows: readonly Transcript.Row[], request: Transcript.Entry, review: Review): string {
+	if (request.kind !== "user") {
+		return "";
+	}
+	const topics = (text: string) => keywords(text).filter((word) => word.length > 3 && /\p{L}/u.test(word));
+	const terms = new Set(topics(request.text));
+	if (terms.size < 2) {
+		return "";
+	}
+	let answered = false;
+	let count = 0;
+	for (const { item } of rows.slice(-200).reverse()) {
+		if (item.kind === "assistant" && item.calls.some((call) => call.id.startsWith(Facts.SPEECH_PREFIX) && Schema.is(Completed)(call.input))) {
+			answered = true;
+		}
+		if (item.kind !== "entry") {
+			continue;
+		}
+		const entry = Transcript.entryOf(item.text);
+		if (answered && entry.kind === "user") {
+			const previous = topics(review(entry.text, item.at));
+			const common = previous.filter((word) => terms.has(word)).length;
+			if (common >= 2 && common * 2 >= Math.min(previous.length, terms.size)) {
+				count += 1;
+			}
+		}
+		answered = false;
+	}
+	if (!count) {
+		return "";
+	}
+	const cases = count === 1 ? "um pedido anterior" : `${count} pedidos anteriores`;
+	return `Já respondeu a ${cases} sobre um tema parecido. Confira se o método se repete antes de salvar ou aperfeiçoar uma habilidade. Só coincidir o assunto não basta.`;
 }
 
 const score = (text: string, terms: ReadonlySet<string>) => [...words(text)].filter((word) => terms.has(word)).length;
@@ -138,8 +180,8 @@ function excerpts(history: readonly Message[], query: string | undefined, questi
 	return [...selected.values()].sort((a, b) => a.messageId - b.messageId);
 }
 
-export function recall(newestFirst: readonly Search.Spoken[], query: string | undefined, question: string): readonly string[] {
-	const messages = excerpts(dialogue(newestFirst), query, question);
+export function recall(newestFirst: readonly Search.Spoken[], query: string | undefined, question: string, review: Review): readonly string[] {
+	const messages = excerpts(dialogue(newestFirst, review), query, question);
 	if (messages.length === 0) {
 		return [];
 	}
@@ -152,19 +194,20 @@ export interface Range {
 	readonly limit: number;
 }
 
-export function read(history: readonly Message[], input: Range) {
-	return page(history.slice(input.messageId, input.messageId + input.limit), input, history.length);
+export function read(history: readonly Message[], input: Range, review?: Review) {
+	return page(history.slice(input.messageId, input.messageId + input.limit), input, history.length, review);
 }
 
-export function page(messages: readonly Message[], input: Range, totalMessages: number) {
+export function page(messages: readonly Message[], input: Range, totalMessages: number, review?: Review) {
 	const found: Message[] = [];
 	let remaining = RESPONSE_CHARACTERS;
 	for (const message of messages) {
 		const offset = message.messageId === input.messageId ? input.offset : 0;
-		const text = message.text.slice(offset, offset + remaining);
-		found.push({ ...message, text });
+		const source = review ? review(message.text, message.at) : message.text;
+		const text = source.slice(offset, offset + remaining);
+		found.push({ messageId: message.messageId, kind: message.kind, text });
 		remaining -= text.length;
-		if (offset + text.length < message.text.length) {
+		if (offset + text.length < source.length) {
 			return { messages: found, next: { messageId: message.messageId, offset: offset + text.length }, totalMessages };
 		}
 	}
