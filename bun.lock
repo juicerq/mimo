@@ -39,7 +39,7 @@
         "effect": "4.2.1",
         "highlight.js": "11.12.0",
         "lowlight": "3.3.0",
-        "miautar": "0.2.0",
+        "miautar": "0.2.1",
       },
       "devDependencies": {
         "@tailwindcss/vite": "4.3.3",
@@ -68,9 +68,6 @@
         "effect": "4.2.1",
       },
     },
-  },
-  "patchedDependencies": {
-    "miautar@0.2.0": "patches/miautar@0.2.0.patch",
   },
   "packages": {
     "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.341", "", { "optionalDependencies": { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.341", "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.341", "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.341", "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.341", "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.341", "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.341", "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.341", "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.341" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "sha512-9GtZkaI4F8a9l9PwbpVuVge9APCz60EfLYSHCeVH8QaBq9WYtvPlLRasBFqTrD7MetGCnQQgf0uuHCaFA0n4nA=="],
@@ -721,7 +718,7 @@
 
     "merge-descriptors": ["merge-descriptors@2.0.0", "", {}, "sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g=="],
 
-    "miautar": ["miautar@0.2.0", "", { "peerDependencies": { "effect": "^4.2.1" }, "optionalPeers": ["effect"] }, "sha512-HP5WUndxXC2tWxn57WFKZ8pV8f5ZSlaNG1FPPCLNCFtdNOG6bEyfGqOnw7xU5q3Ew546j3E/MWwWpzd0ZdzqyQ=="],
+    "miautar": ["miautar@0.2.1", "", { "peerDependencies": { "effect": "^4.2.1" }, "optionalPeers": ["effect"] }, "sha512-h1z5xI9PERJvc6UpdPQz8GRDg/7lapWJk/NN7MQX2TydUgOs7w6vWT/17TfgtpjKaxWcDlo2RvMOk4f4ztenJw=="],
 
     "mime-db": ["mime-db@1.54.0", "", {}, "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ=="],
 

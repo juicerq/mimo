@@ -23,8 +23,5 @@
 		"@types/bun": "1.4.0",
 		"@types/node": "26.4.0",
 		"typescript": "7.0.2"
-	},
-	"patchedDependencies": {
-		"miautar@0.2.0": "patches/miautar@0.2.0.patch"
 	}
 }
