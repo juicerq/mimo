@@ -46,7 +46,7 @@ const SHORTCUT = /Mac/u.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
 
 const TRIGGER =
 	"no-drag flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-input/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
-const BACKDROP = "fixed inset-0 isolate z-50 dialog-backdrop";
+const BACKDROP = "fixed inset-0 isolate z-50 no-drag dialog-backdrop";
 const POPUP =
 	"fixed top-[12vh] left-1/2 z-50 flex max-h-[min(36rem,76vh)] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover text-sm text-popover-foreground shadow-2xl/40 transition duration-150 ease-out outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0";
 const KBD = "rounded-md border bg-muted px-1.5 py-px text-[0.6875rem] leading-4 font-medium text-muted-foreground";
@@ -253,7 +253,7 @@ export const SearchDialog = Html.component({
 							h.kbd.class(KBD).children(SHORTCUT),
 						),
 					dialog.portal(h.div)?.children(
-						dialog.backdrop(h.div.class(BACKDROP)),
+						dialog.backdrop(h.div.class(BACKDROP).on("click", SearchMessage.RequestedCloseSearch())),
 						dialog.popup(h.div.class(POPUP)).children(
 							dialog.title(h.h2.class("sr-only")).children("Buscar bots e mensagens"),
 							h.form.class("flex shrink-0 items-center gap-3 border-b px-4").on("submit", SearchMessage.SubmittedSearch()).children(
