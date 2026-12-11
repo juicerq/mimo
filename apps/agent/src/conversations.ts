@@ -444,13 +444,13 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
 		}
-		const request = (toolName: string, input: unknown) => Effect.gen(function* () {
+		const request = (toolName: string, input: unknown, message?: string) => Effect.gen(function* () {
 			const running = yield* records.active(chat.key).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
 			if (!Option.exists(running, (current) => current.id === turnId && current.status === "running")) {
 				return { approved: false, answers: {} } satisfies Approvals.Answer;
 			}
 			const host = yield* origin(chat);
-			return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
+			return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input, ...message !== undefined && { message } });
 		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
@@ -468,7 +468,7 @@ const make = Effect.gen(function* () {
 				);
 			}),
 			ask: (input) => ask(chat, input),
-			approve: (toolName, input) => request(toolName, input).pipe(Effect.map((answer) => answer.approved)),
+			approve: (toolName, input, message) => request(toolName, input, message).pipe(Effect.map((answer) => answer.approved)),
 			inquire: (form) => request("ask_user", form),
 		};
 		const tools = yield* gateway.register(chat.key, turn, stopped);

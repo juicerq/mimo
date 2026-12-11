@@ -142,15 +142,19 @@ const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
 
 const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
-const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literals(["login", "signup"]) }));
+const decodeConnect = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.NonEmptyString }));
+const connectMessage = (input: unknown) => Option.match(decodeConnect(input), { onNone: () => "Conexão com o Gmail", onSome: ({ message }) => message });
+
+const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literals(["login", "signup"]), reason: Schema.optionalKey(Schema.NonEmptyString) }));
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
 
 const handoffReason = (row: Feed.Row): string | null => {
 	if (row.kind !== "tool" || row.name !== BROWSE) {
 		return null;
 	}
-	if (row.result === null && Option.isSome(decodeLogin(row.input))) {
-		return "Confira o login neste site.";
+	const login = decodeLogin(row.input);
+	if (row.result === null && Option.isSome(login)) {
+		return login.value.reason ?? "Acesso ao site";
 	}
 	return Option.match(decodeHandoff(row.input), { onNone: () => null, onSome: ({ reason }) => reason });
 };
@@ -511,7 +515,7 @@ const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Pla
 		return lane(h, bubble, Approval(h, { key: row.approval.id, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } })).key(key);
 	}
 	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
-		return lane(h, bubble, Connect(h, { key: `connect:${key}`, props: { result: row.result } })).key(key);
+		return lane(h, bubble, Connect(h, { key: `connect:${key}`, props: { result: row.result, message: connectMessage(row.input) } })).key(key);
 	}
 	const reason = handoffReason(row);
 	if (reason !== null && row.kind === "tool") {

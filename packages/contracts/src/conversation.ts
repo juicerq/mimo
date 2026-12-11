@@ -15,6 +15,7 @@ export const Approval = Schema.Struct({
 	id: Schema.String,
 	bot: Schema.String,
 	toolName: Schema.String,
+	message: Schema.optionalKey(Schema.NonEmptyString),
 	input: Schema.Unknown,
 });
 export type Approval = typeof Approval.Type;

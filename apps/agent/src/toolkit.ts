@@ -48,7 +48,7 @@ export class Turn extends Context.Service<Turn, {
 	readonly memories: readonly Bot.Memory[];
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
-	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
+	readonly approve: (toolName: string, input: unknown, message: string) => Effect.Effect<boolean>;
 	readonly inquire: (form: Conversation.Form) => Effect.Effect<Inquiry>;
 }>()("Toolkit.Turn") {}
 
@@ -112,7 +112,9 @@ const ReadHistory = make("read_history", "Lê as mensagens originais da mesma co
 
 const ListAccounts = makeEmpty("list_accounts", "Lista os endereços das contas de Gmail conectadas.");
 
-const ConnectGmail = makeEmpty("connect_gmail", "Pede à pessoa para conectar uma conta do Gmail e espera a resposta dela. Use quando não houver conta conectada ou a autorização tiver expirado. Ela pode recusar.");
+const RequestMessage = described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Mensagem do cartão para a pessoa, no tom da conversa. Peça autorização e explique em uma ou duas frases o que pretende fazer e por quê. Não inclua segredos. Não faz parte do e-mail.");
+
+const ConnectGmail = make("connect_gmail", "Pede à pessoa para conectar uma conta do Gmail e espera a resposta dela. Use quando não houver conta conectada ou a autorização tiver expirado. Ela pode recusar.", { message: RequestMessage });
 
 const DisconnectGmail = make("disconnect_gmail", "Desconecta uma conta do Gmail: apaga a conta guardada e revoga o acesso no Google.", {
 	account: Account,
@@ -138,6 +140,7 @@ const CreateDraft = make("create_draft", "Cria um rascunho no Gmail sem enviar n
 });
 
 const SendEmail = make("send_email", "Envia um e-mail. Com threadId, a mensagem entra naquela thread como resposta. A pessoa confirma o envio antes de sair, e a ação fica registrada.", {
+	message: RequestMessage,
 	account: Account,
 	threadId: Schema.optionalKey(ThreadId),
 	to: described(Schema.NonEmptyString, "Destinatários separados por vírgula."),
@@ -354,9 +357,9 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		send_email: Effect.fn("Toolkit.send_email")(function* (input) {
 			const turn = yield* Turn;
-			const { account: query, ...letter } = input;
+			const { account: query, message, ...letter } = input;
 			const email = yield* account(query);
-			if (!(yield* turn.approve("send_email", input))) {
+			if (!(yield* turn.approve("send_email", { account: email, ...letter }, message))) {
 				return yield* Effect.fail("A pessoa não aprovou este envio, ou o turno foi interrompido.");
 			}
 			const action: Actions.Action = { kind: "send_email", botId: turn.chat.botId, account: email, summary: `para ${letter.to}: ${letter.subject}` };
