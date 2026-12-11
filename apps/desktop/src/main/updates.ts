@@ -119,7 +119,7 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		if (head === target || (yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
 			return "latest" as const;
 		}
-		yield* fs.remove(next, { recursive: true, force: true });
+		yield* run(root, "rm", ["-rf", "--", next]);
 		yield* fs.makeDirectory(next, { recursive: true });
 		yield* git(next, "init", "--quiet");
 		yield* git(next, "fetch", "--quiet", root, `refs/remotes/${UPSTREAM}`);
