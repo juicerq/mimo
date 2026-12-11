@@ -58,6 +58,12 @@ function fail(reason: string, details: readonly string[] = []): never {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const within = <T>(work: Promise<T>, ms: number, message: string) =>
+	new Promise<T>((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error(message)), ms);
+		void work.then(resolve, reject).finally(() => clearTimeout(timer));
+	});
+
 const freePort = () => {
 	const server = Bun.serve({ port: 0, fetch: () => new Response() });
 	const port = server.port ?? fail("no free port for the DevTools protocol");
@@ -155,16 +161,16 @@ const connect = async (target: Target) => {
 		}
 		pending.clear();
 	});
-	await new Promise((resolve, reject) => {
+	const opened = new Promise((resolve, reject) => {
 		socket.addEventListener("open", resolve);
-		socket.addEventListener("error", reject);
+		socket.addEventListener("error", () => reject(new Error("the DevTools connection failed")));
 	});
+	await within(opened, COMMAND_MS, `the DevTools connection did not open in ${COMMAND_MS / 1000}s`);
 	const send = (method: string, params: Record<string, unknown> = {}) => {
 		const id = counter.next++;
 		const answered = new Promise<Reply>((resolve, reject) => pending.set(id, { resolve, reject }));
-		const late = sleep(COMMAND_MS).then(() => Promise.reject(new Error(`the renderer did not answer ${method} in ${COMMAND_MS / 1000}s`)));
 		socket.send(JSON.stringify({ id, method, params }));
-		return Promise.race([answered, late]);
+		return within(answered, COMMAND_MS, `the renderer did not answer ${method} in ${COMMAND_MS / 1000}s`);
 	};
 	const read = async (): Promise<Screen> => {
 		const reply = await send("Runtime.evaluate", { expression: SCREEN, returnByValue: true });
@@ -226,7 +232,7 @@ const launch = (run: string, port: number) => {
 		signal("SIGKILL");
 		return output;
 	};
-	return { exited: app.exited, output, stop };
+	return { exited: app.exited, stop };
 };
 
 const summarize = (lines: readonly string[]) => {

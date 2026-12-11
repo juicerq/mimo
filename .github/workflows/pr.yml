@@ -1,7 +1,7 @@
 name: PR
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
 
 permissions:
@@ -19,19 +19,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Fetch the pull request commits without running them
-        env:
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: git fetch --no-tags origin "+refs/pull/$NUMBER/head:refs/remotes/pull/head"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.0
-      - run: bun checks/pr.ts
+      - name: Run the policy as the base branch wrote it
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MIMO_CHECK_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git show "$MIMO_CHECK_BASE:checks/pr.ts" > "$RUNNER_TEMP/pr.ts"; then
+            echo "::notice::The base branch has no checks/pr.ts yet, so there is no policy to run."
+            exit 0
+          fi
+          bun "$RUNNER_TEMP/pr.ts"

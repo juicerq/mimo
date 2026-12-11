@@ -123,6 +123,21 @@ const CLOCKS = [
 	["crypto", "randomUUID"],
 ];
 
+const SCHEMA_DEFAULTS = new Set(["withDecodingDefault", "withDecodingDefaultKey", "withConstructorDefault"]);
+
+const schemaDefault = (node) => {
+	const call = node.parent;
+	const owner = call?.parent;
+	return (
+		node.property.name === "succeed" &&
+		call?.type === "CallExpression" &&
+		call.callee === node &&
+		owner?.type === "CallExpression" &&
+		isMember(owner.callee, "Schema") &&
+		SCHEMA_DEFAULTS.has(owner.callee.property.name)
+	);
+};
+
 const pureCore = {
 	meta: { type: "problem", docs: { description: "Keep the pure core free of the edge, the clock and randomness" } },
 	create(context) {
@@ -152,7 +167,7 @@ const pureCore = {
 				if (isMember(node, "process", "env")) {
 					context.report({ message: coreMessage(name, "process.env é uma entrada escondida: receba o valor como argumento."), node });
 				}
-				if (isMember(node, "Effect") && node.property.name !== "succeed") {
+				if (isMember(node, "Effect") && !schemaDefault(node)) {
 					context.report({ message: coreMessage(name, `Effect.${node.property.name} é borda: o núcleo devolve um valor, um Result ou uma união, e só usa Effect.succeed para o padrão de um campo de Schema.`), node });
 				}
 			},
