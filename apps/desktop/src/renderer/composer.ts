@@ -102,6 +102,7 @@ const ComposerMessage = UiSchema.TaggedEnum({
 	FailedSend: { message: Schema.String },
 	PastedMedia: { files: Files },
 	DroppedMedia: { files: Files },
+	ClickedInput: {},
 	ClickedAttach: {},
 	PickedMedia: { files: Files },
 	SucceededReadPictures: { pictures: Schema.Array(Picture) },
@@ -402,6 +403,7 @@ export const Composer = Html.component({
 		},
 		PastedMedia: ($, { files }) => $.run(ReadPictures.make({ files })),
 		DroppedMedia: ($, { files }) => $.run(ReadPictures.make({ files })),
+		ClickedInput: ($) => $.run(HtmlCommand.select(Input, () => Component.noop, { start: $.model.draft.length })),
 		ClickedAttach: ($) => $.run(pick),
 		PickedMedia: ($, { files }) => {
 			if (files.length === 0) {
@@ -492,6 +494,7 @@ export const Composer = Html.component({
 							.class(TEXTAREA)
 							.disabled(starting)
 							.value(model.draft)
+							.on("click", ComposerMessage.ClickedInput())
 							.on("input", ({ value }) => ComposerMessage.UpdatedDraft({ text: value }))
 							.on("keydown", pressedKey(suggestions, active), { preventDefault: true })
 							.on("paste", pasted, { preventDefault: true }),

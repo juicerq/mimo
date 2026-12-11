@@ -119,7 +119,7 @@ export const Memories = Html.component({
 		return h.div.class("flex min-h-0 flex-1 flex-col animate-in fade-in-0 slide-in-from-right-2 duration-200 motion-reduce:animate-none").children(
 			h.div.class("flex shrink-0 items-center gap-1.5 border-b bg-sidebar py-2.5 pr-5 pl-3.5").children(
 				Button(h, { variant: "ghost", size: "icon-xs", class: "text-muted-foreground" })
-					.attr("aria-label", "Voltar para Sobre o bot")
+					.attr("aria-label", "Voltar para Configurações avançadas")
 					.disabled(model.saving)
 					.on("click", Message.Back())
 					.children(Icon(h, "chevron-left")),

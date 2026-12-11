@@ -15,7 +15,7 @@ _Evitar_: Sessão, chat, conversa nova, histórico arquivado
 _Dono_: `apps/agent/src/records.ts` (`Records.Service`); as tabelas, `apps/agent/src/migrations.ts`; os fatos que a tela lê, `packages/contracts/src/conversation.ts` (`Event`, `Batch`, `Page`); onde a fotografia começa e o trecho anterior, `apps/agent/src/records.ts` (`watch`, `earlier`); o trecho fora da Janela, `apps/agent/src/history.ts`; na tela, `apps/desktop/src/renderer/feed.ts` (`joined`, `extend`) e `apps/desktop/src/renderer/transcript.ts`
 
 **Selo**:
-O que fecha uma ação que ficou sem resposta no Registro. Ao abrir o Bot, toda chamada de tool sem resultado ganha um resultado com o aviso de que o mimo fechou antes dela terminar e que ela pode ou não ter acontecido. A chamada de uma resposta cortada no meio fica sem Selo: ela nunca rodou e o modelo não recebe essa resposta de volta. O Bot lê esse aviso como qualquer outro resultado, a pessoa vê a linha `⚠` na tela, e a Janela volta válida para o modelo. O Selo não refaz a ação nem promete que ela falhou.
+O que fecha uma ação que ficou sem resposta no Registro. Ao abrir o Bot, toda chamada de tool sem resultado ganha um resultado com o aviso de que o mimo fechou antes dela terminar e que ela pode ou não ter acontecido. A chamada de uma resposta cortada no meio fica sem Selo: ela nunca rodou e o modelo não recebe essa resposta de volta. O Bot lê esse aviso como qualquer outro resultado, a pessoa vê a linha `⚠` na tela, e a Janela volta válida para o modelo. Quando outra mensagem interrompe o Turno, o Selo informa a interrupção ao Bot sem mostrar aviso na tela. O Selo não refaz a ação nem promete que ela falhou.
 _Evitar_: Recuperar, retomar, replay
 _Dono_: `apps/agent/src/transcript.ts` (`unanswered`, `CUT`); gravação, `apps/agent/src/records.ts` (`seal`)
 
@@ -183,7 +183,7 @@ Um endereço que a pessoa abriu em Sites, para o qual salvou um login ou onde o 
 _Dono_: os endereços, `apps/agent/src/profiles.ts` (tabela `browser_sites`) e `apps/desktop/src/main/sites.ts` (`handlers`). A proteção e a importação ficam em `apps/desktop/src/main/vault.ts` e o preenchimento em `apps/desktop/src/preload/login.ts`. As ações de login e cadastro ficam em `apps/agent/src/browser.ts` e a vista em `apps/desktop/src/main/page.ts`. O contrato fica em `packages/contracts/src/rpcs.ts` (`SiteRpcs`) e `packages/contracts/src/browser.ts` (`Site`, `Credential`). Na tela, `apps/desktop/src/renderer/sites.ts` e `apps/desktop/src/renderer/viewer.ts`.
 
 **Sobre o bot**:
-O painel da direita, com o Propósito, a Memória, o Modelo do Bot, o esforço, a data de criação, a entrada para Configurações avançadas (uma vista só dela, com botão de voltar, onde ficam os Perfis) e, enquanto ele navega, a prévia do Navegador. Abre e fecha pelo ⓘ e lembra se ficou aberto.
+O painel da direita, com o Propósito, o Modelo do Bot, o esforço, a data de criação, a entrada para Configurações avançadas (uma vista só dela, com botão de voltar, onde ficam a Memória e os Perfis) e, enquanto ele navega, a prévia do Navegador. Abre e fecha pelo ⓘ e lembra se ficou aberto.
 _Evitar_: Sidebar, drawer, detalhes
 _Dono_: `apps/desktop/src/renderer/info.ts` (abrir e fechar); o conteúdo, `apps/desktop/src/renderer/about.ts`; o que lembra, a preferência `mimo:info` em `packages/contracts/src/preferences.ts`
 
