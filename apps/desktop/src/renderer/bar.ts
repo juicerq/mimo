@@ -120,14 +120,14 @@ const stamp = (bot: Bot.Listed): number => {
 
 const newestFirst = (bots: readonly Bot.Listed[]): readonly Bot.Listed[] => bots.toSorted((left, right) => stamp(right) - stamp(left));
 
-const draftRow = (h: View, draft: string, empty: boolean, name: string, error: string | null) =>
+const draftRow = (h: View, draft: string, empty: boolean, name: string, error: string | null, creating: boolean) =>
 	h.form
 		.class(ITEM, "surface-sidebar-active")
 		.on("submit", BarMessage.SubmittedName())
 		.children(
 			draft === ""
 				? h.span.class("size-12 shrink-0 rounded-full border-2 border-dashed border-muted-foreground/50").attr("aria-hidden", "true")
-				: Avatar(h, { name: draft, state: "idle", size: AVATAR, look: "sidebar" }),
+				: Avatar(h, { name: draft, state: creating ? "working" : "idle", size: AVATAR, look: "sidebar" }),
 			h.div.class(CONTENT).children(
 				h.input
 					.class("w-full font-medium outline-hidden placeholder:font-normal placeholder:text-muted-foreground")
@@ -139,6 +139,7 @@ const draftRow = (h: View, draft: string, empty: boolean, name: string, error: s
 						spellcheck: "false",
 					})
 					.value(name)
+					.disabled(creating)
 					.onMount(FocusDraft())
 					.on("input", ({ value }) => BarMessage.UpdatedName({ name: value }))
 					.on("keydown", ({ key }) => {
@@ -153,6 +154,7 @@ const draftRow = (h: View, draft: string, empty: boolean, name: string, error: s
 						}
 						return ignore();
 					}),
+				creating && h.span.attr("role", "status").class("text-xs text-muted-foreground").children("Preparando…"),
 				error !== null && h.span.class("text-xs text-destructive wrap-anywhere").children(error),
 			),
 		);
@@ -413,7 +415,7 @@ export const Bar = Html
 						.children(
 							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu),
 							pinnedBots.length > 0 && bots.length > 0 && h.div.class("mx-1 border-t").attr("aria-hidden", "true"),
-							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure),
+							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure, model.creating),
 							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu)),
 							Option.match(loadFailure, {
 								onNone: () => null,

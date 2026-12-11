@@ -106,7 +106,7 @@ const Sent = Mount.make("Sent", { args: { at: Schema.Number } }, (node: HTMLElem
 	Clock.currentTimeMillis.pipe(
 		Effect.map((now) => {
 			if (now - at < FRESH_MS) {
-				node.scrollIntoView({ block: "end", behavior: "smooth" });
+				node.closest("[data-scroller]")?.scrollTo({ top: 0, behavior: "smooth" });
 			}
 			return Component.noop;
 		}),
@@ -252,8 +252,8 @@ const isWide = (text: string): boolean => {
 	return lines.join("\n").length > WIDE_CHARACTERS || lines.length > WIDE_LINES;
 };
 
-const filesView = (h: Tags, files: readonly string[], spoken: boolean) =>
-	files.length > 0 && h.div.class(cx("flex flex-col", spoken && "mt-2.5")).children(files.map((path) => File(h, { key: path, props: { path } })));
+const filesView = (h: Tags, row: Kind<"reply">, spoken: boolean) =>
+	row.files.length > 0 && h.div.class(cx("flex flex-col", spoken && "mt-2.5")).children([...new Set(row.files)].map((path) => File(h, { key: `${row.seq}:${path}`, props: { path } })));
 
 const partsView = (h: Tags, row: Kind<"reply">) => {
 	const parts = sections(row.text);
@@ -265,15 +265,15 @@ const partsView = (h: Tags, row: Kind<"reply">) => {
 				.key(`part:${index}`)
 				.children(
 					h.div.class("markdown").children(Prose(h, part)),
-					index === parts.length - 1 && !part.table && filesView(h, row.files, true),
+					index === parts.length - 1 && !part.table && filesView(h, row, true),
 				)),
-		trailing && Bubble(h, "bot", { flush: true }).key("files").children(filesView(h, row.files, false)),
+		trailing && Bubble(h, "bot", { flush: true }).key("files").children(filesView(h, row, false)),
 	];
 };
 
 const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, name: string, beside: string | null) => {
-	const pages = row.media.filter(Conversation.isPageName);
-	const pictures = row.media.filter((item) => !Conversation.isPageName(item));
+	const pages = [...new Set(row.media.filter(Conversation.isPageName))];
+	const pictures = [...new Set(row.media.filter((item) => !Conversation.isPageName(item)))];
 	return lane(
 		h,
 		{ name, face: place.face },
@@ -282,7 +282,7 @@ const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, nam
 			Media(h, botId, pictures, "bot"),
 			pages.map((page) =>
 				Frame(h, {
-					key: page,
+					key: `${row.seq}:${page}`,
 					props: { botId, name: page, beside: beside === page },
 					onEmit: { Opened: ({ name: opened, mode }) => TranscriptMessage.OpenedVisual({ name: opened, mode }) },
 				})),

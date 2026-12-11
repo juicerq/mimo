@@ -13,6 +13,7 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlHead from "effect/ui/html/HtmlHead";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Api from "./api.ts";
+import { Avatar } from "./avatar.ts";
 import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
@@ -21,7 +22,7 @@ import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Viewer } from "./viewer.ts";
 import { Mode, Panel, Shown } from "./visual.ts";
 
-const OVERLAY = "(width < 60rem)";
+const OVERLAY = "(width < 72rem)";
 const WIDTH_CLASSES: Record<Width, string> = {
 	comfortable: "",
 	wide: "[--column-width:72rem]",
@@ -120,11 +121,13 @@ const liveThread = (thread: Thread | null, bots: readonly Bot.Listed[] | null): 
 
 const emptyView = (h: Html.H<ShellMessage>) =>
 	h.div
-		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance")
+		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center p-6 text-center text-balance")
 		.children(
-			h.div
-				.class("text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary")
-				.children("Dê um nome ao seu primeiro bot na barra ao lado."),
+			h.div.class("flex max-w-sm flex-col items-center gap-2").children(
+				h.div.class("mb-2").children(Avatar(h, { name: "mimo", state: "idle", size: 80, look: "pointer" })),
+				h.div.attrs({ role: "heading", "aria-level": "2" }).class("text-lg font-semibold tracking-tight").children("Crie seu primeiro bot"),
+				h.div.class("text-sm/relaxed text-muted-foreground").children("Dê um nome a ele na barra ao lado, como Finanças ou Casa. Cada bot cuida de um assunto e lembra o que você contar."),
+			),
 		);
 
 const conversationView = (
