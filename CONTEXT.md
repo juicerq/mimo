@@ -49,6 +49,11 @@ O mimo instalado é um clone da `main` compilado no lugar (`bun link` dá o coma
 _Evitar_: Auto-update, upgrade, deploy
 _Dono_: `apps/desktop/src/main/updates.ts`; o formato, `packages/contracts/src/update.ts`; na tela, `apps/desktop/src/renderer/update.ts`
 
+**Abertura assentada**:
+O momento em que a tela pintou a primeira conversa, ou o estado vazio de quem ainda não tem Bot, e avisou o app com `Startup.settle`. Até lá o app só faz o que a conversa na tela precisa: o catálogo de modelos sai do que está guardado, e nada abre processo de `claude` ou `codex`, o servidor MCP, a API da CLI, o `import` do SDK do Claude nem a busca da raiz da Atualização. Ao assentar, cada um desses trabalhos começa, escalonado em poucas centenas de milissegundos, e a tela refaz as consultas de Contas e Modelos para trocar o catálogo guardado pelo ao vivo. Se a tela não avisar em 5 segundos, o app assenta sozinho.
+_Evitar_: Boot, ready, carregado, timer de atraso
+_Dono_: `apps/agent/src/startup.ts` (`Startup.Service`: `settle`, `done`, `after`); o aviso, `packages/contracts/src/rpcs.ts` (`Startup.settle`) tratado em `apps/agent/src/api.ts`; quando a tela avisa e o que ela refaz, `apps/desktop/src/renderer/app.ts` (`Painted`) e `apps/desktop/src/renderer/api.ts` (`Settle`); quem espera, `apps/agent/src/providers.ts`, `claude.ts`, `gateway.ts`, `agent.ts` e `apps/desktop/src/main/updates.ts`
+
 **Provedor**:
 Quem executa o modelo de um Bot: o Claude (Anthropic) ou o Codex (OpenAI, pela assinatura do ChatGPT). O mimo não guarda chave de modelo: usa a Conta que a pessoa tem logada. O catálogo de modelos de cada Conta é lido ao vivo do Provedor, e a ordem das mensagens, o prompt e as tools são do mimo.
 _Evitar_: Harness, motor, backend, API

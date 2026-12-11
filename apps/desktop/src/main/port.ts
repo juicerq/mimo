@@ -5,7 +5,8 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Queue from "effect/Queue";
 import * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
-import { ipcMain, type IpcMainEvent, type MessagePortMain } from "electron";
+import type { MessagePortMain } from "electron";
+import * as Early from "./early.ts";
 import * as Window from "./window.ts";
 
 const socketOf = (port: MessagePortMain) => Port.socketOf({
@@ -19,22 +20,11 @@ const socketOf = (port: MessagePortMain) => Port.socketOf({
 });
 
 export const layer = Layer.effect(SocketServer.SocketServer, Effect.gen(function* () {
-	const { window } = yield* Window.Service;
+	yield* Window.Service;
 	const ports = yield* Queue.unbounded<MessagePortMain>();
 	yield* Effect.acquireRelease(
-		Effect.sync(() => {
-			const listener = (event: IpcMainEvent) => {
-				if (event.sender !== window.webContents) {
-					return;
-				}
-				for (const port of event.ports) {
-					Queue.offerUnsafe(ports, port);
-				}
-			};
-			ipcMain.on("rpc", listener);
-			return listener;
-		}),
-		(listener) => Effect.sync(() => ipcMain.off("rpc", listener)),
+		Effect.sync(() => Early.receive((port) => Queue.offerUnsafe(ports, port))),
+		(release) => Effect.sync(release),
 	);
 	return SocketServer.SocketServer.of({
 		address: NetAddress.unixPathAddress("electron-message-port"),

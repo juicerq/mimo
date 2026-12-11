@@ -16,6 +16,7 @@ import * as Accounts from "./accounts.ts";
 import * as Claude from "./claude.ts";
 import * as Codex from "./codex.ts";
 import * as Provider from "./provider.ts";
+import * as Startup from "./startup.ts";
 
 const FRESH = Duration.minutes(10);
 const STALE = Duration.seconds(30);
@@ -69,6 +70,7 @@ const make = Effect.gen(function* () {
 	const preferred = yield* Config.option(Config.String("MIMO_MODEL"));
 	const preferredEffort = yield* Config.option(Config.Literals(Model.Effort.literals, "MIMO_EFFORT"));
 	const adapters: Readonly<Record<Model.Provider, Provider.Interface>> = { claude, codex };
+	const startup = yield* Startup.Service;
 
 	const get = (provider: Model.Provider) => adapters[provider];
 
@@ -99,7 +101,7 @@ const make = Effect.gen(function* () {
 			onNone: () => Effect.fail("Esta conta não está mais conectada."),
 			onSome: Effect.succeed,
 		})));
-		return yield* adapters[where.provider].models(where).pipe(
+		return yield* startup.after(adapters[where.provider].models(where)).pipe(
 			Effect.timeoutOrElse({
 				duration: LIVE_TIMEOUT,
 				orElse: () => Effect.fail(`${Model.PROVIDER_NAMES[where.provider]} demorou demais para listar os modelos.`),
@@ -121,7 +123,7 @@ const make = Effect.gen(function* () {
 			return Option.none<Model.Account>();
 		}
 		const where = found.value;
-		const running = yield* Effect.forkDetach(adapters[where.provider].account(where));
+		const running = yield* Effect.forkDetach(startup.after(adapters[where.provider].account(where)));
 		const standing = yield* Fiber.join(running).pipe(Effect.timeoutOrElse({
 			duration: ACCOUNT_TIMEOUT,
 			orElse: () => Fiber.interrupt(running).pipe(
@@ -199,7 +201,12 @@ const make = Effect.gen(function* () {
 		return { everyone, results, unreachable };
 	});
 
-	const catalog = listed.pipe(
+	const remembered = registry.list.pipe(
+		Effect.flatMap((entries) => Effect.forEach(entries, (entry) => persisted(entry.id))),
+		Effect.map((found): Model.Catalog => ({ models: found.flat(), problems: [] })),
+	);
+
+	const live = listed.pipe(
 		Effect.map(({ results, unreachable }): Model.Catalog => ({
 			models: results.flatMap((result) => result.listing.models),
 			problems: [
@@ -207,6 +214,10 @@ const make = Effect.gen(function* () {
 				...results.flatMap((result) => Option.toArray(Option.map(result.listing.problem, (message) => ({ provider: result.entry.provider, account: result.entry.id, message })))),
 			],
 		})),
+	);
+
+	const catalog = startup.done.pipe(
+		Effect.flatMap((done) => done ? live : remembered),
 		Effect.withSpan("Providers.catalog"),
 	);
 

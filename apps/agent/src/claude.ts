@@ -1,4 +1,4 @@
-import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type * as Model from "@mimo/contracts/model";
 import type * as Usage from "@mimo/contracts/usage";
 import * as Context from "effect/Context";
@@ -14,6 +14,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Home from "./home.ts";
 import * as Provider from "./provider.ts";
+import * as Startup from "./startup.ts";
 
 const PROVIDER = "claude" satisfies Model.Provider;
 const DEFAULT_CONTEXT = 200_000;
@@ -171,6 +172,9 @@ const make = Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 	const fs = yield* FileSystem.FileSystem;
 	const home = yield* Home.Service;
+	const sdk = yield* Effect.cached(Effect.promise(() => import("@anthropic-ai/claude-agent-sdk")));
+	const startup = yield* Startup.Service;
+	yield* startup.after(sdk, { stagger: "200 millis" }).pipe(Effect.forkScoped);
 
 	const baseOptions = (place: Provider.Place, model: Model.Selection, instructions: string): Options => ({
 		model: model.id,
@@ -183,24 +187,24 @@ const make = Effect.gen(function* () {
 		env: { ...subscriptionEnv(place), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 	});
 
-	const opened = (make: (controller: AbortController) => Query) => Effect.acquireRelease(
+	const opened = (make: (controller: AbortController, query: typeof import("@anthropic-ai/claude-agent-sdk").query) => Query) => sdk.pipe(Effect.flatMap(({ query }) => Effect.acquireRelease(
 		Effect.sync(() => {
 			const controller = new AbortController();
-			return { controller, run: make(controller) };
+			return { controller, run: make(controller, query) };
 		}),
 		({ controller, run }) => Effect.promise(async () => {
 			await run.interrupt().catch(() => {});
 			run.close();
 			controller.abort();
 		}),
-	);
+	)));
 
 	const turn = (input: Provider.Turn): Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope> => Stream.unwrap(Effect.gen(function* () {
 		const pictures = yield* Effect.forEach(input.pictures, (picture) => fs.readFile(picture.path).pipe(
 			Effect.map((bytes) => ({ data: Buffer.from(bytes).toString("base64"), mimeType: picture.mimeType })),
 			Effect.mapError((error) => failed(`a imagem não abriu: ${error.message}`)),
 		));
-		const { run } = yield* opened((controller) => query({
+		const { run } = yield* opened((controller, query) => query({
 			prompt: prompt(input, pictures),
 			options: {
 				...baseOptions(input.place, input.model, input.instructions),
@@ -228,7 +232,7 @@ const make = Effect.gen(function* () {
 	}));
 
 	const complete = (input: Provider.Completion) => Effect.scoped(Effect.gen(function* () {
-		const { run } = yield* opened((controller) => query({
+		const { run } = yield* opened((controller, query) => query({
 			prompt: input.prompt,
 			options: { ...baseOptions(input.place, input.model, input.instructions), abortController: controller, tools: [], maxTurns: 1 },
 		}));
@@ -256,7 +260,7 @@ const make = Effect.gen(function* () {
 		}),
 	});
 
-	const probe = (place: Provider.Place) => opened((controller) => query({
+	const probe = (place: Provider.Place) => opened((controller, query) => query({
 		prompt: idle(controller),
 		options: { settingSources: [], abortController: controller, env: subscriptionEnv(place) },
 	}));

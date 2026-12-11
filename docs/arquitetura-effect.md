@@ -107,7 +107,8 @@ Cada service é um módulo com `Interface`, `Service` e `layer`, como manda o CO
 | `Accounts` | a Conta da máquina, as encontradas (`~/.claude-*` com login), as adicionadas pelo mimo (tabela `accounts` e as pastas em `accounts/`) e os nomes (`account_names`) |
 | `Providers` | qual adaptador atende um Modelo do Bot, o catálogo de modelos de cada Conta, o estado das contas e os limites de uso |
 | `Claude`, `Codex` | o processo da CLI, o protocolo e a tradução dos eventos; cada um cumpre `Provider.Interface` |
-| `Gateway` | o servidor MCP local e os tokens de Turno |
+| `Startup` | a Abertura assentada: um `Deferred` que a tela completa com `Startup.settle` depois de pintar a primeira conversa, com um prazo de 5 segundos; `after` faz um trabalho de fundo esperar por ele |
+| `Gateway` | o servidor MCP local e os tokens de Turno, que sobe depois da Abertura assentada |
 | `Browser` | as sessões do Navegador; a vista concreta (`Browser.Views`) vem do Electron por layer |
 | `Gmail` | o OAuth com PKCE, os tokens em cache e a API, sobre `HttpClient` |
 | `Logins` | os logins em andamento, o de cada provedor e o do Gmail |

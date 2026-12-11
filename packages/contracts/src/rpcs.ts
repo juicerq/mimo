@@ -15,6 +15,8 @@ const BotInput = { botId: Bot.Id };
 const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
 
 export const AgentRpcs = RpcGroup.make(
+	Rpc.make("Startup.settle"),
+
 	Rpc.make("Preferences.read", { success: Preferences.schema }),
 	Rpc.make("Preferences.save", { payload: Preferences.schema }),
 

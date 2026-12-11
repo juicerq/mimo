@@ -18,6 +18,7 @@ import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts"
 import * as Feed from "./feed.ts";
 import { Detail } from "@mimo/contracts/preferences";
 import { Media } from "./media.ts";
+import { Painted } from "./paint.ts";
 import { Prose } from "./prose.ts";
 import { turnLabel, Working } from "./status.ts";
 import * as Tools from "./tools.ts";
@@ -41,8 +42,8 @@ const TONES = {
 	err: { line: "text-destructive", icon: null },
 };
 
-const TranscriptMessage = UiSchema.TaggedEnum({ ReachedEarlier: {}, ClickedPeer: { peer: Schema.String } });
-const TranscriptEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
+const TranscriptMessage = UiSchema.TaggedEnum({ ReachedEarlier: {}, ClickedPeer: { peer: Schema.String }, Painted: {} });
+const TranscriptEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String }, Painted: {} });
 
 type Message = typeof TranscriptMessage.Type;
 type Tags = Html.H<Message>;
@@ -363,6 +364,8 @@ const emptyView = (h: Tags, name: string) =>
 		),
 	);
 
+const painted = Painted().pipe(Mount.map(() => TranscriptMessage.Painted()));
+
 export const Transcript = Html.component({
 	name: "Transcript",
 	props: Schema.Struct({
@@ -391,6 +394,7 @@ export const Transcript = Html.component({
 			return $.evolve({ from: Feed.pageStart(rows, start) });
 		},
 		ClickedPeer: ($, { peer }) => $.emit(TranscriptEvents.OpenedPeer({ peer })),
+		Painted: ($) => $.emit(TranscriptEvents.Painted()),
 	},
 	view: (h, model) => {
 		const { name, level, botId } = h.props;
@@ -407,10 +411,10 @@ export const Transcript = Html.component({
 			.map((row, offset) => ({ row, index: start + offset }))
 			.filter(({ row }) => level === "full" || !verbose(row));
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
-			feed.ready && empty && emptyView(h, name),
+			feed.ready && empty && emptyView(h, name).onMount(painted),
 			feed.ready &&
 				!empty &&
-				h.div.class("column shrink-0 grow pt-2 pb-11").children(
+				h.div.class("column shrink-0 grow pt-2 pb-11").onMount(painted).children(
 					start > 0 &&
 						h.div.key(`earlier:${start}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
 					visible.map(({ row, index }, position) => rowView(h, row, index, scope, placeOf(row, visible[position - 1]?.row))),

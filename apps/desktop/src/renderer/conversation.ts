@@ -10,11 +10,12 @@ import { Detail } from "@mimo/contracts/preferences";
 import { Found, Transcript } from "./transcript.ts";
 import { Watch } from "./watch.ts";
 
-const ConversationEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String } });
+const ConversationEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String }, Painted: {} });
 
 const ConversationMessage = UiSchema.TaggedEnum({
 	FailedComposer: { message: Schema.String },
 	OpenedPeer: { peer: Schema.String },
+	Painted: {},
 });
 
 export const Conversation = Html.component({
@@ -39,6 +40,7 @@ export const Conversation = Html.component({
 			return $.evolve({ failures: (failures) => [...failures, { at: feed.rows.length, text: message }] });
 		},
 		OpenedPeer: ($, { peer }) => $.emit(ConversationEvents.OpenedPeer({ peer })),
+		Painted: ($) => $.emit(ConversationEvents.Painted()),
 	},
 	view: (h, model) => {
 		const { botId, askedBy, name, level, note, found } = h.props;
@@ -56,7 +58,7 @@ export const Conversation = Html.component({
 							})
 							: h.p.class("column pt-2 pb-5 text-center text-xs text-muted-foreground short:pb-2.5").children(note ?? ""),
 				},
-				onEmit: { OpenedPeer: ({ peer }) => ConversationMessage.OpenedPeer({ peer }) },
+				onEmit: { OpenedPeer: ({ peer }) => ConversationMessage.OpenedPeer({ peer }), Painted: () => ConversationMessage.Painted() },
 			}),
 		);
 	},

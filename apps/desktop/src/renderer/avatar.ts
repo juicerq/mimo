@@ -18,17 +18,55 @@ const Mood = Schema.Literals(["idle", "thinking", "listening", "sad"]);
 
 const MOODS: Record<State, typeof Mood.Type> = { idle: "idle", working: "thinking", waiting: "listening", failed: "sad" };
 
-const hex = (channel: number): string => channel.toString(16).padStart(2, "0");
+const hexOf = (channel: number): string => channel.toString(16).padStart(2, "0");
 
-const surfaceOf = (node: HTMLElement): string | undefined => {
-	const value = getComputedStyle(node).getPropertyValue("--surface").trim();
-	const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-	if (value === "" || context === null) {
+const hexes = new Map<string, string>();
+const painter: { context: CanvasRenderingContext2D | null | undefined } = { context: undefined };
+
+const toHex = (value: string): string | undefined => {
+	const known = hexes.get(value);
+	if (known !== undefined) {
+		return known;
+	}
+	painter.context ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+	const context = painter.context;
+	if (context === null) {
 		return undefined;
 	}
 	context.fillStyle = value;
 	context.fillRect(0, 0, 1, 1);
-	return `#${Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3), hex).join("")}`;
+	const hex = `#${Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3), hexOf).join("")}`;
+	hexes.set(value, hex);
+	return hex;
+};
+
+const surfaceOf = (node: HTMLElement): string | undefined => {
+	const value = getComputedStyle(node).getPropertyValue("--surface").trim();
+	if (value === "") {
+		return undefined;
+	}
+	return toHex(value);
+};
+
+interface Paint {
+	readonly read: () => string | undefined;
+	readonly write: (surface: string | undefined) => void;
+}
+
+const queued = new Set<Paint>();
+
+const flush = () => {
+	const batch = [...queued];
+	queued.clear();
+	const surfaces = batch.map((paint) => paint.read());
+	batch.forEach((paint, index) => paint.write(surfaces[index]));
+};
+
+const schedule = (paint: Paint) => {
+	if (queued.size === 0) {
+		requestAnimationFrame(flush);
+	}
+	queued.add(paint);
 };
 
 const AttachCat = Mount.make(
@@ -39,8 +77,7 @@ const AttachCat = Mount.make(
 			let latest = args;
 			let current: { readonly identity: string; readonly cat: Live } | null = null;
 
-			const apply = () => {
-				const backgroundColor = surfaceOf(target);
+			const write = (backgroundColor: string | undefined) => {
 				const identity = `${latest.name}|${latest.follow}|${latest.boop}|${latest.size}|${backgroundColor}`;
 				if (current?.identity === identity) {
 					current.cat.set(latest.mood);
@@ -60,11 +97,14 @@ const AttachCat = Mount.make(
 				};
 			};
 
+			const paint: Paint = { read: () => surfaceOf(target), write };
+			const apply = () => schedule(paint);
 			const theme = new MutationObserver(apply);
 			theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					theme.disconnect();
+					queued.delete(paint);
 					current?.cat.destroy();
 				}),
 			);

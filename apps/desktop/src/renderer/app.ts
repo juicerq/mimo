@@ -9,6 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
+import * as Mount from "effect/ui/Mount";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlHead from "effect/ui/html/HtmlHead";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
@@ -17,6 +18,7 @@ import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
 import { Info } from "./info.ts";
+import { Painted } from "./paint.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Viewer } from "./viewer.ts";
 
@@ -45,6 +47,7 @@ const ShellModel = Schema.Struct({
 	overlay: Schema.Boolean,
 	overlaid: Schema.Boolean,
 	found: Schema.NullOr(Schema.Struct({ botId: Bot.Id, seq: Schema.Number, nonce: Schema.Number })),
+	settled: Schema.Boolean,
 });
 type ShellModel = typeof ShellModel.Type;
 
@@ -63,6 +66,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ToggledInfo: {},
 	ClosedInfo: {},
 	PressedEscape: {},
+	Painted: {},
 });
 type ShellMessage = typeof ShellMessage.Type;
 
@@ -104,8 +108,11 @@ const liveThread = (thread: Thread | null, bots: readonly Bot.Listed[] | null): 
 	return null;
 };
 
+const painted = Painted().pipe(Mount.map(() => ShellMessage.Painted()));
+
 const emptyView = (h: Html.H<ShellMessage>) =>
 	h.div
+		.onMount(painted)
 		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance")
 		.children(
 			h.div
@@ -135,7 +142,7 @@ const conversationView = (
 				note: `${thread.asker} e ${thread.peer} conversam aqui. Você só lê.`,
 				found: null,
 			},
-			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }) },
+			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }), Painted: () => ShellMessage.Painted() },
 		});
 	}
 	if (bot !== null) {
@@ -149,7 +156,7 @@ const conversationView = (
 				note: null,
 				found: found !== null && found.botId === bot.id ? { seq: found.seq, nonce: found.nonce } : null,
 			},
-			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }) },
+			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }), Painted: () => ShellMessage.Painted() },
 		});
 	}
 	if (bots?.length === 0) {
@@ -178,6 +185,7 @@ const Shell = Html.component({
 		overlay: $.props.narrow,
 		overlaid: false,
 		found: null,
+		settled: false,
 	}),
 	update: {
 		SelectedBot: ($, { botId }) => {
@@ -228,6 +236,12 @@ const Shell = Html.component({
 		},
 		ClosedInfo: ($) => $.evolve({ overlaid: false }),
 		PressedEscape: ($) => $.evolve({ overlaid: false }),
+		Painted: ($) => {
+			if ($.model.settled) {
+				return $.model;
+			}
+			return $.evolve({ settled: true }).run(Api.Settle.make().pipe(silent));
+		},
 	},
 	subscriptions: ({ model }) => [
 		HtmlSubscription.onMediaQuery(OVERLAY, (overlay) => ShellMessage.ChangedOverlay({ overlay })),
@@ -277,7 +291,7 @@ const Shell = Html.component({
 			Viewer(h, {}),
 		);
 	},
-}).pipe(Component.provide(Layer.mergeAll(Api.Bots.layer, Api.SavePreferences.layer)));
+}).pipe(Component.provide(Layer.mergeAll(Api.Bots.layer, Api.SavePreferences.layer, Api.Settle.layer)));
 
 const reason = (failure: AsyncResult.Failure<unknown, { readonly message: string }>): string =>
 	Option.match(AsyncResult.error(failure), {
