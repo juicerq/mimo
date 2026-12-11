@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Icon, IconButton } from "./ui.ts";
+import { cx, Icon, IconButton } from "./ui.ts";
 
 const SCHEME = "mimo-image";
 const TOKENS = ["background", "foreground", "muted", "muted-foreground", "border", "primary", "chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
@@ -16,6 +16,9 @@ const TALLEST = 520;
 const FULLEST = 4000;
 const UNTITLED = "Página";
 const ACTION = "cursor-pointer rounded text-muted-foreground hover:text-foreground focus-visible:outline-2";
+const BESIDE = "flex shrink-0 flex-col border-l bg-background";
+const BESIDE_WIDTH = "w-[min(40rem,48%)]";
+const BESIDE_WIDTH_TIGHT = "w-[min(40rem,42%)]";
 
 export const Mode = Schema.Literals(["beside", "full"]);
 export type Mode = typeof Mode.Type;
@@ -117,7 +120,7 @@ const PanelEvents = UiSchema.TaggedEnum({ Closed: {}, Expanded: {} });
 
 export const Panel = Html.component({
 	name: "Panel",
-	props: Schema.Struct({ shown: Shown, full: Schema.Boolean }),
+	props: Schema.Struct({ shown: Shown, full: Schema.Boolean, tight: Schema.Boolean }),
 	model: Schema.Struct({ title: Schema.String }),
 	message: PanelMessage,
 	events: PanelEvents,
@@ -129,11 +132,11 @@ export const Panel = Html.component({
 		ClickedClose: ($) => $.emit(PanelEvents.Closed()),
 	},
 	view: (h, model) => {
-		const { shown, full } = h.props;
+		const { shown, full, tight } = h.props;
 		const title = model.title || UNTITLED;
 		return h.section
 			.attrs({ "aria-label": title, ...(full ? { role: "dialog", "aria-modal": "true" } : {}) })
-			.class(full ? "fixed inset-0 z-50 flex flex-col bg-background" : "flex w-[min(40rem,48%)] shrink-0 flex-col border-l bg-background")
+			.class(full ? "fixed inset-0 z-50 flex flex-col bg-background" : cx(BESIDE, tight ? BESIDE_WIDTH_TIGHT : BESIDE_WIDTH))
 			.children(
 				h.header.class("flex h-11 shrink-0 items-center gap-3 border-b pr-2 pl-4 text-sm").children(
 					h.span.class("min-w-0 flex-1 truncate font-medium").children(title),

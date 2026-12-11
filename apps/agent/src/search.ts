@@ -182,25 +182,36 @@ const botHits = (bots: readonly Candidate[], query: Query, scope: ReadonlySet<Bo
 		.map(({ hit }) => hit);
 };
 
+const newer = (left: Search.MessageHit, right: Search.MessageHit): boolean => left.at > right.at || (left.at === right.at && left.seq > right.seq);
+
+const repeated = (kept: Search.MessageHit, other: Search.MessageHit): Search.MessageHit => {
+	const latest = newer(other, kept) ? other : kept;
+	return { ...latest, count: kept.count + other.count };
+};
+
 const messageHits = (bots: readonly Candidate[], rows: readonly Spoken[], query: Query, scope: ReadonlySet<Bot.Id>) => {
 	if (query.terms.length === 0) {
 		return { hits: [], total: 0 };
 	}
 	const names = new Map(bots.map((bot) => [bot.id, bot.name]));
-	const found = rows.flatMap((row): readonly Search.MessageHit[] => {
+	const found = new Map<string, Search.MessageHit>();
+	for (const row of rows) {
 		const name = names.get(row.botId);
 		const said = spoken(row.event);
 		if (name === undefined || said === null || !scope.has(row.botId)) {
-			return [];
+			continue;
 		}
 		const text = plain(said.text);
 		const folded = fold(text);
 		if (!covers(folded, query.terms)) {
-			return [];
+			continue;
 		}
-		return [{ botId: row.botId, name, seq: row.seq, at: row.at, speaker: said.speaker, parts: around(text, ranges(folded, query.terms), SNIPPET) }];
-	});
-	const ordered = found.toSorted((left, right) => right.at - left.at || right.seq - left.seq);
+		const hit: Search.MessageHit = { botId: row.botId, name, seq: row.seq, at: row.at, speaker: said.speaker, count: 1, parts: around(text, ranges(folded, query.terms), SNIPPET) };
+		const key = JSON.stringify([row.botId, said.speaker, said.text]);
+		const kept = found.get(key);
+		found.set(key, kept === undefined ? hit : repeated(kept, hit));
+	}
+	const ordered = [...found.values()].toSorted((left, right) => right.at - left.at || right.seq - left.seq);
 	return { hits: ordered.slice(0, MESSAGES), total: ordered.length };
 };
 

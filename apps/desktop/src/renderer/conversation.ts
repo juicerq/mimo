@@ -55,6 +55,14 @@ interface Alerting {
 }
 
 const MARKS = /[*_`#>]/gu;
+const ALERT_LENGTH = 240;
+
+const clipped = (text: string): string => {
+	if (text.length <= ALERT_LENGTH) {
+		return text;
+	}
+	return `${text.slice(0, ALERT_LENGTH).trimEnd()}…`;
+};
 
 const alertOf = (rows: readonly Feed.Row[], dismissed: number | null): Alerting | null => {
 	const at = rows.findLastIndex((row) => row.kind === "reply" && row.alert !== null);
@@ -67,7 +75,7 @@ const alertOf = (rows: readonly Feed.Row[], dismissed: number | null): Alerting 
 	if (asked) {
 		return null;
 	}
-	const text = (row.text.split("\n").find((line) => line.trim() !== "") ?? "").replaceAll(MARKS, "").trim();
+	const text = clipped((row.text.split("\n").find((line) => line.trim() !== "") ?? "").replaceAll(MARKS, "").trim());
 	return { seq: row.seq, text, action };
 };
 
@@ -79,7 +87,7 @@ const alertView = (h: Html.H<typeof ConversationMessage.Type>, alert: Alerting, 
 		.class("flex shrink-0 items-center gap-2 border-b border-warning/25 bg-warning/10 py-1.5 pr-2 pl-4 text-xs")
 		.children(
 			Icon(h, "warning", "size-4 shrink-0 text-warning"),
-			h.p.class("line-clamp-3 min-w-0 flex-1 py-0.5 text-pretty").children(
+			h.p.class("min-w-0 flex-1 py-0.5 text-pretty").children(
 				alert.text,
 				alert.action !== null && " ",
 				alert.action !== null &&

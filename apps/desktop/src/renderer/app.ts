@@ -23,6 +23,7 @@ import { Viewer } from "./viewer.ts";
 import { Mode, Panel, Shown } from "./visual.ts";
 
 const OVERLAY = "(width < 72rem)";
+const TIGHT = "(width < 90rem)";
 const WIDTH_CLASSES: Record<Width, string> = {
 	comfortable: "",
 	wide: "[--column-width:72rem]",
@@ -46,6 +47,7 @@ const ShellModel = Schema.Struct({
 	docked: Schema.Boolean,
 	overlay: Schema.Boolean,
 	overlaid: Schema.Boolean,
+	tight: Schema.Boolean,
 	found: Schema.NullOr(Schema.Struct({ botId: Bot.Id, seq: Schema.Number, nonce: Schema.Number })),
 	seen: Schema.Record(Schema.String, Schema.Number),
 	dismissed: Schema.Record(Schema.String, Schema.Number),
@@ -64,6 +66,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ChangedFavorites: { favorites: Schema.Array(Schema.String) },
 	ChangedScheme: { dark: Schema.Boolean },
 	ChangedOverlay: { overlay: Schema.Boolean },
+	ChangedTight: { tight: Schema.Boolean },
 	OpenedPeer: { fromId: Bot.Id, from: Schema.String, peer: Schema.String },
 	ClickedBack: {},
 	ToggledInfo: {},
@@ -215,6 +218,7 @@ const Shell = Html.component({
 		docked: $.props.preferences["mimo:info"] === "open",
 		overlay: $.props.narrow,
 		overlaid: false,
+		tight: false,
 		found: null,
 		seen: $.props.preferences["mimo:seen"] ?? {},
 		dismissed: $.props.preferences["mimo:dismissed"] ?? {},
@@ -252,6 +256,7 @@ const Shell = Html.component({
 		},
 		ChangedScheme: ($, { dark }) => $.evolve({ scheme: dark ? "dark" : "light" }),
 		ChangedOverlay: ($, { overlay }) => $.evolve({ overlay, overlaid: false }),
+		ChangedTight: ($, { tight }) => $.evolve({ tight }),
 		OpenedPeer: ($, { fromId, from, peer }) => {
 			const bots = AsyncResult.getOrElse($.queries.bots, () => null);
 			const target = bots?.find((entry) => entry.name.toLowerCase() === peer.toLowerCase());
@@ -294,6 +299,7 @@ const Shell = Html.component({
 	},
 	subscriptions: ({ model }) => [
 		HtmlSubscription.onMediaQuery(OVERLAY, (overlay) => ShellMessage.ChangedOverlay({ overlay })),
+		HtmlSubscription.onMediaQuery(TIGHT, (tight) => ShellMessage.ChangedTight({ tight })),
 		HtmlSubscription.onMediaQuery(DARK, (dark) => ShellMessage.ChangedScheme({ dark })),
 		...(model.overlaid || model.full !== null ? [HtmlSubscription.keySequences([{ key: "Escape", message: ShellMessage.PressedEscape(), whileTyping: true }])] : []),
 	],
@@ -311,7 +317,7 @@ const Shell = Html.component({
 		const open = beside === null && (model.overlay ? model.overlaid : model.docked);
 		return h.div.class("flex h-screen", WIDTH_CLASSES[model.width]).children(
 			Bar(h, {
-				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned },
+				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned, rail: model.tight && beside !== null },
 				onEmit: {
 					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),
@@ -333,7 +339,7 @@ const Shell = Html.component({
 					),
 					beside !== null && Panel(h, {
 						key: `beside:${beside.botId}`,
-						props: { shown: beside, full: false },
+						props: { shown: beside, full: false, tight: model.tight },
 						onEmit: { Closed: () => ShellMessage.ClosedBeside(), Expanded: () => ShellMessage.ExpandedBeside() },
 					}),
 					bot !== null && thread === null && Info(h, {
@@ -347,7 +353,7 @@ const Shell = Html.component({
 			),
 			model.full !== null && Panel(h, {
 				key: `full:${model.full.botId}:${model.full.name}`,
-				props: { shown: model.full, full: true },
+				props: { shown: model.full, full: true, tight: model.tight },
 				onEmit: { Closed: () => ShellMessage.ClosedFull(), Expanded: () => ShellMessage.ClosedFull() },
 			}),
 			Viewer(h, {}),
