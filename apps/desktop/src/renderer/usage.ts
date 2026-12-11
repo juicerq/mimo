@@ -92,6 +92,30 @@ const Meter = <M>(h: Html.H<M>, percent: number, color: string) =>
 const Loading = <M>(h: Html.H<M>, text: string) =>
 	h.p.attrs({ role: "status" }).class("flex items-center gap-2 py-6 text-sm text-muted-foreground").children(Icon(h, LoaderCircle, "size-4"), text);
 
+const Bone = <M>(h: Html.H<M>, size: string, round = "rounded-md") => h.div.class(cx("animate-pulse bg-muted", round, size));
+
+const skeletonCard = <M>(h: Html.H<M>, key: string, windows: number) =>
+	h.div.key(key).class("flex flex-col gap-4 rounded-xl border p-4").children(
+		h.div.class("flex items-center gap-2.5").children(
+			Bone(h, "size-5 shrink-0", "rounded-full"),
+			h.div.class("flex flex-1 flex-col gap-1.5").children(Bone(h, "h-3.5 w-16"), Bone(h, "h-3 w-40")),
+			Bone(h, "h-5 w-10"),
+		),
+		Array.from({ length: windows }, (_, index) =>
+			h.div.key(`${key}-${index}`).class("flex flex-col gap-1.5").children(
+				h.div.class("flex items-center justify-between gap-3").children(Bone(h, "h-3.5 w-24"), Bone(h, "h-3.5 w-8")),
+				Bone(h, "h-1.5 w-full", "rounded-full"),
+				Bone(h, "h-3 w-28"),
+			)),
+	);
+
+const LimitsSkeleton = <M>(h: Html.H<M>) =>
+	h.div.attrs({ role: "status", "aria-label": "Consultando os planos" }).class("flex flex-col gap-3").children(
+		h.p.class("text-sm text-muted-foreground").children("O quanto de cada plano já foi usado, direto do provedor. Os bots gastam do mesmo plano que você."),
+		skeletonCard(h, "first", 1),
+		skeletonCard(h, "second", 2),
+	);
+
 const windowRow = <M>(h: Html.H<M>, window: Usage.Window, now: number) => {
 	const reset = until(window.resetsAt, now);
 	return h.div.key(window.label).class("flex flex-col gap-1.5").children(
@@ -124,7 +148,7 @@ const limitsCard = <M>(h: Html.H<M>, entry: Usage.Limits, now: number) =>
 const limitsPane = <M>(h: Html.H<M>, result: AsyncResult.AsyncResult<readonly Usage.Limits[], unknown>, now: number) => {
 	const entries = AsyncResult.getOrElse(result, (): readonly Usage.Limits[] => []);
 	if (entries.length === 0 && !AsyncResult.isFailure(result)) {
-		return Loading(h, "Consultando os planos…");
+		return LimitsSkeleton(h);
 	}
 	if (entries.length === 0) {
 		return h.p.class("py-6 text-sm text-muted-foreground").children("Nenhuma conta conectada. Conecte uma em Configurações, Contas.");

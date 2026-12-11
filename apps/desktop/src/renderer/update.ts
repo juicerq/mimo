@@ -19,7 +19,7 @@ const action = (
 	h: Html.H<typeof UpdateMessage.Type>,
 	options: { readonly icon: typeof RotateCw; readonly label: string; readonly title: string; readonly busy: boolean; readonly folded: boolean; readonly click: typeof UpdateMessage.Type },
 ) =>
-	Button(h, { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-2 text-foreground" })
+	Button(h, { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-[7px] text-foreground" })
 		.attr("aria-label", options.label)
 		.attr("title", options.title)
 		.disabled(options.busy)
@@ -28,9 +28,9 @@ const action = (
 			options.busy ? Icon(h, options.icon, "animate-spin") : Icon(h, options.icon),
 			options.folded
 				? h.span
-					.class("animate-fold overflow-hidden pl-1.5 whitespace-nowrap motion-reduce:max-w-0 motion-reduce:animate-none motion-reduce:opacity-0")
+					.class("animate-fold overflow-hidden whitespace-nowrap motion-reduce:max-w-0 motion-reduce:animate-none motion-reduce:opacity-0")
 					.attr("aria-hidden", "true")
-					.children("Reiniciar")
+					.children(h.span.class("block pl-1.5").children("Reiniciar"))
 				: null,
 		);
 
