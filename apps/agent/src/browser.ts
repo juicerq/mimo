@@ -94,8 +94,8 @@ export interface Interface {
 	readonly close: (botId: Bot.Id) => Effect.Effect<void>;
 	readonly visit: (botId: Bot.Id, profile: BrowserContract.Profile, origin: string) => Effect.Effect<void, Failed>;
 	readonly visible: (botId: Bot.Id, profileId: BrowserContract.ProfileId) => Effect.Effect<View, Failed>;
-	readonly erase: (botId: Bot.Id, profileId: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
-	readonly forget: (botId: Bot.Id) => Effect.Effect<void, Failed>;
+	readonly erase: (profileId: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
+	readonly checkAccess: (botId: Bot.Id) => Effect.Effect<void>;
 	readonly watch: Stream.Stream<BrowserContract.Activity>;
 }
 
@@ -179,6 +179,10 @@ const make = Effect.gen(function* () {
 		);
 		const created: Session = { profile, personal, view, scope: owned, last: "", shown: false, waiting: Option.none(), past: [] };
 		yield* Ref.update(sessions, (map) => new Map(map).set(botId, created));
+		if (!(yield* profiles.allowed(botId, profile.id))) {
+			yield* close(botId);
+			return yield* new Failed({ reason: "Este bot não tem mais acesso ao perfil." });
+		}
 		yield* view.locations.pipe(
 			Stream.runForEach((origin) => emit(botId, { type: "location", id: profile.id, origin, personal })),
 			Effect.forkIn(owned),
@@ -283,18 +287,20 @@ const make = Effect.gen(function* () {
 		yield* PubSub.publish(activity, { botId, event: { type: "closed" } });
 	});
 
-	const erase = Effect.fn("Browser.erase")(function* (botId: Bot.Id, profileId: BrowserContract.ProfileId, origin?: string) {
-		const current = yield* session(botId);
-		if (Option.exists(current, (open) => open.profile.id === profileId)) {
-			yield* close(botId);
+	const erase = Effect.fn("Browser.erase")(function* (profileId: BrowserContract.ProfileId, origin?: string) {
+		for (const [id, page] of yield* Ref.get(sessions)) {
+			if (page.profile.id === profileId) {
+				yield* close(id);
+			}
 		}
 		yield* views.erase(profileId, origin);
 	});
 
-	const forget = Effect.fn("Browser.forget")(function* (botId: Bot.Id) {
-		yield* close(botId);
-		const all = yield* profiles.list(botId);
-		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
+	const checkAccess = Effect.fn("Browser.checkAccess")(function* (botId: Bot.Id) {
+		const current = yield* session(botId);
+		if (Option.isSome(current) && !(yield* profiles.allowed(botId, current.value.profile.id))) {
+			yield* close(botId);
+		}
 	});
 
 	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id, reason: string) {
@@ -415,7 +421,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap((map) => Effect.forEach([...map.keys()], close, { discard: true })),
 	));
 
-	return Service.of({ browse, visit, visible, present, waiting, answer, close, erase, forget, watch });
+	return Service.of({ browse, visit, visible, present, waiting, answer, close, erase, checkAccess, watch });
 });
 
 export const layer = Layer.effect(Service, make);

@@ -365,6 +365,42 @@ const browserSites = Effect.gen(function* () {
 	)`;
 });
 
+const sharedProfiles = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE browser_sites RENAME TO private_sites`;
+	yield* sql`ALTER TABLE browser_profiles RENAME TO private_profiles`;
+	yield* sql`CREATE TABLE browser_profiles (
+		id text PRIMARY KEY NOT NULL,
+		name text NOT NULL,
+		createdAt text NOT NULL,
+		source text
+	)`;
+	yield* sql`INSERT INTO browser_profiles SELECT p.id, p.name, p.createdAt, b.name
+		FROM private_profiles p JOIN bots b ON b.id = p.botId ORDER BY p.rowid`;
+	yield* sql`CREATE TABLE browser_access (
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,
+		PRIMARY KEY (botId, profileId)
+	)`;
+	yield* sql`INSERT INTO browser_access SELECT botId, id FROM private_profiles`;
+	yield* sql`CREATE TABLE browser_default (
+		slot integer PRIMARY KEY CHECK (slot = 1),
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade
+	)`;
+	yield* sql`CREATE TRIGGER default_browser_access AFTER INSERT ON bots BEGIN
+		INSERT INTO browser_access SELECT NEW.id, profileId FROM browser_default;
+	END`;
+	yield* sql`CREATE TABLE browser_sites (
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,
+		origin text NOT NULL,
+		sealed text,
+		PRIMARY KEY (profileId, origin)
+	)`;
+	yield* sql`INSERT INTO browser_sites SELECT profileId, origin, sealed FROM private_sites`;
+	yield* sql`DROP TABLE private_sites`;
+	yield* sql`DROP TABLE private_profiles`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -380,4 +416,5 @@ export const all = {
 	"12_conversation_indexes": conversationIndexes,
 	"13_session_instructions": sessionInstructions,
 	"14_browser_sites": browserSites,
+	"15_shared_profiles": sharedProfiles,
 };

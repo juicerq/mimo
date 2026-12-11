@@ -75,7 +75,7 @@ export const handlers = SiteRpcs.toLayer(Effect.gen(function* () {
 		}),
 		"Sites.remove": Effect.fnUntraced(function* ({ botId, id, origin }) {
 			yield* site(botId, id, origin);
-			yield* browser.erase(botId, id, origin).pipe(Effect.mapError(failed));
+			yield* browser.erase(id, origin).pipe(Effect.mapError(failed));
 			yield* sql`DELETE FROM browser_sites WHERE profileId = ${id} AND origin = ${origin}`.pipe(Effect.orDie);
 		}),
 		"Sites.save": Effect.fnUntraced(function* ({ botId, id, origin, credential, key, intent, details }) {
