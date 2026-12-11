@@ -30,9 +30,16 @@ export interface Inquiry {
 	readonly answers: Conversation.Answers;
 }
 
+export interface Speech {
+	readonly text: string;
+	readonly done: boolean;
+	readonly attachments: readonly string[];
+	readonly alert?: Conversation.Alert;
+}
+
 export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
-	readonly speak: (text: string, done: boolean, attachments: readonly string[]) => Effect.Effect<void, string>;
+	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
 	readonly inquire: (form: Conversation.Form) => Effect.Effect<Inquiry>;
@@ -61,15 +68,16 @@ const makeEmpty = <const Name extends string>(name: Name, description: string) =
 	dependencies: [Turn],
 });
 
-const SendMessage = make("send_message", "Manda uma mensagem para a pessoa. É o único canal com ela: texto fora desta tool, inclusive o comentário ao lado de outra tool, é descartado sem ela ver. Use para dizer o que vai fazer, para dar notícia quando algo muda durante o trabalho, chamando junto com a próxima tool, e para a resposta final, com done: true. Para mostrar algo em vez de descrever, anexe o arquivo: uma captura de tela, uma imagem, um vídeo ou uma página HTML.", {
+const SendMessage = make("send_message", "Manda uma mensagem para a pessoa. É o único canal com ela: texto fora desta tool, inclusive o comentário ao lado de outra tool, é descartado sem ela ver. Use para dizer o que vai fazer, para dar notícia quando algo muda durante o trabalho, chamando junto com a próxima tool, e para a resposta final, com done: true. Para mostrar algo em vez de descrever, anexe o arquivo: uma captura de tela, uma imagem, um vídeo ou uma página HTML. Para entregar um arquivo que você criou ou mudou, anexe o caminho dele.", {
 	text: described(Schema.Trim.check(Schema.isMinLength(1)), "O que a pessoa vai ler, em markdown."),
 	done: described(Schema.Boolean, "true se esta é a resposta final: o turno termina depois desta resposta. false se é uma notícia no meio do trabalho, e você ainda vai chamar mais tools."),
-	attachments: Schema.optionalKey(described(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(6)), "Caminhos completos de arquivos neste computador, que aparecem na conversa: imagem (png, jpg, gif, webp), vídeo (mp4, webm, mov) ou página .html. A página roda isolada, sem internet e sem acesso ao mimo, então ela precisa ser um arquivo único, com o CSS e o JavaScript dentro dele. Use uma página para tabela, gráfico, prévia de interface ou qualquer coisa que se entende melhor vendo.")),
+	attachments: Schema.optionalKey(described(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(6)), "Caminhos completos de arquivos neste computador. Imagem (png, jpg, gif, webp), vídeo (mp4, webm, mov) e página .html aparecem dentro da conversa. A página roda isolada, sem internet e sem acesso ao mimo, então ela precisa ser um arquivo único, com o CSS e o JavaScript dentro dele; use para gráfico ou algo que a pessoa mexe. Qualquer outro arquivo (md, json, pdf, csv, planilha, código) aparece como uma linha com o nome, que ela abre ou mostra na pasta; não escreva o caminho no texto.")),
+	alert: Schema.optionalKey(described(Conversation.Alert, "Só para um problema grave que a pessoa precisa saber agora, como um arquivo ou pasta que sumiu, um pagamento que falhou ou um prazo que venceu. A mensagem fica fixa no topo da conversa até ela resolver; escreva numa frase só o que aconteceu. action é um pedido curto que ela pode mandar com um clique, como \"Procurar na lixeira\", escrito como ela pediria.")),
 });
 
 const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na conversa e espera a resposta. Use quando você precisa de uma escolha, de um dado que só ela tem ou de uma senha, em vez de adivinhar ou de pedir em texto solto. Cada campo tem um tipo: text (resposta livre), choice (uma entre as options), confirm (sim ou não) ou secret (senha, chave ou token). Um secret nunca chega a você como texto: o valor vai para um arquivo que só a pessoa lê e você recebe o caminho dele. Use o arquivo dentro do comando que precisa do valor, como $(cat caminho), e nunca imprima nem repita o conteúdo. A pessoa pode recusar.", {
 	title: described(Schema.NonEmptyString, "Uma frase que diz para que são as respostas."),
-	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice."),
+	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice. Em choice, recommended é a option que você recomenda: ela já vem marcada e a pessoa só confirma. Recomende sempre que tiver uma opinião. Em choice a pessoa também pode escrever outra resposta."),
 });
 
 const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais.");
@@ -235,7 +243,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 				return [field.name, value === "yes"] as const;
 			case "choice":
 				if (!field.options?.includes(value)) {
-					return yield* Effect.fail(`A resposta de ${field.name} não está entre as options.`);
+					return [field.name, { other: value }] as const;
 				}
 				return [field.name, value] as const;
 			case "secret":
@@ -246,9 +254,9 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	const account = (query: string | undefined) => gmail.resolve(Option.fromNullishOr(query)).pipe(Effect.mapError(reason));
 
 	return Tools.of({
-		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done, attachments }) {
+		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done, attachments, alert }) {
 			const turn = yield* Turn;
-			yield* turn.speak(text, done, attachments ?? []);
+			yield* turn.speak({ text, done, attachments: attachments ?? [], ...alert !== undefined && { alert } });
 			return yield* json({ sent: true } satisfies typeof ToolResults.Sent.Type);
 		}),
 		current_time: Effect.fn("Toolkit.current_time")(function* () {
@@ -390,6 +398,10 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const lacking = form.fields.find((field) => field.kind === "choice" && (field.options?.length ?? 0) < 2);
 			if (lacking) {
 				return yield* Effect.fail(`O campo ${lacking.name} é choice e precisa de pelo menos duas options.`);
+			}
+			const stray = form.fields.find((field) => field.recommended !== undefined && (field.kind !== "choice" || !(field.options ?? []).includes(field.recommended)));
+			if (stray) {
+				return yield* Effect.fail(`O campo ${stray.name} recomenda algo que não está nas options. recommended só vale em choice e precisa ser uma das options.`);
 			}
 			const reply = yield* turn.inquire(form);
 			if (!reply.approved) {

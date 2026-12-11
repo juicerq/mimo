@@ -81,7 +81,7 @@ const handlers = HttpApiBuilder.group(Control.Api, "bots", Effect.fn(function* (
 			if (outcome.value.failure !== null) {
 				return { status: "failed", reason: outcome.value.failure } satisfies Control.Reply;
 			}
-			return { status: "done", text: outcome.value.text, files: images.path(bot.id, outcome.value.media) } satisfies Control.Reply;
+			return { status: "done", text: outcome.value.text, files: [...images.path(bot.id, outcome.value.media), ...outcome.value.files] } satisfies Control.Reply;
 		}),
 		stop: Effect.fn("Control.stop")(function* ({ params }) {
 			const bot = yield* find(params.name);

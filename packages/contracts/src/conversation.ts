@@ -27,6 +27,7 @@ export const Field = Schema.Struct({
 	label: Schema.NonEmptyString,
 	kind: FieldKind,
 	options: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+	recommended: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type Field = typeof Field.Type;
 
@@ -39,6 +40,13 @@ export type Form = typeof Form.Type;
 export const Answers = Schema.Record(Schema.String, Schema.String);
 export type Answers = typeof Answers.Type;
 
+export const Alert = Schema.Struct({
+	action: Schema.optionalKey(Schema.NonEmptyString),
+});
+export type Alert = typeof Alert.Type;
+
+const Names = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+
 export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("user"), text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("external"), from: Schema.String, text: Schema.String, images: Schema.Array(Schema.String) }),
@@ -46,7 +54,7 @@ export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("warning"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("resumed") }),
-	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
+	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String, media: Names, files: Names, alert: Schema.optionalKey(Alert) }),
 	Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String, toolName: Schema.String, input: Schema.Unknown }),
 	Schema.Struct({ type: Schema.Literal("asked"), id: Schema.String, peer: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("answered"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
@@ -65,6 +73,7 @@ export type Event = typeof Event.Type;
 
 export const Recorded = Schema.Struct({
 	seq: Schema.Number,
+	at: Schema.Number,
 	event: Event,
 });
 export type Recorded = typeof Recorded.Type;

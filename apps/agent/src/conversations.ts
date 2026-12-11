@@ -333,7 +333,7 @@ const make = Effect.gen(function* () {
 		if (!trailing) {
 			return Option.some(NO_FINAL);
 		}
-		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [] }).pipe(
+		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
 			Effect.catchTag("Records.Refused", () => Effect.void),
 		);
 		return Option.none<string>();
@@ -370,10 +370,12 @@ const make = Effect.gen(function* () {
 		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
-			speak: (text, done, attachments) => Effect.gen(function* () {
-				const media = yield* Effect.forEach(attachments, (source) => images.keep(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+			speak: ({ text, done, attachments, alert }) => Effect.gen(function* () {
+				const attached = yield* Effect.forEach(attachments, (source) => images.attach(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+				const media = attached.flatMap((item) => item.kind === "media" ? [item.name] : []);
+				const files = attached.flatMap((item) => item.kind === "file" ? [item.path] : []);
 				const id = yield* random.uuidV4();
-				yield* records.speak(chat.key, turnId, { id, text, done, media }).pipe(
+				yield* records.speak(chat.key, turnId, { id, text, done, media, files, ...alert !== undefined && { alert } }).pipe(
 					Effect.mapError((error) => error._tag === "Records.Refused" ? error.reason : "Não foi possível salvar a fala."),
 				);
 			}),

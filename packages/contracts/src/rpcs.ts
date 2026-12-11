@@ -98,6 +98,8 @@ export const WindowRpcs = RpcGroup.make(
 	Rpc.make("Window.toggleMaximized"),
 	Rpc.make("Window.close"),
 	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
+	Rpc.make("Window.openFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
+	Rpc.make("Window.revealFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
 );
 export const UpdateRpcs = RpcGroup.make(
 	Rpc.make("Update.watch", { success: Update.schema, stream: true }),

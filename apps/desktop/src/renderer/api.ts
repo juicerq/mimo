@@ -82,6 +82,8 @@ export class Maximized extends UiRpc.StreamService<Maximized>()("mimo/Maximized"
 export class Minimize extends UiRpc.CommandService<Minimize>()("mimo/Minimize", { ...target, tag: "Window.minimize" }) {}
 export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mimo/ToggleMaximized", { ...target, tag: "Window.toggleMaximized" }) {}
 export class Close extends UiRpc.CommandService<Close>()("mimo/Close", { ...target, tag: "Window.close" }) {}
+export class OpenFile extends UiRpc.CommandService<OpenFile>()("mimo/OpenFile", { ...target, tag: "Window.openFile" }) {}
+export class RevealFile extends UiRpc.CommandService<RevealFile>()("mimo/RevealFile", { ...target, tag: "Window.revealFile" }) {}
 
 export class UpdateState extends UiRpc.StreamService<UpdateState>()("mimo/UpdateState", { ...target, tag: "Update.watch" }) {}
 export class CheckUpdate extends UiRpc.CommandService<CheckUpdate>()("mimo/CheckUpdate", { ...target, tag: "Update.check" }) {}
@@ -99,7 +101,7 @@ export const layer = Layer.mergeAll(
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
 	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
-	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
+	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer, OpenFile.layer, RevealFile.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,
 );

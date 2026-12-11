@@ -48,6 +48,91 @@ const PRIMARY = new Map<string, string>([
 	["webfetch", "url"],
 ]);
 
+const DOING = new Map<string, string>([
+	["bash", "Rodando um comando"],
+	["read", "Lendo um arquivo"],
+	["write", "Escrevendo um arquivo"],
+	["edit", "Mexendo num arquivo"],
+	["glob", "Procurando arquivos"],
+	["grep", "Procurando no código"],
+	["web_search", "Pesquisando na web"],
+	["websearch", "Pesquisando na web"],
+	["web_fetch", "Abrindo uma página"],
+	["webfetch", "Abrindo uma página"],
+	["browse", "Usando o navegador"],
+	["ask_bot", "Perguntando para outro bot"],
+	["ask_user", "Esperando sua resposta"],
+	["search_history", "Procurando no que já foi dito"],
+	["read_history", "Relendo o que já foi dito"],
+]);
+
+interface Tally {
+	readonly one: string;
+	readonly many: (count: number) => string;
+}
+
+const TALLIES = new Map<string, Tally>([
+	["search", { one: "pesquisou na web", many: (count) => `fez ${count} pesquisas na web` }],
+	["fetch", { one: "abriu uma página", many: (count) => `abriu ${count} páginas` }],
+	["read", { one: "leu um arquivo", many: (count) => `leu ${count} arquivos` }],
+	["write", { one: "mexeu num arquivo", many: (count) => `mexeu em ${count} arquivos` }],
+	["run", { one: "rodou um comando", many: (count) => `rodou ${count} comandos` }],
+	["find", { one: "procurou nos arquivos", many: () => "procurou nos arquivos" }],
+	["browse", { one: "usou o navegador", many: () => "usou o navegador" }],
+	["other", { one: "deu mais um passo", many: (count) => `deu mais ${count} passos` }],
+	["alone", { one: "deu um passo", many: (count) => `deu ${count} passos` }],
+]);
+
+const GROUPS = new Map<string, string>([
+	["web_search", "search"],
+	["websearch", "search"],
+	["web_fetch", "fetch"],
+	["webfetch", "fetch"],
+	["read", "read"],
+	["write", "write"],
+	["edit", "write"],
+	["bash", "run"],
+	["glob", "find"],
+	["grep", "find"],
+	["browse", "browse"],
+]);
+
+const TALLY_PARTS = 3;
+
+const joined = (parts: readonly string[]): string => {
+	if (parts.length <= 1) {
+		return parts.join("");
+	}
+	return `${parts.slice(0, -1).join(", ")} e ${parts.at(-1) ?? ""}`;
+};
+
+export const doing = (name: string): string => DOING.get(name.toLowerCase()) ?? "Trabalhando";
+
+export const tally = (names: readonly string[]): string => {
+	const counts = new Map<string, number>();
+	for (const name of names) {
+		const label = LABELS.get(name.toLowerCase());
+		const group = GROUPS.get(name.toLowerCase()) ?? (label === undefined ? "other" : `${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+		counts.set(group, (counts.get(group) ?? 0) + 1);
+	}
+	const ranked = [...counts].filter(([group]) => group !== "other").sort((left, right) => right[1] - left[1]);
+	const shown = ranked.slice(0, TALLY_PARTS);
+	const rest = names.length - shown.reduce((sum, [, count]) => sum + count, 0);
+	const leftover = shown.length === 0 ? "alone" : "other";
+	const parts = [...shown, ...(rest > 0 ? [[leftover, rest] as const] : [])].map(([group, count]) => {
+		const words = TALLIES.get(group);
+		if (words === undefined) {
+			return group;
+		}
+		if (count !== 1) {
+			return words.many(count);
+		}
+		return words.one;
+	});
+	const text = joined(parts);
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+};
+
 const DETAIL_CHARACTERS = 600;
 const GIST_CHARACTERS = 160;
 

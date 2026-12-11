@@ -33,7 +33,10 @@ Preconditions:
 
 ## Gotchas
 
-- Com o Detalhe em `Breve` (padrão), as linhas de tool não existem na árvore. `wait` num nome de tool falha por isso, não porque a tool não rodou.
+- Com o Detalhe em `Breve` (padrão), as linhas de tool e a linha de trabalho não existem na árvore. `wait` num nome de tool falha por isso, não porque a tool não rodou.
+- Em `Completo`, as tools seguidas viram uma linha de trabalho. Enquanto roda, ela é um `status` com o que o Bot faz e o relógio (`Pesquisando na web · …`); quando acaba, é um `DisclosureTriangle` com o resumo (`Rodou 3 comandos · 5 s`) que abre cada tool.
+- Um arquivo anexado (`files` na Fala) é um botão com o caminho no `title`. Não clique em Abrir nem em Mostrar na pasta: os dois abrem programas na tela da pessoa. Para provar o caminho de erro, mova o arquivo e clique no nome: a linha mostra "Esse arquivo não está mais lá.".
+- Uma página `.html` anexada vira um quadro com "Abrir ao lado" e "Tela cheia"; aberta ao lado, a conversa mostra "<título> · aberto ao lado". Escape fecha a tela cheia.
 - `send` decide o fim do turno pelo estado do título, que atualiza a cada segundo. Um turno muito curto pode nem aparecer como `trabalhando`; o `send` avisa e retorna depois de 8 s.
 - Cada Fala é uma `send_message` inteira, gravada antes de aparecer; o texto que o modelo escreve fora dela é rascunho e não aparece na tela. Um turno pode ter várias Falas: espere o marcador final (a Fala com `done`), não a primeira.
 - O campo guarda o rascunho por bot enquanto o app está aberto.

@@ -54,6 +54,8 @@ interface Speech {
 	readonly text: string;
 	readonly done: boolean;
 	readonly media: readonly string[];
+	readonly files: readonly string[];
+	readonly alert?: Conversation.Alert;
 }
 
 interface Window {
@@ -89,6 +91,7 @@ export interface Outcome {
 	readonly failure: string | null;
 	readonly text: string;
 	readonly media: readonly string[];
+	readonly files: readonly string[];
 }
 
 export function key(chat: Conversation.Chat): string {
@@ -175,14 +178,26 @@ function completion(turn: Turn, failure: Option.Option<string>): { status: "inte
 }
 
 const MessageRow = Schema.Struct({ seq: Schema.Number, id: Schema.String, message: Schema.String });
-const RecordRow = Schema.Struct({ seq: Schema.Number, event: Schema.String });
+const RecordRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, event: Schema.String });
 const SpokenRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, conversationId: Bot.Id, event: Schema.String });
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
 const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
 const MediaJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const encodeMedia = Schema.encodeEffect(MediaJson);
-const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: MediaJson });
+const AlertJson = Schema.NullOr(Schema.fromJsonString(Conversation.Alert));
+const encodeAlert = Schema.encodeEffect(AlertJson);
+const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: MediaJson, files: MediaJson, alert: AlertJson });
+
+const sameSpeech = (found: typeof SpeechRow.Type, turnId: string, speech: Speech): boolean =>
+	found.turnId === turnId &&
+	found.text === speech.text &&
+	found.done === speech.done &&
+	sameNames(found.media, speech.media) &&
+	sameNames(found.files, speech.files) &&
+	sameAlert(found.alert, speech.alert);
+
+const sameAlert = (left: Conversation.Alert | null, right: Conversation.Alert | undefined): boolean => (left?.action ?? null) === (right?.action ?? null) && (left === null) === (right === undefined);
 
 const sameNames = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((name, index) => name === right[index]);
 const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(MessageRow));
@@ -250,10 +265,10 @@ const make = Effect.gen(function* () {
 	});
 
 	const since = Effect.fnUntraced(function* (conversationId: string, cursor: number) {
-		const rows = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND seq > ${cursor} ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
+		const rows = yield* sql`SELECT seq, at, event FROM records WHERE conversationId = ${conversationId} AND seq > ${cursor} ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 		return {
 			cursor: rows.at(-1)?.seq ?? cursor,
-			events: rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Conversation.Recorded => ({ seq: row.seq, event })))),
+			events: rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Conversation.Recorded => ({ seq: row.seq, at: row.at, event })))),
 		};
 	});
 
@@ -393,10 +408,10 @@ const make = Effect.gen(function* () {
 
 	const speak = Effect.fn("Records.speak")(function* (conversationId: string, turnId: string, speech: Speech) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			const existing = yield* sql`SELECT turnId, text, done, media FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
+			const existing = yield* sql`SELECT turnId, text, done, media, files, alert FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
 			const found = existing[0];
 			if (found) {
-				if (found.turnId !== turnId || found.text !== speech.text || found.done !== speech.done || !sameNames(found.media, speech.media)) {
+				if (!sameSpeech(found, turnId, speech)) {
 					return yield* new Refused({ reason: "Esta fala já foi enviada com outro conteúdo." });
 				}
 				return;
@@ -409,10 +424,32 @@ const make = Effect.gen(function* () {
 				return yield* new Refused({ reason: "A fala final deste turno já foi enviada." });
 			}
 			const at = yield* Clock.currentTimeMillis;
-			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0, media: yield* encodeMedia(speech.media) })}`;
+			yield* sql`INSERT INTO speeches ${sql.insert({
+				conversationId,
+				turnId,
+				callId: speech.id,
+				text: speech.text,
+				done: speech.done ? 1 : 0,
+				media: yield* encodeMedia(speech.media),
+				files: yield* encodeMedia(speech.files),
+				alert: yield* encodeAlert(speech.alert ?? null),
+			})}`;
 			const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
-			yield* appendItem(conversationId, { kind: "assistant", text: "", calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done, ...speech.media.length > 0 && { attachments: speech.media } } }], cut: true, at }, said);
-			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text, media: speech.media } });
+			const attachments = [...speech.media, ...speech.files];
+			yield* appendItem(conversationId, {
+				kind: "assistant",
+				text: "",
+				calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done, ...attachments.length > 0 && { attachments }, ...speech.alert !== undefined && { alert: speech.alert } } }],
+				cut: true,
+				at,
+			}, said);
+			yield* appendRecord({
+				conversationId,
+				turnId,
+				id: `speech:${turnId}:${speech.id}`,
+				at,
+				event: { type: "reply", text: speech.text, media: speech.media, files: speech.files, ...speech.alert !== undefined && { alert: speech.alert } },
+			});
 			if (speech.done) {
 				yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
 			}
@@ -477,7 +514,7 @@ const make = Effect.gen(function* () {
 			if (Option.isSome(by)) {
 				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${by.value.reason} WHERE id = ${by.value.id}`;
 			}
-			const approvals = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND kind IN ('approval', 'approval-resolved') ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
+			const approvals = yield* sql`SELECT seq, at, event FROM records WHERE conversationId = ${conversationId} AND kind IN ('approval', 'approval-resolved') ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 			const events = approvals.flatMap((row) => Option.toArray(decodeEvent(row.event)));
 			const pending = new Set<string>();
 			for (const event of events) {
@@ -514,12 +551,13 @@ const make = Effect.gen(function* () {
 		if (!turn || turn.status === "running" || turn.status === "stopping") {
 			return Option.none<Outcome>();
 		}
-		const replies = yield* sql`SELECT seq, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeRecords));
+		const replies = yield* sql`SELECT seq, at, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeRecords));
 		const reply = Option.flatMap(Option.fromNullishOr(replies[0]), (row) => decodeEvent(row.event));
 		const text = Option.match(reply, { onNone: () => "", onSome: (event) => event.type === "reply" ? event.text : "" });
 		const media = Option.match(reply, { onNone: () => [], onSome: (event): readonly string[] => event.type === "reply" ? event.media : [] });
+		const files = Option.match(reply, { onNone: () => [], onSome: (event): readonly string[] => event.type === "reply" ? event.files : [] });
 		const failure = turn.failure ?? (turn.status === "interrupted" ? "O trabalho foi parado." : null);
-		return Option.some({ failure, text, media });
+		return Option.some({ failure, text, media, files });
 	}, failing("answerFor"));
 
 	const spend = Effect.fn("Records.spend")(function* (conversationId: string, turnId: string, spent: Spend) {
