@@ -6,6 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -13,6 +14,7 @@ import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
 import type { IconNode } from "lucide";
 import { ChevronRight, CircleX, Clock, LoaderCircle, MessageSquare, RotateCcw, Send, Square, TriangleAlert, Wrench } from "lucide";
+import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
@@ -23,7 +25,7 @@ import { Prose } from "./prose.ts";
 import { turnLabel, Working } from "./status.ts";
 import * as Tools from "./tools.ts";
 import { cx, Icon } from "./ui.ts";
-import { Watch } from "./watch.ts";
+import { chatOf, Watch } from "./watch.ts";
 
 const CONNECT_GMAIL = "connect_gmail";
 const ASK_USER = "ask_user";
@@ -42,7 +44,15 @@ const TONES = {
 	err: { line: "text-destructive", icon: null },
 };
 
-const TranscriptMessage = UiSchema.TaggedEnum({ ReachedEarlier: {}, ClickedPeer: { peer: Schema.String }, Painted: {} });
+const TranscriptMessage = UiSchema.TaggedEnum({
+	ReachedEarlier: {},
+	SoughtFound: {},
+	LoadedEarlier: { page: Conversation.Page },
+	FailedEarlier: {},
+	RetriedEarlier: {},
+	ClickedPeer: { peer: Schema.String },
+	Painted: {},
+});
 const TranscriptEvents = UiSchema.TaggedEnum({ OpenedPeer: { peer: Schema.String }, Painted: {} });
 
 type Message = typeof TranscriptMessage.Type;
@@ -69,6 +79,8 @@ const WatchEarlier = Mount.makeStream("WatchEarlier", {}, (node: HTMLElement) =>
 		),
 	),
 );
+
+const Seek = Mount.make("Seek", {}, () => Effect.void);
 
 export const Found = Schema.Struct({ seq: Schema.Number, nonce: Schema.Number });
 export type Found = typeof Found.Type;
@@ -364,6 +376,42 @@ const emptyView = (h: Tags, name: string) =>
 		),
 	);
 
+const earlierFailed = (h: Tags, loading: boolean) =>
+	h.div.key("earlier:failed").class("column flex items-center justify-center gap-2 pt-2 pb-3 text-xs text-muted-foreground").children(
+		h.span.children("Não deu para carregar as mensagens anteriores."),
+		h.button
+			.attr("type", "button")
+			.disabled(loading)
+			.class("cursor-pointer rounded font-medium text-foreground hover:underline focus-visible:outline-2 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline")
+			.on("click", TranscriptMessage.RetriedEarlier())
+			.children(loading ? "Carregando…" : "Tentar de novo"),
+	);
+
+const markers = (h: Tags, options: { readonly start: number; readonly shift: number; readonly more: boolean; readonly loading: boolean; readonly failed: boolean; readonly found: Found | null }) => [
+	options.start === 0 && options.more && options.failed && earlierFailed(h, options.loading),
+	(options.start > 0 || (options.more && !options.failed)) &&
+		h.div.key(`earlier:${options.start}:${options.shift}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
+	options.found !== null &&
+		options.more &&
+		!options.loading &&
+		!options.failed &&
+		h.div.key(`seek:${options.found.nonce}`).onMount(Seek().pipe(Mount.map(() => TranscriptMessage.SoughtFound()))),
+];
+
+const laidOut = (feed: Feed.Feed, older: Feed.Earlier | null, failures: readonly Feed.Failure[]) => {
+	const { feed: merged, shift } = Feed.joined(feed, older);
+	const rows = Feed.withFailures(merged.rows, failures.map((failure) => ({ ...failure, at: failure.at + shift })));
+	return { merged, rows, shift };
+};
+
+const loadEarlier = (props: { readonly botId: Bot.Id; readonly askedBy: Bot.Id | null }, before: number, until?: number) =>
+	Api.Earlier.make({ chat: chatOf(props), before, ...(until === undefined ? {} : { until }) }).pipe(
+		Command.match({
+			onSuccess: (page) => TranscriptMessage.LoadedEarlier({ page }),
+			onFailure: () => TranscriptMessage.FailedEarlier(),
+		}),
+	);
+
 const painted = Painted().pipe(Mount.map(() => TranscriptMessage.Painted()));
 
 export const Transcript = Html.component({
@@ -376,30 +424,60 @@ export const Transcript = Html.component({
 		failures: Schema.Array(Feed.Failure),
 		found: Schema.NullOr(Found),
 	}),
-	model: Schema.Struct({ from: Schema.NullOr(Schema.Int) }),
+	model: Schema.Struct({ from: Schema.NullOr(Schema.Int), older: Schema.NullOr(Feed.Earlier), loading: Schema.Boolean, failed: Schema.Boolean }),
 	message: TranscriptMessage,
 	events: TranscriptEvents,
 	slots: ["dock"],
 	queries: { feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }) } },
 }).make({
-	init: () => ({ from: null }),
+	init: () => ({ from: null, older: null, loading: false, failed: false }),
 	update: {
 		ReachedEarlier: ($) => {
 			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
-			const rows = Feed.withFailures(feed.rows, $.props.failures);
+			const { rows, merged } = laidOut(feed, $.model.older, $.props.failures);
 			const start = $.model.from ?? Feed.pageStart(rows, rows.length);
-			if (start === 0) {
+			if (start > 0) {
+				return $.evolve({ from: Feed.pageStart(rows, start) });
+			}
+			if ($.model.loading || $.model.failed || !merged.earlier) {
 				return $.model;
 			}
-			return $.evolve({ from: Feed.pageStart(rows, start) });
+			return $.evolve({ loading: true }).run(loadEarlier($.props, merged.oldest));
 		},
+		RetriedEarlier: ($) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			const { merged, rows } = laidOut(feed, $.model.older, $.props.failures);
+			if ($.model.loading || !merged.earlier) {
+				return $.model;
+			}
+			const { found } = $.props;
+			const until = found === null || rows.some((row) => isFound(row, found)) ? undefined : found.seq;
+			return $.evolve({ loading: true }).run(loadEarlier($.props, merged.oldest, until));
+		},
+		SoughtFound: ($) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			const { merged } = laidOut(feed, $.model.older, $.props.failures);
+			if ($.model.loading || $.model.failed || !merged.earlier || $.props.found === null) {
+				return $.model;
+			}
+			return $.evolve({ loading: true }).run(loadEarlier($.props, merged.oldest, $.props.found.seq));
+		},
+		LoadedEarlier: ($, { page }) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			const before = laidOut(feed, $.model.older, $.props.failures).rows;
+			const older = Feed.extend(feed, $.model.older, page);
+			const after = laidOut(feed, older, $.props.failures).rows;
+			const base = $.model.from ?? Feed.pageStart(before, before.length);
+			return $.set({ from: Feed.pageStart(after, base + after.length - before.length), older, loading: false, failed: false });
+		},
+		FailedEarlier: ($) => $.evolve({ loading: false, failed: true }),
 		ClickedPeer: ($, { peer }) => $.emit(TranscriptEvents.OpenedPeer({ peer })),
 		Painted: ($) => $.emit(TranscriptEvents.Painted()),
 	},
 	view: (h, model) => {
 		const { name, level, botId } = h.props;
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
-		const rows = Feed.withFailures(feed.rows, h.props.failures);
+		const { rows, merged, shift } = laidOut(feed, model.older, h.props.failures);
 		const empty = rows.length === 0 && feed.turn === "idle";
 		const target = rows.findIndex((row) => isFound(row, h.props.found));
 		const paged = model.from ?? Feed.pageStart(rows, rows.length);
@@ -415,9 +493,8 @@ export const Transcript = Html.component({
 			feed.ready &&
 				!empty &&
 				h.div.class("column shrink-0 grow pt-2 pb-11").onMount(painted).children(
-					start > 0 &&
-						h.div.key(`earlier:${start}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
-					visible.map(({ row, index }, position) => rowView(h, row, index, scope, placeOf(row, visible[position - 1]?.row))),
+					markers(h, { start, shift, more: merged.earlier, loading: model.loading, failed: model.failed, found: target === -1 ? h.props.found : null }),
+					visible.map(({ row, index }, position) => rowView(h, row, index - shift, scope, placeOf(row, visible[position - 1]?.row))),
 					label !== null && Working(h, { props: { name, label } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),

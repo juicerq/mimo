@@ -20,7 +20,7 @@ const fold = (feed: Feed.Feed, step: Step): Feed.Feed => {
 	return Feed.warn(feed, step.text);
 };
 
-const chatOf = ({ botId, askedBy }: { readonly botId: Bot.Id; readonly askedBy: Bot.Id | null }): Conversation.Chat => {
+export const chatOf = ({ botId, askedBy }: { readonly botId: Bot.Id; readonly askedBy: Bot.Id | null }): Conversation.Chat => {
 	if (askedBy === null) {
 		return { botId };
 	}

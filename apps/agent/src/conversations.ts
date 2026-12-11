@@ -90,6 +90,7 @@ interface External {
 
 export interface Interface {
 	readonly watch: (chat: Conversation.Chat) => Stream.Stream<Conversation.Batch, Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly earlier: (chat: Conversation.Chat, range: Records.Range) => Effect.Effect<Conversation.Page, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly send: (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly answer: (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly cancel: (botId: Bot.Id) => Effect.Effect<void, Conversation.Broken | Bot.Missing | Bot.Deleting>;
@@ -561,6 +562,11 @@ const make = Effect.gen(function* () {
 		Effect.map((opened) => records.watch(opened.key).pipe(Stream.mapError(broken))),
 	));
 
+	const earlier = Effect.fn("Conversations.earlier")(function* (chat: Conversation.Chat, range: Records.Range) {
+		const opened = yield* open(chat);
+		return yield* records.earlier(opened.key, range).pipe(Effect.mapError(broken));
+	});
+
 	const requireImages = Effect.fn("Conversations.requireImages")(function* (botId: Bot.Id) {
 		const bot = yield* bots.read(botId);
 		const model = yield* Option.match(bot, {
@@ -699,6 +705,7 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		watch,
+		earlier,
 		send,
 		answer,
 		cancel: cancelMain,

@@ -43,6 +43,11 @@ export const AgentRpcs = RpcGroup.make(
 		error: Schema.Union([BotErrors, Conversation.Broken]),
 		stream: true,
 	}),
+	Rpc.make("Conversation.earlier", {
+		payload: { chat: Conversation.Chat, before: Schema.Int, until: Schema.optionalKey(Schema.Int) },
+		success: Conversation.Page,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+	}),
 	Rpc.make("Conversation.send", {
 		payload: { ...BotInput, id: Schema.String.check(Schema.isUUID()), text: Schema.Trim, images: Schema.Array(Conversation.Pasted) },
 		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),

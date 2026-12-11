@@ -24,6 +24,7 @@ export class SetPurpose extends UiRpc.CommandService<SetPurpose>()("mimo/SetPurp
 	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
 }) {}
 
+export class Earlier extends UiRpc.CommandService<Earlier>()("mimo/Earlier", { ...target, tag: "Conversation.earlier" }) {}
 export class Send extends UiRpc.CommandService<Send>()("mimo/Send", { ...target, tag: "Conversation.send" }) {}
 export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...target, tag: "Conversation.answer" }) {}
 export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
@@ -81,7 +82,7 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mi
 export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
 	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
-	Send.layer, Answer.layer, Cancel.layer,
+	Earlier.layer, Send.layer, Answer.layer, Cancel.layer,
 	Search.layer, Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,

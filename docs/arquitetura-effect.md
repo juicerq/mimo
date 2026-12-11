@@ -70,7 +70,7 @@ O `RpcServer` usa `RpcServer.layerProtocolSocketServer` com `RpcSerialization.la
 3. o main só aceita portas vindas do `webContents` da própria janela (`event.sender !== window.webContents` descarta) e as põe numa `Queue`;
 4. o `SocketServer` tira cada porta da fila e roda o protocolo do RPC sobre ela, num escopo próprio que fecha quando a porta fecha.
 
-O cliente (`renderer/client.ts`) monta o `RpcClient` com `RpcClient.layerProtocolSocket` sobre o mesmo adaptador, e `renderer/api.ts` expõe cada RPC como um serviço `UiRpc` (`QueryService`, `StreamService` ou `CommandService`) que os componentes usam. Os `watch` de hoje (Bots, Conversa, logins, Navegador, janela maximizada) são RPCs de `Stream`.
+O cliente (`renderer/client.ts`) monta o `RpcClient` com `RpcClient.layerProtocolSocket` sobre o mesmo adaptador, e `renderer/api.ts` expõe cada RPC como um serviço `UiRpc` (`QueryService`, `StreamService` ou `CommandService`) que os componentes usam. Os `watch` de hoje (Bots, Conversa, logins, Navegador, janela maximizada) são RPCs de `Stream`. A fotografia da Conversa traz só os Turnos mais recentes (`earlier: true` diz que há mais); o `Conversation.earlier` busca o trecho anterior, e a tela (`Transcript`) dobra cada trecho em linhas e as junta à frente das que já tem (`Feed.joined`), sem mexer no `Watch`.
 
 Um erro com nome do agente chega à tela com o mesmo `_tag`. A tela decide o que mostrar por ele, e não lendo a mensagem.
 
@@ -130,7 +130,7 @@ Cada Conversa aberta é um `Chat` guardado num mapa por chave (`Records.key`: o 
 | `openOnce` com dois `Map` | um `Ref` com o mapa das Conversas abertas e um `Semaphore` de uma licença em volta de abrir: abrir duas vezes devolve a mesma, e um Bot que está sendo apagado (`Bot.Deleting`) não abre |
 | `running: Promise` e `execution.cancel()` | o Turno é uma fiber forkada no escopo da Conversa (`Effect.forkIn(chat.scope)`); parar é interromper essa fiber depois de gravar o motivo |
 | `accepting` encadeado à mão | um `Semaphore` de uma licença em volta de aceitar uma entrega, mais um contador de paradas (`stops`) que descobre um cancelamento ocorrido enquanto a entrega esperava a vez |
-| `watchers` e `watch()` com `Promise.withResolvers` | `Records.watch`: um `Stream` da fotografia (`reset: true`) seguida dos lotes novos, acordado pelas invalidações do `Reactivity` |
+| `watchers` e `watch()` com `Promise.withResolvers` | `Records.watch`: um `Stream` da fotografia (`reset: true`, só a cauda recente, que começa num `turn-started`) seguida dos lotes novos, acordado pelas invalidações do `Reactivity`; `Records.earlier` devolve o trecho anterior a um `seq`, também em Turnos inteiros |
 | `Approvals` com `resolve` guardado | uma fila de `Deferred`; só a primeira pendente aparece na tela, e interromper o Turno recusa todas |
 | `close()` | fechar o `Scope` da Conversa interrompe o Turno, as perguntas a outros Bots e o relé das respostas |
 | `fault` | uma falha de gravação (`Records.Failed`) vira o `fault` da Conversa: novas entregas viram `Conversation.Broken` e o Bot aparece como `failed` |

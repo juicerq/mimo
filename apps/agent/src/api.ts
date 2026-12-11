@@ -85,6 +85,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Bot.setPurpose": ({ botId, purpose }) => bots.update(botId, { purpose: purpose || null }),
 
 		"Conversation.watch": (chat) => conversations.watch(chat),
+		"Conversation.earlier": ({ chat, before, until }) => conversations.earlier(chat, { before, ...until !== undefined && { until } }),
 		"Conversation.send": Effect.fn("Api.send")(function* ({ botId, id, text, images }) {
 			if (text.length === 0 && images.length === 0) {
 				return yield* new Conversation.Refused({ reason: "Escreva alguma coisa ou cole uma imagem." });

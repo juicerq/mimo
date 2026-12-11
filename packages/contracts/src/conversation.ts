@@ -72,9 +72,16 @@ export type Recorded = typeof Recorded.Type;
 export const Batch = Schema.Struct({
 	reset: Schema.Boolean,
 	cursor: Schema.Number,
+	earlier: Schema.Boolean,
 	events: Schema.Array(Recorded),
 });
 export type Batch = typeof Batch.Type;
+
+export const Page = Schema.Struct({
+	earlier: Schema.Boolean,
+	events: Schema.Array(Recorded),
+});
+export type Page = typeof Page.Type;
 
 const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "mov"]);
 

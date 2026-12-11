@@ -17,6 +17,10 @@ import * as Facts from "./facts.ts";
 import type * as Search from "./search.ts";
 import * as Transcript from "./transcript.ts";
 
+const FIRST_BYTES = 64_000;
+const PAGE_BYTES = 192_000;
+const SCAN_RECORDS = 500;
+
 export class Failed extends Schema.TaggedError<Failed>()("Records.Failed", {
 	operation: Schema.String,
 	cause: Schema.Defect(),
@@ -79,6 +83,11 @@ const Spending = Schema.Struct({
 });
 type Spending = typeof Spending.Type;
 
+export interface Range {
+	readonly before: number;
+	readonly until?: number;
+}
+
 export interface Cut {
 	readonly botId: Bot.Id;
 	readonly turnId: string;
@@ -109,6 +118,7 @@ export interface Interface {
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
 	readonly spoken: Effect.Effect<readonly Search.Spoken[], Failed>;
 	readonly watch: (key: string) => Stream.Stream<Conversation.Batch, Failed>;
+	readonly earlier: (key: string, range: Range) => Effect.Effect<Conversation.Page, Failed>;
 	readonly changes: (key: string) => Stream.Stream<void, Failed>;
 	readonly emit: (key: string, event: Conversation.Event, turnId?: string) => Effect.Effect<void, Failed>;
 	readonly accepted: (key: string, id: string, entry: Transcript.Entry) => Effect.Effect<Option.Option<string>, Failed | Refused>;
@@ -176,6 +186,9 @@ function completion(turn: Turn, failure: Option.Option<string>): { status: "inte
 
 const MessageRow = Schema.Struct({ seq: Schema.Number, id: Schema.String, message: Schema.String });
 const RecordRow = Schema.Struct({ seq: Schema.Number, event: Schema.String });
+const BoundaryRow = Schema.Struct({ seq: Schema.Number, bytes: Schema.Number });
+const LatestRow = Schema.Struct({ seq: Schema.NullOr(Schema.Number) });
+const ExistsRow = Schema.Struct({ found: Schema.Number });
 const SpokenRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, conversationId: Bot.Id, event: Schema.String });
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
@@ -193,6 +206,9 @@ const decodeCompactions = Schema.decodeUnknownEffect(Schema.Array(CompactionRow)
 const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
 const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
 const decodeSpending = Schema.decodeUnknownEffect(Schema.Array(Spending));
+const decodeBoundaries = Schema.decodeUnknownEffect(Schema.Array(BoundaryRow));
+const decodeLatest = Schema.decodeUnknownEffect(Schema.Array(LatestRow));
+const decodeExists = Schema.decodeUnknownEffect(Schema.Array(ExistsRow));
 const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
 const decodeCuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id, turnId: Schema.String, entry: EntryJson })));
 
@@ -255,6 +271,44 @@ const make = Effect.gen(function* () {
 			cursor: rows.at(-1)?.seq ?? cursor,
 			events: rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Conversation.Recorded => ({ seq: row.seq, event })))),
 		};
+	});
+
+	const slice = Effect.fnUntraced(function* (conversationId: string, from: number, before: number) {
+		const rows = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND seq >= ${from} AND seq < ${before} ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
+		const exists = yield* sql`SELECT 1 AS found FROM records WHERE conversationId = ${conversationId} AND seq < ${from} LIMIT 1`.pipe(Effect.flatMap(decodeExists));
+		return {
+			cursor: rows.at(-1)?.seq ?? 0,
+			earlier: exists.length > 0,
+			events: rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Conversation.Recorded => ({ seq: row.seq, event })))),
+		};
+	});
+
+	const turnAtOrBefore = Effect.fnUntraced(function* (conversationId: string, seq: number) {
+		const rows = yield* sql`SELECT max(seq) AS seq FROM records WHERE conversationId = ${conversationId} AND kind = 'turn-started' AND seq <= ${seq}`.pipe(Effect.flatMap(decodeLatest));
+		return rows[0]?.seq ?? 0;
+	});
+
+	const turnBefore = Effect.fnUntraced(function* (conversationId: string, before: number, budget: number) {
+		const boundaries = yield* sql`
+			SELECT seq, bytes FROM (
+				SELECT seq, kind, sum(size) OVER (ORDER BY seq DESC) AS bytes FROM (
+					SELECT seq, kind, length(event) AS size FROM records
+					WHERE conversationId = ${conversationId} AND seq < ${before} ORDER BY seq DESC LIMIT ${SCAN_RECORDS}
+				)
+			) WHERE kind = 'turn-started' ORDER BY seq DESC`.pipe(Effect.flatMap(decodeBoundaries));
+		const chosen = boundaries.findLast((row) => row.bytes <= budget) ?? boundaries[0];
+		if (chosen !== undefined) {
+			return chosen.seq;
+		}
+		return yield* turnAtOrBefore(conversationId, before - 1);
+	});
+
+	const first = Effect.fnUntraced(function* (conversationId: string) {
+		return yield* sql.withTransaction(Effect.gen(function* () {
+			const start = yield* turnBefore(conversationId, Number.MAX_SAFE_INTEGER, FIRST_BYTES);
+			const tail = yield* slice(conversationId, start, Number.MAX_SAFE_INTEGER);
+			return { reset: true, ...tail } satisfies Conversation.Batch;
+		})).pipe(failing("watch"));
 	});
 
 	const open = Effect.fn("Records.open")(function* (chat: Conversation.Chat) {
@@ -341,18 +395,26 @@ const make = Effect.gen(function* () {
 
 	const changes = (conversationId: string) => reactivity.stream([`records:${conversationId}`], Effect.void).pipe(Stream.mapError((cause) => new Failed({ operation: "changes", cause })));
 
+	const earlier = Effect.fn("Records.earlier")(function* (conversationId: string, range: Range) {
+		return yield* sql.withTransaction(Effect.gen(function* () {
+			const fitted = yield* turnBefore(conversationId, range.before, PAGE_BYTES);
+			const start = range.until === undefined ? fitted : Math.min(fitted, yield* turnAtOrBefore(conversationId, range.until));
+			const { earlier: more, events } = yield* slice(conversationId, start, range.before);
+			return { earlier: more, events } satisfies Conversation.Page;
+		}));
+	}, failing("earlier"));
+
 	const watch = (conversationId: string): Stream.Stream<Conversation.Batch, Failed> => Stream.unwrap(Effect.gen(function* () {
-		const snapshot = yield* sql.withTransaction(since(conversationId, 0)).pipe(failing("watch"));
+		const snapshot = yield* first(conversationId);
 		const cursor = yield* Ref.make(snapshot.cursor);
-		const first: Conversation.Batch = { reset: true, cursor: snapshot.cursor, events: snapshot.events };
 		const next = Effect.gen(function* () {
 			const from = yield* Ref.get(cursor);
 			const batch = yield* since(conversationId, from);
 			yield* Ref.set(cursor, batch.cursor);
-			return { reset: false, cursor: batch.cursor, events: batch.events } satisfies Conversation.Batch;
+			return { reset: false, cursor: batch.cursor, earlier: false, events: batch.events } satisfies Conversation.Batch;
 		}).pipe(failing("watch"));
 		const later = reactivity.stream([`records:${conversationId}`], next).pipe(Stream.filter((batch) => batch.events.length > 0));
-		return Stream.concat(Stream.make(first), later);
+		return Stream.concat(Stream.make(snapshot), later);
 	}));
 
 	const emit = Effect.fn("Records.emit")(function* (conversationId: string, event: Conversation.Event, turnId?: string) {
@@ -549,7 +611,7 @@ const make = Effect.gen(function* () {
 	}, failing("dropSession"));
 
 	return Service.of({
-		open, active, latest, window, archive, compact, lastMessage, lastMessages, spoken, watch, changes, emit, accepted, start,
+		open, active, latest, window, archive, compact, lastMessage, lastMessages, spoken, watch, earlier, changes, emit, accepted, start,
 		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });

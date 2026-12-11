@@ -28,15 +28,25 @@ export type Turn = typeof Turn.Type;
 export const schema = Schema.Struct({
 	ready: Schema.Boolean,
 	cursor: Schema.Number,
+	oldest: Schema.Number,
+	earlier: Schema.Boolean,
 	rows: Schema.Array(Row),
 	turn: Turn,
 });
 export type Feed = typeof schema.Type;
 
+export const Earlier = Schema.Struct({
+	joinsAt: Schema.Number,
+	oldest: Schema.Number,
+	earlier: Schema.Boolean,
+	rows: Schema.Array(Row),
+});
+export type Earlier = typeof Earlier.Type;
+
 export const Failure = Schema.Struct({ at: Schema.Int, text: Schema.String });
 export type Failure = typeof Failure.Type;
 
-export const empty: Feed = { ready: false, cursor: 0, rows: [], turn: "idle" };
+export const empty: Feed = { ready: false, cursor: 0, oldest: 0, earlier: false, rows: [], turn: "idle" };
 
 type Type = Conversation.Event["type"];
 type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
@@ -141,8 +151,29 @@ export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {
 	if (!batch.reset && batch.cursor <= feed.cursor) {
 		return feed;
 	}
-	const base = batch.reset ? empty : feed;
-	return { ...applyEvents(base, batch.events), cursor: batch.cursor };
+	if (batch.reset) {
+		return { ...applyEvents(empty, batch.events), cursor: batch.cursor, oldest: batch.events[0]?.seq ?? 0, earlier: batch.earlier };
+	}
+	return { ...applyEvents(feed, batch.events), cursor: batch.cursor };
+};
+
+const applies = (feed: Feed, older: Earlier | null): older is Earlier => older !== null && older.joinsAt === feed.oldest;
+
+export const joined = (feed: Feed, older: Earlier | null): { readonly feed: Feed; readonly shift: number } => {
+	if (!applies(feed, older)) {
+		return { feed, shift: 0 };
+	}
+	return { feed: { ...feed, rows: [...older.rows, ...feed.rows], oldest: older.oldest, earlier: older.earlier }, shift: older.rows.length };
+};
+
+export const extend = (feed: Feed, older: Earlier | null, page: Conversation.Page): Earlier => {
+	const base = applies(feed, older) ? older : { joinsAt: feed.oldest, oldest: feed.oldest, earlier: feed.earlier, rows: [] };
+	return {
+		joinsAt: base.joinsAt,
+		oldest: page.events[0]?.seq ?? base.oldest,
+		earlier: page.earlier,
+		rows: [...applyEvents(empty, page.events).rows, ...base.rows],
+	};
 };
 
 export const warn = (feed: Feed, text: string): Feed => {
