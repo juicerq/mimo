@@ -61,6 +61,9 @@ export class Service extends Context.Service<Service, Interface>()("Providers.Se
 type Standing = Pick<Model.Account, "status" | "email" | "detail">;
 type Reading = Pick<Usage.Limits, "windows" | "problem">;
 
+const repeats = (account: Model.Account, earlier: readonly Model.Account[]): boolean =>
+	account.status === "connected" && account.email !== null && earlier.some((other) => other.status === "connected" && other.provider === account.provider && other.email === account.email);
+
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const claude = yield* Claude.Service;
@@ -137,20 +140,7 @@ const make = Effect.gen(function* () {
 
 	const roster = registry.list.pipe(
 		Effect.flatMap((entries) => Effect.forEach(entries, (entry) => Cache.get(standings, entry.id), { concurrency: "unbounded" })),
-		Effect.map((found) => {
-			const seen = new Set<string>();
-			return found.flatMap(Option.toArray).filter((account) => {
-				if (account.status !== "connected" || account.email === null) {
-					return true;
-				}
-				const key = `${account.provider}:${account.email}`;
-				if (seen.has(key)) {
-					return false;
-				}
-				seen.add(key);
-				return true;
-			});
-		}),
+		Effect.map((found) => found.flatMap(Option.toArray).filter((account, index, all) => !repeats(account, all.slice(0, index)))),
 	);
 
 	const accounts = roster.pipe(
@@ -184,6 +174,19 @@ const make = Effect.gen(function* () {
 		Effect.zipWith(registry.names, (found, labels) => found.map((entry): Usage.Limits => ({ ...entry, label: labels.get(entry.account) ?? null }))),
 		Effect.withSpan("Providers.limits"),
 	);
+
+	const ready = Effect.fnUntraced(function* (account: Model.AccountId) {
+		const live = yield* Cache.getSuccess(listings, account);
+		if (Option.isSome(live)) {
+			return live.value;
+		}
+		const saved = yield* persisted(account);
+		if (saved.length === 0) {
+			return yield* Cache.get(listings, account);
+		}
+		yield* Cache.get(listings, account).pipe(Effect.forkDetach);
+		return { models: saved, problem: Option.none(), live: false } satisfies Listing;
+	});
 
 	const listed = Effect.gen(function* () {
 		const everyone = yield* accounts;
@@ -244,15 +247,23 @@ const make = Effect.gen(function* () {
 			yield* describe({ provider, account: provider, id: found.id, effort });
 			return { provider, account: provider, id: found.id, effort };
 		}
-		const { results } = yield* listed;
-		const first = Array.findFirst(
-			results.flatMap((result) => result.listing.models),
-			() => true,
-		);
-		if (Option.isNone(first)) {
-			return yield* new Unavailable({ reason: "Nenhum provedor conectado. Conecte o Claude ou o OpenAI nas configurações." });
+		const earlier: Model.Account[] = [];
+		for (const entry of yield* registry.list) {
+			const standing = yield* Cache.get(standings, entry.id);
+			if (Option.isNone(standing)) {
+				continue;
+			}
+			const duplicate = repeats(standing.value, earlier);
+			earlier.push(standing.value);
+			if (standing.value.status !== "connected" || duplicate) {
+				continue;
+			}
+			const first = Array.head((yield* ready(entry.id)).models);
+			if (Option.isSome(first)) {
+				return { provider: first.value.provider, account: first.value.account, id: first.value.id, effort: first.value.defaultEffort };
+			}
 		}
-		return { provider: first.value.provider, account: first.value.account, id: first.value.id, effort: first.value.defaultEffort };
+		return yield* new Unavailable({ reason: "Nenhum provedor conectado. Conecte o Claude ou o OpenAI nas configurações." });
 	}).pipe(Effect.withSpan("Providers.initial"));
 
 	const add = Effect.fn("Providers.add")(function* (provider: Model.Provider, interaction: Provider.Interaction) {
@@ -279,6 +290,8 @@ const make = Effect.gen(function* () {
 		yield* place(account);
 		yield* registry.rename(account, name);
 	});
+
+	yield* initial.pipe(Effect.ignore, Effect.andThen(catalog), Effect.forkScoped);
 
 	return Service.of({ get, place, catalog, refresh, describe, initial, accounts, limits, add, disconnect, rename });
 });

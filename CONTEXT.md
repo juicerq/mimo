@@ -50,7 +50,7 @@ _Evitar_: Auto-update, upgrade, deploy
 _Dono_: `apps/desktop/src/main/updates.ts`; o formato, `packages/contracts/src/update.ts`; na tela, `apps/desktop/src/renderer/update.ts`
 
 **Provedor**:
-Quem executa o modelo de um Bot: o Claude (Anthropic) ou o Codex (OpenAI, pela assinatura do ChatGPT). O mimo não guarda chave de modelo: usa a Conta que a pessoa tem logada. O catálogo de modelos de cada Conta é lido ao vivo do Provedor, e a ordem das mensagens, o prompt e as tools são do mimo.
+Quem executa o modelo de um Bot: o Claude (Anthropic) ou o Codex (OpenAI, pela assinatura do ChatGPT). O mimo não guarda chave de modelo: usa a Conta que a pessoa tem logada. O catálogo de modelos de cada Conta é lido ao vivo do Provedor, e o agente o aquece assim que sobe, a primeira Conta conectada antes das outras; a ordem das mensagens, o prompt e as tools são do mimo.
 _Evitar_: Harness, motor, backend, API
 _Dono_: `apps/agent/src/providers.ts` (`Providers.Service`: catálogo, contas, limites, escolha do adaptador); o contrato e os eventos, `apps/agent/src/provider.ts`; os adaptadores, `apps/agent/src/claude.ts` e `apps/agent/src/codex.ts`; o cliente do protocolo do Codex, `packages/codex-app-server`
 
@@ -75,7 +75,7 @@ _Evitar_: Plugin, servidor de tools, API interna
 _Dono_: as tools e seus erros, `apps/agent/src/toolkit.ts` (`Tools`, `handlers`, `Turn`); o servidor e os tokens, `apps/agent/src/gateway.ts`
 
 **Modelo do Bot**:
-A escolha de Conta, modelo e esforço para as próximas respostas de um Bot. Permanece salva e pode mudar a qualquer momento, entre o Claude e o Codex inclusive: o Registro é do mimo, então a conversa continua. Um Bot novo nasce com o primeiro modelo da primeira Conta conectada. Uma resposta em andamento mantém a escolha com que começou, inclusive enquanto espera Aprovação. O seletor separa os modelos por Conta e tem Favoritos: a pessoa marca a estrela de um modelo (`<conta>|<modelo>`), e a lista de favoritos vale para todos os Bots.
+A escolha de Conta, modelo e esforço para as próximas respostas de um Bot. Permanece salva e pode mudar a qualquer momento, entre o Claude e o Codex inclusive: o Registro é do mimo, então a conversa continua. Um Bot novo nasce com o primeiro modelo da primeira Conta conectada, e criar o Bot (o primeiro também) só espera a lista dessa Conta: com o aquecimento do agente ela já está pronta, e quando não está o mimo usa o último catálogo guardado da Conta enquanto a lista ao vivo se refaz por trás. Uma resposta em andamento mantém a escolha com que começou, inclusive enquanto espera Aprovação. O seletor separa os modelos por Conta e tem Favoritos: a pessoa marca a estrela de um modelo (`<conta>|<modelo>`), e a lista de favoritos vale para todos os Bots.
 _Evitar_: Modelo global, modelo da sessão
 _Dono_: `apps/agent/src/providers.ts` (`catalog`, `describe`, `initial`); o formato, `packages/contracts/src/model.ts`; os favoritos, a preferência `mimo:favorites` em `packages/contracts/src/preferences.ts`; na tela, `apps/desktop/src/renderer/about.ts`
 
