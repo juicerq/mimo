@@ -12,6 +12,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
@@ -29,7 +30,7 @@ export const FocusComposer = Command.make("FocusComposer", {}, () =>
 
 const FORM = "column pt-2 pb-5 short:pb-2.5";
 const TILES = "flex flex-wrap gap-2 px-3 pt-3";
-const TILE = "relative grid size-16 place-items-center overflow-hidden rounded-xl border border-border bg-muted text-muted-foreground";
+const TILE = "cursor-zoom-in relative grid size-16 place-items-center overflow-hidden rounded-xl border border-border bg-muted text-muted-foreground";
 const REMOVE = "-right-1.5 -top-1.5 absolute z-10 grid size-5 place-items-center rounded-full bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80";
 const GROUP = "group/input-group relative flex w-full min-w-0 flex-col rounded-3xl bg-muted transition-shadow outline-none has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/40";
 const ROW = "flex w-full items-end";
@@ -107,6 +108,8 @@ const ComposerMessage = UiSchema.TaggedEnum({
 	PickedMedia: { files: Files },
 	SucceededReadPictures: { pictures: Schema.Array(Picture) },
 	FailedReadPictures: { message: Schema.String },
+	OpenedPreview: { id: Schema.String },
+	ClosedPreview: {},
 	ClickedRemovePicture: { id: Schema.String },
 	ClickedStop: {},
 	SucceededCancel: {},
@@ -296,6 +299,33 @@ const tileOf = <M>(h: Html.H<M>, picture: Picture) => {
 	);
 };
 
+const PreviewVideo = Mount.make("PreviewVideo", { args: { data: Schema.String, mimeType: Schema.String } }, (video: HTMLVideoElement, { data, mimeType }) =>
+	Effect.gen(function* () {
+		const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+		const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+		yield* Effect.addFinalizer(() => Effect.sync(() => URL.revokeObjectURL(url)));
+		video.src = url;
+		return yield* Effect.never;
+	}),
+);
+
+const previewOf = (h: Html.H<typeof ComposerMessage.Type>, picture: Picture | undefined) => {
+	if (!picture) {
+		return null;
+	}
+	const close = ComposerMessage.ClosedPreview();
+	const frame = "max-h-[85vh] max-w-[92vw] rounded-xl object-contain";
+	const { data, mimeType } = picture;
+	return h.dialog.key(picture.id).modal(true).attr("aria-label", "Prévia do anexo").class("m-auto overflow-visible bg-transparent backdrop:bg-black/75")
+		.on("cancel", close)
+		.children(
+			h.button.attrs({ type: "button", "aria-label": "Fechar prévia" }).class("fixed inset-0 flex cursor-zoom-out justify-end p-5 text-white").on("click", close).children(Icon(h, "close", "size-6")),
+			VIDEOS.has(mimeType)
+				? h.video.attrs({ controls: "", "aria-label": "Vídeo anexado" }).class(frame, "relative bg-black").onMount(PreviewVideo({ data, mimeType }))
+				: h.img.attrs({ src: `data:${mimeType};base64,${data}`, alt: "Imagem anexada" }).class(frame, "pointer-events-none relative"),
+		);
+};
+
 const remember = (botId: Bot.Id | null, change: Change) => Remember.make({ botId, change });
 
 const refocus = HtmlCommand.focus(Input, () => Component.noop);
@@ -315,6 +345,7 @@ export const Composer = Html.component({
 	name: "Composer",
 	props: Schema.Struct({ botId: Schema.NullOr(Bot.Id), name: Schema.String, working: Schema.Boolean }),
 	model: Schema.Struct({
+		preview: Schema.NullOr(Schema.String),
 		highlight: Schema.NullOr(Schema.Int),
 		draft: Schema.String,
 		pictures: Schema.Array(Picture),
@@ -326,7 +357,7 @@ export const Composer = Html.component({
 	queries: { bots: { query: Api.Bots, args: () => ({}) } },
 }).make({
 	init: ($) => {
-		const initial = $.set({ ...BLANK, sending: null, highlight: 0 });
+		const initial = $.set({ ...BLANK, preview: null, sending: null, highlight: 0 });
 		if ($.props.botId === null) {
 			return initial.run(refocus);
 		}
@@ -337,6 +368,7 @@ export const Composer = Html.component({
 			const draft = $.model.draft === "" ? saved.draft : $.model.draft;
 			return $.set({
 				highlight: 0,
+				preview: $.model.preview,
 				draft,
 				pictures: $.model.pictures.length === 0 ? saved.pictures : $.model.pictures,
 				attempt: $.model.attempt ?? saved.attempt,
@@ -416,6 +448,8 @@ export const Composer = Html.component({
 			return $.evolve({ pictures: all }).run(remember($.props.botId, { kind: "pictures", pictures: all }));
 		},
 		FailedReadPictures: ($, { message }) => $.emit(ComposerEvents.Failed({ message })),
+		OpenedPreview: ($, { id }) => $.evolve({ preview: id }),
+		ClosedPreview: ($) => $.evolve({ preview: null }),
 		ClickedRemovePicture: ($, { id }) => {
 			const kept = $.model.pictures.filter((picture) => picture.id !== id);
 			return $.evolve({ pictures: kept }).run(remember($.props.botId, { kind: "pictures", pictures: kept }));
@@ -458,14 +492,16 @@ export const Composer = Html.component({
 							.children(Avatar(h, { name: bot.name, state: "idle", size: 20 }), h.span.class("truncate").children(bot.name)),
 					),
 				),
+				previewOf(h, model.pictures.find((picture) => picture.id === model.preview)),
 				h.div.key("composer").attrs({ role: "group", "data-slot": "input-group" }).class(GROUP).children(
 					model.pictures.length > 0 &&
 						h.ul.class(TILES).children(
 							model.pictures.map((picture) =>
 								h.li.key(picture.id).class("relative").children(
-									h.div.class(TILE).children(
-										tileOf(h, picture),
-									),
+									h.button.class(TILE)
+										.attrs({ type: "button", "aria-label": "Ampliar anexo" })
+										.on("click", ComposerMessage.OpenedPreview({ id: picture.id }))
+										.children(tileOf(h, picture)),
 									h.button
 										.attrs({ type: "button", "aria-label": VIDEOS.has(picture.mimeType) ? "Tirar o vídeo" : "Tirar a imagem" })
 										.class(REMOVE)
