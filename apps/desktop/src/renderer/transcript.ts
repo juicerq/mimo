@@ -644,7 +644,7 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, view
 		entries,
 		cut: fresh === -1 ? entries.length : fresh,
 		entryView,
-		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work" && !quiet(lastRowOf(entries.at(-1))),
+		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work" && (preparing !== null || !quiet(lastRowOf(entries.at(-1)))),
 	};
 };
 
