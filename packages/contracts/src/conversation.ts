@@ -72,6 +72,7 @@ export const Event = Schema.Union([
 export type Event = typeof Event.Type;
 
 export const Recorded = Schema.Struct({
+	turnId: Schema.NullOr(Schema.String),
 	seq: Schema.Number,
 	at: Schema.Number,
 	event: Event,
@@ -85,7 +86,10 @@ export const Batch = Schema.Struct({
 });
 export type Batch = typeof Batch.Type;
 
-export const Preparing = Schema.NullOr(Schema.Struct({ toolName: Schema.String }));
+export const Preparing = Schema.NullOr(Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("tool"), toolName: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("answer"), turnId: Schema.String, text: Schema.String }),
+]));
 export type Preparing = typeof Preparing.Type;
 
 const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "mov"]);

@@ -23,6 +23,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 ## Destaques
 
 - **O propósito se escreve sozinho.** Mande a primeira mensagem para criar o Bot. Se deixar o nome em branco, ele se chama Mimo. Quando ele vê um padrão nos seus pedidos, escreve o Propósito, e você edita em Sobre o bot.
+- **Leia enquanto o Bot escreve.** Quando o ChatGPT identifica a resposta final desde o começo, o texto aparece aos poucos. Se você parar no meio, o trecho incompleto desaparece. Em Breve, só o rosto e os três pontos aparecem enquanto você espera.
 - **A conversa nunca recomeça.** O Registro só cresce. Quando passa de 80% do modelo, a parte antiga vira um Resumo e continua pesquisável pelo Bot.
 - **O Registro é seu, não do modelo.** O mimo guarda a conversa e conta ela de novo para o modelo que você escolher, então dá para trocar do Claude para o ChatGPT no meio da conversa sem perder o fio.
 - **Sem chave de API.** Os Bots usam a assinatura do Claude e a do ChatGPT que você já tem logadas nas CLIs `claude` e `codex`.

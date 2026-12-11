@@ -62,6 +62,7 @@ const TranscriptMessage = UiSchema.TaggedEnum({
 	ReachedEarlier: {},
 	ClickedPeer: { peer: Schema.String },
 	ChangedFeed: {},
+	ChangedPreparing: {},
 	OpenedVisual: { name: Schema.String, mode: Mode },
 });
 const TranscriptEvents = UiSchema.TaggedEnum({
@@ -644,9 +645,9 @@ const typing = (h: Tags, name: string, text: string) =>
 	h.div.attr("role", "status").class("mt-4 flex items-center gap-2 text-xs text-muted-foreground").children(
 		Avatar(h, { name, state: "working", size: FACE }),
 		h.span.class("flex h-8 items-center gap-1 rounded-2xl rounded-bl-md bg-muted px-3.5").attr("aria-hidden", "true").children(
-			[0, 1, 2].map((index) => h.span.key(String(index)).class("size-1.5 animate-twinkle rounded-full bg-muted-foreground").style({ animationDuration: "1.2s", animationDelay: `${index * 160}ms` })),
+			[0, 1, 2].map((index) => h.span.key(String(index)).class("size-1.5 rounded-full bg-muted-foreground motion-safe:animate-twinkle").style({ animationDuration: "1.2s", animationDelay: `${index * 160}ms` })),
 		),
-		h.span.class("min-w-0 truncate").children(text),
+		h.span.class("sr-only").children(text),
 	);
 
 const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, viewing: Viewing, preparing: string | null) => {
@@ -686,16 +687,16 @@ export const Transcript = Html.component({
 		since: Schema.NullOr(Unseen),
 		beside: Schema.NullOr(Schema.String),
 	}),
-	model: Schema.Struct({ from: Schema.NullOr(Schema.Int) }),
+	model: Schema.Struct({ from: Schema.NullOr(Schema.Int), preview: Conversation.Preparing }),
 	message: TranscriptMessage,
 	events: TranscriptEvents,
 	slots: ["dock"],
 	queries: {
 		feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedFeed() },
-		preparing: { query: Preparing, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }) },
+		preparing: { query: Preparing, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedPreparing() },
 	},
 }).make({
-	init: () => ({ from: null }),
+	init: () => ({ from: null, preview: null }),
 	update: {
 		ReachedEarlier: ($) => {
 			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
@@ -708,27 +709,38 @@ export const Transcript = Html.component({
 		},
 		ClickedPeer: ($, { peer }) => $.emit(TranscriptEvents.OpenedPeer({ peer })),
 		OpenedVisual: ($, { name, mode }) => $.emit(TranscriptEvents.OpenedVisual({ name, mode })),
-		ChangedFeed: ($) => {
-			const beside = $.props.beside;
-			if (beside === null) {
+		ChangedPreparing: ($) => {
+			const live = AsyncResult.getOrElse($.queries.preparing, () => null);
+			if (live === null) {
 				return $.model;
 			}
-			const pages = pageNames(AsyncResult.getOrElse($.queries.feed, () => Feed.empty).rows);
+			return $.evolve({ preview: live.kind === "answer" ? live : null });
+		},
+		ChangedFeed: ($) => {
+			const feed = AsyncResult.getOrElse($.queries.feed, () => Feed.empty);
+			const preview = $.model.preview;
+			const next = $.evolve({ preview: preview?.kind === "answer" && preview.turnId === feed.awaiting ? preview : null });
+			const beside = $.props.beside;
+			if (beside === null) {
+				return next;
+			}
+			const pages = pageNames(feed.rows);
 			const at = pages.lastIndexOf(beside);
 			const newest = pages.at(-1);
 			if (at === -1 || newest === undefined || at === pages.length - 1 || newest === beside) {
-				return $.model;
+				return next;
 			}
-			return $.emit(TranscriptEvents.Followed({ name: newest }));
+			return next.emit(TranscriptEvents.Followed({ name: newest }));
 		},
 	},
 	view: (h, model) => {
 		const { name } = h.props;
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
-		const rows = Feed.withFailures(feed.rows, h.props.failures);
+		const live = AsyncResult.getOrElse(h.queries.preparing, () => null);
+		const rows = Feed.withFailures(Feed.withPreview(feed, live ?? model.preview), h.props.failures);
 		const empty = rows.length === 0 && feed.turn === "idle";
 		const start = startOf(rows, model.from, h.props.found);
-		const preparing = AsyncResult.getOrElse(h.queries.preparing, () => null)?.toolName ?? null;
+		const preparing = live?.kind === "tool" ? live.toolName : null;
 		const { entries, cut, entryView, thinking, activity } = arrange(feed, rows, start, h.props, preparing);
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name),

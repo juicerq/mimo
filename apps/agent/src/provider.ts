@@ -12,6 +12,7 @@ export const TOOL_WAIT_SECONDS = 86_400;
 
 export type Event =
 	| { readonly kind: "session"; readonly id: string }
+	| { readonly kind: "preview"; readonly text: string }
 	| { readonly kind: "draft"; readonly text: string }
 	| { readonly kind: "preparing"; readonly id: string; readonly name: string }
 	| { readonly kind: "call"; readonly id: string; readonly name: string; readonly input: unknown }

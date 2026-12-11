@@ -57,7 +57,7 @@ interface Outcome {
 
 interface Preparing {
 	readonly id: string;
-	readonly toolName: string;
+	readonly value: NonNullable<Conversation.Preparing>;
 }
 
 interface Running {
@@ -162,8 +162,7 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string) {
-		const window = yield* records.window(chat.key);
+	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window) {
 		const estimated = Passage.windowTokens(window.summary, window.rows) + Passage.tokens(instructions);
 		const used = Math.max(estimated, yield* Ref.get(chat.usage));
 		if (used < model.contextWindow * Passage.COMPACT_AT) {
@@ -194,9 +193,13 @@ const make = Effect.gen(function* () {
 			onNone: () => Effect.void,
 			onSome: (text) => records.emit(chat.key, { type: "warning", text }, turnId),
 		});
+		return yield* records.window(chat.key);
 	}, (effect, chat, turnId) => effect.pipe(
 		Effect.catchIf((error): error is string => typeof error === "string", (reason) => records.emit(chat.key, { type: "warning", text: `A conversa não foi resumida: ${reason}` }, turnId)),
 	));
+
+	const showAnswer = (chat: Chat, turnId: string, text: string) =>
+		SubscriptionRef.set(chat.preparing, Option.some({ id: turnId, value: { kind: "answer", turnId, text } }));
 
 	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string, model: Model.Selection) => Effect.gen(function* () {
 		const draft = yield* Ref.make("");
@@ -204,6 +207,7 @@ const make = Effect.gen(function* () {
 		const session = yield* Ref.make(Option.none<string>());
 		const seen = yield* Ref.make(false);
 		const acted = yield* Ref.make(false);
+		let preview: boolean | undefined;
 
 		const handle = Effect.fnUntraced(function* (event: Provider.Event) {
 			yield* Ref.set(seen, true);
@@ -212,6 +216,14 @@ const make = Effect.gen(function* () {
 				case "session":
 					yield* Ref.set(session, Option.some(event.id));
 					return;
+				case "preview":
+					if (preview === undefined) {
+						preview = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.status === "running" && turn.finalSpeech === null);
+					}
+					if (preview) {
+						yield* showAnswer(chat, turnId, event.text);
+					}
+					return;
 				case "draft":
 					yield* Ref.set(acted, true);
 					yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
@@ -219,7 +231,7 @@ const make = Effect.gen(function* () {
 				case "preparing": {
 					const toolName = Provider.toolName(event.name);
 					if (Facts.showsWork(toolName)) {
-						yield* SubscriptionRef.set(chat.preparing, Option.some({ id: event.id, toolName }));
+						yield* SubscriptionRef.set(chat.preparing, Option.some({ id: event.id, value: { kind: "tool", toolName } }));
 					}
 					return;
 				}
@@ -258,7 +270,6 @@ const make = Effect.gen(function* () {
 
 		const exit = yield* Stream.runForEach(stream, handle).pipe(
 			Effect.scoped,
-			Effect.ensuring(SubscriptionRef.set(chat.preparing, Option.none())),
 			Effect.exit,
 		);
 		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted) };
@@ -298,7 +309,21 @@ const make = Effect.gen(function* () {
 		yield* Ref.update(chat.peers, (peers) => [...peers, { peer, turnId: turnId.value }]);
 		const answer = waitFor(peer, id);
 		if (input.mode !== "later") {
-			const reply = yield* answer.pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
+			const reply = yield* Effect.scoped(Effect.gen(function* () {
+				if (input.mode === "direct") {
+					yield* SubscriptionRef.changes(peer.preparing).pipe(
+						Stream.runForEach((item) => {
+							const value = Option.getOrNull(item)?.value;
+							if (value?.kind === "answer" && value.turnId === turnId.value) {
+								return showAnswer(chat, sourceTurn.value, value.text);
+							}
+							return Effect.void;
+						}),
+						Effect.forkScoped,
+					);
+				}
+				return yield* answer;
+			})).pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
 			if (input.mode === "direct" && reply.trim()) {
 				yield* records.speak(chat.key, sourceTurn.value, {
 					id, text: reply, done: true, via: target.name, media: [], files: [],
@@ -347,10 +372,6 @@ const make = Effect.gen(function* () {
 	);
 
 	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, outcome: Outcome) {
-		const last = (yield* records.window(chat.key)).rows.at(-1)?.seq ?? 0;
-		if (Option.isSome(outcome.session)) {
-			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, sessionId: outcome.session.value, covered: last });
-		}
 		if (Exit.isFailure(outcome.exit)) {
 			const failure = Exit.findErrorOption(outcome.exit);
 			if (Option.isNone(failure)) {
@@ -360,16 +381,19 @@ const make = Effect.gen(function* () {
 			return Option.some(failure.value.message);
 		}
 		const spoke = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.finalSpeech !== null);
-		if (spoke) {
-			return Option.none<string>();
+		if (!spoke) {
+			const trailing = outcome.draft.trim();
+			if (!trailing) {
+				yield* records.dropSession(chat.key);
+				return Option.some(NO_FINAL);
+			}
+			yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
+				Effect.catchTag("Records.Refused", () => Effect.void),
+			);
 		}
-		const trailing = outcome.draft.trim();
-		if (!trailing) {
-			return Option.some(NO_FINAL);
+		if (Option.isSome(outcome.session)) {
+			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, sessionId: outcome.session.value });
 		}
-		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
-			Effect.catchTag("Records.Refused", () => Effect.void),
-		);
 		return Option.none<string>();
 	});
 
@@ -411,7 +435,8 @@ const make = Effect.gen(function* () {
 		const place = located.success;
 		const memories = yield* memory.list(bot.id);
 		const instructions = yield* instructionsFor(bot, memories);
-		yield* compact(chat, turnId, described, instructions);
+		const currentWindow = yield* records.window(chat.key);
+		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;
 		const active = yield* records.active(chat.key);
 		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
@@ -443,7 +468,6 @@ const make = Effect.gen(function* () {
 			inquire: (form) => request("ask_user", form),
 		};
 		const tools = yield* gateway.register(chat.key, turn, stopped);
-		const window = yield* records.window(chat.key);
 		const deliveryId = window.rows.at(-1)?.id;
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
 		const kept = yield* records.session(chat.key);
@@ -510,6 +534,7 @@ const make = Effect.gen(function* () {
 					Effect.andThen(Ref.update(chat.running, (current) => Option.filter(current, (running) => running.turnId !== turnId))),
 				);
 			}),
+			Effect.ensuring(SubscriptionRef.set(chat.preparing, Option.none())),
 			Effect.asVoid,
 			Effect.forkIn(chat.scope),
 		);
@@ -646,7 +671,7 @@ const make = Effect.gen(function* () {
 
 	const preparing = (chat: Conversation.Chat) => Stream.unwrap(open(chat).pipe(
 		Effect.map((opened) => SubscriptionRef.changes(opened.preparing).pipe(
-			Stream.map(Option.match({ onNone: () => null, onSome: ({ toolName }) => ({ toolName }) })),
+			Stream.map(Option.match({ onNone: () => null, onSome: ({ value }) => value })),
 			Stream.changes,
 		)),
 	));

@@ -47,6 +47,7 @@ export const schema = Schema.Struct({
 	cursor: Schema.Number,
 	rows: Schema.Array(Row),
 	turn: Turn,
+	awaiting: Schema.NullOr(Schema.String),
 	startedAt: Schema.NullOr(Schema.Number),
 });
 export type Feed = typeof schema.Type;
@@ -54,7 +55,7 @@ export type Feed = typeof schema.Type;
 export const Failure = Schema.Struct({ at: Schema.Int, text: Schema.String });
 export type Failure = typeof Failure.Type;
 
-export const empty: Feed = { ready: false, cursor: 0, rows: [], turn: "idle", startedAt: null };
+export const empty: Feed = { ready: false, cursor: 0, rows: [], turn: "idle", awaiting: null, startedAt: null };
 
 type Type = Conversation.Event["type"];
 type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
@@ -154,20 +155,28 @@ const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed
 	let changed = false;
 	let turn = feed.turn;
 	let startedAt = feed.startedAt;
-	for (const { seq, at, event } of events) {
+	let awaiting = feed.awaiting;
+	for (const { seq, at, event, turnId } of events) {
+		if (event.type === "turn-started") {
+			awaiting = turnId;
+		}
+		if (event.type === "reply" && turnId === awaiting) {
+			awaiting = null;
+		}
 		changed = edit(rows, event.type, event, { seq, at }) || changed;
 		turn = turnAfter(turn, event);
 		if (event.type === "turn-started" || event.type === "approval-resolved") {
 			startedAt = at;
 		}
 		if (turn === "idle") {
+			awaiting = null;
 			startedAt = null;
 		}
 	}
 	if (changed) {
-		return { ...feed, ready: true, rows, turn, startedAt };
+		return { ...feed, ready: true, rows, turn, startedAt, awaiting };
 	}
-	return { ...feed, ready: true, turn, startedAt };
+	return { ...feed, ready: true, turn, startedAt, awaiting };
 };
 
 export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {
@@ -184,6 +193,13 @@ export const warn = (feed: Feed, text: string): Feed => {
 		return feed;
 	}
 	return { ...feed, ready: true, rows: [...feed.rows, { kind: "warning", text }] };
+};
+
+export const withPreview = (feed: Feed, preparing: Conversation.Preparing): readonly Row[] => {
+	if (preparing?.kind !== "answer" || feed.awaiting !== preparing.turnId) {
+		return feed.rows;
+	}
+	return [...feed.rows, { kind: "reply", seq: 0, text: preparing.text, media: [], files: [], alert: null, reminderAt: null }];
 };
 
 export const withFailures = (rows: readonly Row[], failures: readonly Failure[]): readonly Row[] => {
