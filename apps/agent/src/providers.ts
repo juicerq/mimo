@@ -16,6 +16,7 @@ import * as Accounts from "./accounts.ts";
 import * as Claude from "./claude.ts";
 import * as Codex from "./codex.ts";
 import * as Provider from "./provider.ts";
+import * as Startup from "./startup.ts";
 
 const FRESH = Duration.minutes(10);
 const STALE = Duration.seconds(30);
@@ -25,7 +26,6 @@ const ACCOUNT_TIMEOUT = Duration.seconds(10);
 const LIMITS_TIMEOUT = Duration.seconds(20);
 const LIMITS_FRESH = Duration.seconds(60);
 const PATIENCE = Duration.millis(300);
-const WARMUP_DELAY = Duration.seconds(1);
 
 const Stored = Schema.fromJsonString(Schema.Array(Model.Option));
 const decodeCatalogRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ entry: Schema.String })));
@@ -63,6 +63,9 @@ export class Service extends Context.Service<Service, Interface>()("Providers.Se
 type Standing = Pick<Model.Account, "status" | "email" | "detail">;
 type Reading = Pick<Usage.Limits, "windows" | "problem">;
 
+const repeats = (account: Model.Account, earlier: readonly Model.Account[]): boolean =>
+	account.status === "connected" && account.email !== null && earlier.some((other) => other.status === "connected" && other.provider === account.provider && other.email === account.email);
+
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const claude = yield* Claude.Service;
@@ -71,6 +74,7 @@ const make = Effect.gen(function* () {
 	const preferred = yield* Config.option(Config.String("MIMO_MODEL"));
 	const preferredEffort = yield* Config.option(Config.Literals(Model.Effort.literals, "MIMO_EFFORT"));
 	const adapters: Readonly<Record<Model.Provider, Provider.Interface>> = { claude, codex };
+	const startup = yield* Startup.Service;
 
 	const get = (provider: Model.Provider) => adapters[provider];
 
@@ -101,7 +105,7 @@ const make = Effect.gen(function* () {
 			onNone: () => Effect.fail("Esta conta não está mais conectada."),
 			onSome: Effect.succeed,
 		})));
-		return yield* adapters[where.provider].models(where).pipe(
+		return yield* startup.after(adapters[where.provider].models(where)).pipe(
 			Effect.timeoutOrElse({
 				duration: LIVE_TIMEOUT,
 				orElse: () => Effect.fail(`${Model.PROVIDER_NAMES[where.provider]} demorou demais para listar os modelos.`),
@@ -123,7 +127,7 @@ const make = Effect.gen(function* () {
 			return Option.none<Model.Account>();
 		}
 		const where = found.value;
-		const running = yield* Effect.forkDetach(adapters[where.provider].account(where));
+		const running = yield* Effect.forkDetach(startup.after(adapters[where.provider].account(where)));
 		const standing = yield* Fiber.join(running).pipe(Effect.timeoutOrElse({
 			duration: ACCOUNT_TIMEOUT,
 			orElse: () => Fiber.interrupt(running).pipe(
@@ -139,20 +143,7 @@ const make = Effect.gen(function* () {
 
 	const roster = registry.list.pipe(
 		Effect.flatMap((entries) => Effect.forEach(entries, (entry) => Cache.get(standings, entry.id), { concurrency: "unbounded" })),
-		Effect.map((found) => {
-			const seen = new Set<string>();
-			return found.flatMap(Option.toArray).filter((account) => {
-				if (account.status !== "connected" || account.email === null) {
-					return true;
-				}
-				const key = `${account.provider}:${account.email}`;
-				if (seen.has(key)) {
-					return false;
-				}
-				seen.add(key);
-				return true;
-			});
-		}),
+		Effect.map((found) => found.flatMap(Option.toArray).filter((account, index, all) => !repeats(account, all.slice(0, index)))),
 	);
 
 	const accounts = roster.pipe(
@@ -187,11 +178,24 @@ const make = Effect.gen(function* () {
 		Effect.withSpan("Providers.limits"),
 	);
 
+	const ready = Effect.fnUntraced(function* (account: Model.AccountId) {
+		const live = yield* Cache.getSuccess(listings, account);
+		if (Option.isSome(live)) {
+			return live.value;
+		}
+		const saved = yield* persisted(account);
+		if (saved.length === 0) {
+			return yield* Cache.get(listings, account);
+		}
+		yield* Cache.get(listings, account).pipe(Effect.forkDetach);
+		return { models: saved, problem: Option.none(), live: false } satisfies Listing;
+	});
+
 	const quick = Effect.fnUntraced(function* (account: Model.AccountId) {
 		const running = yield* Effect.forkDetach(Cache.get(listings, account));
-		const ready = yield* Fiber.join(running).pipe(Effect.timeoutOption(PATIENCE));
-		if (Option.isSome(ready)) {
-			return ready.value;
+		const arrived = yield* Fiber.join(running).pipe(Effect.timeoutOption(PATIENCE));
+		if (Option.isSome(arrived)) {
+			return arrived.value;
 		}
 		const saved = yield* persisted(account);
 		if (saved.length === 0) {
@@ -214,7 +218,12 @@ const make = Effect.gen(function* () {
 		return { everyone, results, unreachable };
 	});
 
-	const catalog = listed.pipe(
+	const remembered = registry.list.pipe(
+		Effect.flatMap((entries) => Effect.forEach(entries, (entry) => persisted(entry.id))),
+		Effect.map((found): Model.Catalog => ({ models: found.flat(), problems: [] })),
+	);
+
+	const live = listed.pipe(
 		Effect.map(({ results, unreachable }): Model.Catalog => ({
 			models: results.flatMap((result) => result.listing.models),
 			problems: [
@@ -222,6 +231,10 @@ const make = Effect.gen(function* () {
 				...results.flatMap((result) => Option.toArray(Option.map(result.listing.problem, (message) => ({ provider: result.entry.provider, account: result.entry.id, message })))),
 			],
 		})),
+	);
+
+	const catalog = startup.done.pipe(
+		Effect.flatMap((done) => done ? live : remembered),
 		Effect.withSpan("Providers.catalog"),
 	);
 
@@ -259,15 +272,23 @@ const make = Effect.gen(function* () {
 			yield* describe({ provider, account: provider, id: found.id, effort });
 			return { provider, account: provider, id: found.id, effort };
 		}
-		const { results } = yield* listed;
-		const first = Array.findFirst(
-			results.flatMap((result) => result.listing.models),
-			() => true,
-		);
-		if (Option.isNone(first)) {
-			return yield* new Unavailable({ reason: "Nenhum provedor conectado. Conecte o Claude ou o OpenAI nas configurações." });
+		const earlier: Model.Account[] = [];
+		for (const entry of yield* registry.list) {
+			const standing = yield* Cache.get(standings, entry.id);
+			if (Option.isNone(standing)) {
+				continue;
+			}
+			const duplicate = repeats(standing.value, earlier);
+			earlier.push(standing.value);
+			if (standing.value.status !== "connected" || duplicate) {
+				continue;
+			}
+			const first = Array.head((yield* ready(entry.id)).models);
+			if (Option.isSome(first)) {
+				return { provider: first.value.provider, account: first.value.account, id: first.value.id, effort: first.value.defaultEffort };
+			}
 		}
-		return { provider: first.value.provider, account: first.value.account, id: first.value.id, effort: first.value.defaultEffort };
+		return yield* new Unavailable({ reason: "Nenhum provedor conectado. Conecte o Claude ou o OpenAI nas configurações." });
 	}).pipe(Effect.withSpan("Providers.initial"));
 
 	const add = Effect.fn("Providers.add")(function* (provider: Model.Provider, interaction: Provider.Interaction) {
@@ -295,7 +316,7 @@ const make = Effect.gen(function* () {
 		yield* registry.rename(account, name);
 	});
 
-	yield* Effect.sleep(WARMUP_DELAY).pipe(Effect.andThen(catalog), Effect.ignore, Effect.forkDetach);
+	yield* startup.after(initial.pipe(Effect.ignore, Effect.andThen(catalog))).pipe(Effect.forkScoped);
 
 	return Service.of({ get, place, catalog, refresh, describe, initial, accounts, limits, add, disconnect, rename });
 });

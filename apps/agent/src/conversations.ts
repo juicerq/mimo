@@ -4,6 +4,7 @@ import type * as ToolResults from "@mimo/contracts/tools";
 import * as Model from "@mimo/contracts/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -15,11 +16,13 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Approvals from "./approvals.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Facts from "./facts.ts";
 import * as Gateway from "./gateway.ts";
+import * as History from "./history.ts";
 import * as Home from "./home.ts";
 import * as Images from "./images.ts";
 import * as Memory from "./memory.ts";
@@ -53,6 +56,11 @@ interface Outcome {
 	readonly acted: boolean;
 }
 
+interface Preparing {
+	readonly id: string;
+	readonly value: NonNullable<Conversation.Preparing>;
+}
+
 interface Running {
 	readonly turnId: string;
 	readonly fiber: Fiber.Fiber<void>;
@@ -74,6 +82,7 @@ interface Chat {
 	readonly peers: Ref.Ref<readonly { readonly peer: Chat; readonly turnId: string }[]>;
 	readonly accepting: Semaphore.Semaphore;
 	readonly usage: Ref.Ref<number>;
+	readonly preparing: SubscriptionRef.SubscriptionRef<Option.Option<Preparing>>;
 }
 
 interface Routine {
@@ -91,6 +100,8 @@ interface External {
 
 export interface Interface {
 	readonly watch: (chat: Conversation.Chat) => Stream.Stream<Conversation.Batch, Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly earlier: (chat: Conversation.Chat, range: Records.Range) => Effect.Effect<Conversation.Page, Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly preparing: (chat: Conversation.Chat) => Stream.Stream<Conversation.Preparing, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly send: (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly answer: (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly cancel: (botId: Bot.Id) => Effect.Effect<void, Conversation.Broken | Bot.Missing | Bot.Deleting>;
@@ -98,7 +109,7 @@ export interface Interface {
 	readonly external: (botId: Bot.Id, message: External) => Effect.Effect<boolean, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly reply: (botId: Bot.Id, id: string) => Effect.Effect<Option.Option<Records.Outcome>, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly busy: (botId: Bot.Id) => Effect.Effect<boolean>;
-	readonly state: (botId: Bot.Id) => Effect.Effect<Bot.State>;
+	readonly listed: Effect.Effect<readonly { readonly bot: Bot.Bot; readonly state: Bot.State }[]>;
 	readonly forget: (botId: Bot.Id) => Effect.Effect<void>;
 	readonly release: (botId: Bot.Id) => Effect.Effect<void>;
 }
@@ -109,6 +120,7 @@ const broken = (error: Records.Failed) => new Conversation.Broken({ reason: erro
 
 const make = Effect.gen(function* () {
 	const records = yield* Records.Service;
+	const digest = yield* Digest.Digest;
 	const bots = yield* Bots.Service;
 	const providers = yield* Providers.Service;
 	const gateway = yield* Gateway.Service;
@@ -143,18 +155,17 @@ const make = Effect.gen(function* () {
 		}
 	});
 
-	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot) {
+	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot, memories: readonly Bot.Memory[]) {
 		return Prompt.instructions({
 			bot,
 			rules: yield* rules.read,
-			memory: yield* memory.recall(bot.id),
+			memory: Memory.recalled(memories),
 			home: home.user(),
 			profiles: (yield* profiles.list(bot.id)).map((profile) => profile.name),
 		});
 	});
 
-	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string) {
-		const window = yield* records.window(chat.key);
+	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window) {
 		const estimated = Passage.windowTokens(window.summary, window.rows) + Passage.tokens(instructions);
 		const used = Math.max(estimated, yield* Ref.get(chat.usage));
 		if (used < model.contextWindow * Passage.COMPACT_AT) {
@@ -185,16 +196,21 @@ const make = Effect.gen(function* () {
 			onNone: () => Effect.void,
 			onSome: (text) => records.emit(chat.key, { type: "warning", text }, turnId),
 		});
+		return yield* records.window(chat.key);
 	}, (effect, chat, turnId) => effect.pipe(
 		Effect.catchIf((error): error is string => typeof error === "string", (reason) => records.emit(chat.key, { type: "warning", text: `A conversa não foi resumida: ${reason}` }, turnId)),
 	));
 
-	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string, model: Model.Selection) => Effect.gen(function* () {
+	const showAnswer = (chat: Chat, turnId: string, text: string) =>
+		SubscriptionRef.set(chat.preparing, Option.some({ id: turnId, value: { kind: "answer", turnId, text } }));
+
+	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string, model: Model.Selection, original: string | null) => Effect.gen(function* () {
 		const draft = yield* Ref.make("");
 		const calls = yield* Ref.make(new Map<string, string>());
 		const session = yield* Ref.make(Option.none<string>());
 		const seen = yield* Ref.make(false);
 		const acted = yield* Ref.make(false);
+		let preview: boolean | undefined;
 
 		const handle = Effect.fnUntraced(function* (event: Provider.Event) {
 			yield* Ref.set(seen, true);
@@ -203,10 +219,25 @@ const make = Effect.gen(function* () {
 				case "session":
 					yield* Ref.set(session, Option.some(event.id));
 					return;
+				case "preview":
+					if (preview === undefined) {
+						preview = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.status === "running" && turn.finalSpeech === null);
+					}
+					if (preview) {
+						yield* showAnswer(chat, turnId, event.text);
+					}
+					return;
 				case "draft":
 					yield* Ref.set(acted, true);
 					yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
 					return;
+				case "preparing": {
+					const toolName = Provider.toolName(event.name);
+					if (Facts.showsWork(toolName)) {
+						yield* SubscriptionRef.set(chat.preparing, Option.some({ id: event.id, value: { kind: "tool", toolName } }));
+					}
+					return;
+				}
 				case "spend":
 					yield* records.spend(chat.key, turnId, { account: model.account, modelId: model.id, input: event.input, output: event.output, cached: event.cached }).pipe(
 						Effect.catch((error) => Effect.logWarning("usage.record_failed", error)),
@@ -222,10 +253,11 @@ const make = Effect.gen(function* () {
 					const text = yield* Ref.getAndSet(draft, "");
 					const rowId = yield* records.assistant(chat.key, { kind: "assistant", text, calls: [{ id: event.id, name, input: event.input }], cut: false, at });
 					yield* Ref.update(calls, (map) => new Map(map).set(event.id, rowId));
-					yield* Option.match(Facts.callEvent({ id: Transcript.callKey(rowId, 0), name, input: event.input }), {
+					yield* Option.match(Facts.callEvent({ id: Transcript.callKey(rowId, 0), name, input: event.input }, original), {
 						onNone: () => Effect.void,
 						onSome: (call) => records.emit(chat.key, call, turnId),
 					});
+					yield* SubscriptionRef.update(chat.preparing, Option.filter((held) => held.id !== event.id));
 					return;
 				}
 				case "result": {
@@ -239,7 +271,10 @@ const make = Effect.gen(function* () {
 			}
 		});
 
-		const exit = yield* Stream.runForEach(stream, handle).pipe(Effect.scoped, Effect.exit);
+		const exit = yield* Stream.runForEach(stream, handle).pipe(
+			Effect.scoped,
+			Effect.exit,
+		);
 		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted) };
 	});
 
@@ -263,14 +298,41 @@ const make = Effect.gen(function* () {
 		yield* Ref.set(peer.host, Option.some(chat));
 		yield* Ref.set(peer.chain, chain);
 		const id = yield* random.uuidV4();
-		const turnId = yield* submit(peer, { id, entry: { kind: "ask", peer: self?.name ?? "outro bot", text: input.prompt } }).pipe(Effect.mapError((error) => error.message));
+		const entry: Transcript.Entry = {
+			kind: "ask",
+			peer: self?.name ?? "outro bot",
+			text: input.prompt,
+			...input.recall !== undefined && { recall: input.recall },
+			...input.mode === "direct" && { direct: true },
+		};
+		const turnId = yield* submit(peer, { id, entry }).pipe(Effect.mapError((error) => error.message));
 		if (Option.isNone(turnId)) {
 			return yield* Effect.fail("Esta pergunta foi interrompida antes de começar.");
 		}
 		yield* Ref.update(chat.peers, (peers) => [...peers, { peer, turnId: turnId.value }]);
 		const answer = waitFor(peer, id);
-		if (input.wait) {
-			const reply = yield* answer.pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
+		if (input.mode !== "later") {
+			const reply = yield* Effect.scoped(Effect.gen(function* () {
+				if (input.mode === "direct") {
+					yield* SubscriptionRef.changes(peer.preparing).pipe(
+						Stream.runForEach((item) => {
+							const value = Option.getOrNull(item)?.value;
+							if (value?.kind === "answer" && value.turnId === turnId.value) {
+								return showAnswer(chat, sourceTurn.value, value.text);
+							}
+							return Effect.void;
+						}),
+						Effect.forkScoped,
+					);
+				}
+				return yield* answer;
+			})).pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
+			if (input.mode === "direct" && reply.trim()) {
+				yield* records.speak(chat.key, sourceTurn.value, {
+					id, text: reply, done: true, via: target.name, media: [], files: [],
+				}).pipe(Effect.mapError((error) => error.message));
+				return { bot: target.name, sent: true, text: reply } satisfies ToolResults.AskReply;
+			}
 			return { bot: target.name, reply } satisfies ToolResults.AskReply;
 		}
 		yield* relay(chat, { answer, id, name: target.name, sourceTurn: sourceTurn.value }).pipe(Effect.forkIn(chat.scope));
@@ -294,7 +356,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const settled = (chat: Chat, id: string) => records.changes(chat.key).pipe(
-		Stream.mapEffect(() => records.answerFor(chat.key, id)),
+		Stream.mapEffect(() => records.answerFor(chat.chat, id)),
 		Stream.filter(Option.isSome),
 		Stream.runHead,
 		Effect.map(Option.flatten),
@@ -312,11 +374,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (running) => Fiber.await(running.fiber).pipe(Effect.asVoid) })),
 	);
 
-	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, outcome: Outcome) {
-		const last = (yield* records.window(chat.key)).rows.at(-1)?.seq ?? 0;
-		if (Option.isSome(outcome.session)) {
-			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, sessionId: outcome.session.value, covered: last });
-		}
+	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, instructionsHash: string, outcome: Outcome) {
 		if (Exit.isFailure(outcome.exit)) {
 			const failure = Exit.findErrorOption(outcome.exit);
 			if (Option.isNone(failure)) {
@@ -326,20 +384,43 @@ const make = Effect.gen(function* () {
 			return Option.some(failure.value.message);
 		}
 		const spoke = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.finalSpeech !== null);
-		if (spoke) {
-			return Option.none<string>();
+		if (!spoke) {
+			const trailing = outcome.draft.trim();
+			if (!trailing) {
+				yield* records.dropSession(chat.key);
+				return Option.some(NO_FINAL);
+			}
+			yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
+				Effect.catchTag("Records.Refused", () => Effect.void),
+			);
 		}
-		const trailing = outcome.draft.trim();
-		if (!trailing) {
-			return Option.some(NO_FINAL);
+		if (Option.isSome(outcome.session)) {
+			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, instructionsHash, sessionId: outcome.session.value });
 		}
-		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [] }).pipe(
-			Effect.catchTag("Records.Refused", () => Effect.void),
-		);
 		return Option.none<string>();
 	});
 
-	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
+	const directoryFor = Effect.fnUntraced(function* (botId: Bot.Id) {
+		const candidates = (yield* bots.list).filter((other) => other.id !== botId && other.purpose !== null);
+		if (!candidates.length) {
+			return [];
+		}
+		const sources = yield* records.sources;
+		return Prompt.directory(candidates.filter((other) => sources.has(other.id)));
+	});
+
+	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[]) {
+		const references = entry.kind === "ask" && (entry.recall !== undefined || entry.direct)
+			? History.recall(yield* records.spoken(botId), entry.recall, entry.text)
+			: [];
+		const directory = entry.kind === "user" ? yield* directoryFor(botId) : [];
+		const direct = entry.kind === "ask" && entry.direct
+			? ["Sua Fala final vai direto para a pessoa. Responda a ela em segunda pessoa, com o resultado pronto e só o necessário. Não mencione o repasse. Se faltar um dado indispensável, pergunte com ask_user."]
+			: [];
+		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+	});
+
+	const runModel = Effect.fn("Conversations.runModel")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
 		const found = yield* bots.read(chat.chat.botId);
 		if (Option.isNone(found)) {
 			return Option.some("Este bot não existe mais.");
@@ -355,9 +436,12 @@ const make = Effect.gen(function* () {
 			return Option.some(located.failure.reason);
 		}
 		const place = located.success;
-		const instructions = yield* instructionsFor(bot);
-		yield* compact(chat, turnId, described, instructions);
-		if (Option.isNone(yield* records.active(chat.key)) || (yield* Deferred.isDone(stopped))) {
+		const memories = yield* memory.list(bot.id);
+		const instructions = yield* instructionsFor(bot, memories);
+		const currentWindow = yield* records.window(chat.key);
+		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;
+		const active = yield* records.active(chat.key);
+		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
 		}
 		const request = (toolName: string, input: unknown) => Effect.gen(function* () {
@@ -370,10 +454,16 @@ const make = Effect.gen(function* () {
 		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
-			speak: (text, done, attachments) => Effect.gen(function* () {
-				const media = yield* Effect.forEach(attachments, (source) => images.keep(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+			startedAt: active.value.startedAt,
+			fromUser: entry.kind === "user",
+			original: entry.kind === "user" && !entry.images.length ? entry.text : null,
+			memories,
+			speak: ({ text, done, attachments, alert }) => Effect.gen(function* () {
+				const attached = yield* Effect.forEach(attachments, (source) => images.attach(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+				const media = attached.flatMap((item) => item.kind === "media" ? [item.name] : []);
+				const files = attached.flatMap((item) => item.kind === "file" ? [item.path] : []);
 				const id = yield* random.uuidV4();
-				yield* records.speak(chat.key, turnId, { id, text, done, media }).pipe(
+				yield* records.speak(chat.key, turnId, { id, text, done, media, files, ...alert !== undefined && { alert } }).pipe(
 					Effect.mapError((error) => error._tag === "Records.Refused" ? error.reason : "Não foi possível salvar a fala."),
 				);
 			}),
@@ -382,15 +472,15 @@ const make = Effect.gen(function* () {
 			inquire: (form) => request("ask_user", form),
 		};
 		const tools = yield* gateway.register(chat.key, turn, stopped);
-		const window = yield* records.window(chat.key);
 		const deliveryId = window.rows.at(-1)?.id;
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
+		const instructionsHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(instructions));
 		const kept = yield* records.session(chat.key);
-		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id);
+		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id && session.instructionsHash === instructionsHash);
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const text = [Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+		const text = yield* requestText(bot.id, entry, videos);
 		const start = (session: Option.Option<Records.Session>) => {
 			const context = Option.match(session, {
 				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
@@ -407,14 +497,32 @@ const make = Effect.gen(function* () {
 				cwd: home.user(),
 			});
 		};
-		let outcome = yield* conversation(start(resumable), chat, turnId, bot.model);
+		let outcome = yield* conversation(start(resumable), chat, turnId, bot.model, turn.original);
 		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
 		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
-			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model);
+			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model, turn.original);
 		}
-		return yield* settle(chat, turnId, bot.model, outcome);
+		return yield* settle(chat, turnId, bot.model, instructionsHash, outcome);
 	}, Effect.scoped);
+
+	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
+		if (entry.kind === "user" && !entry.images.length && entry.text.startsWith("@")) {
+			const target = Bot.addressed(yield* bots.list, chat.chat.botId, entry.text);
+			if (target) {
+				yield* records.emit(chat.key, { type: "asked", id: turnId, peer: target.bot, prompt: target.prompt }, turnId);
+				const answer = yield* ask(chat, { ...target, mode: "direct" }).pipe(Effect.result);
+				if (answer._tag === "Failure") {
+					return Option.some(answer.failure);
+				}
+				if ("sent" in answer.success) {
+					return Option.none<string>();
+				}
+				return Option.some(NO_FINAL);
+			}
+		}
+		return yield* runModel(chat, turnId, entry, stopped);
+	});
 
 	const launch = Effect.fn("Conversations.launch")(function* (chat: Chat, turnId: string, entry: Transcript.Entry) {
 		const stopped = yield* Deferred.make<void>();
@@ -431,6 +539,7 @@ const make = Effect.gen(function* () {
 					Effect.andThen(Ref.update(chat.running, (current) => Option.filter(current, (running) => running.turnId !== turnId))),
 				);
 			}),
+			Effect.ensuring(SubscriptionRef.set(chat.preparing, Option.none())),
 			Effect.asVoid,
 			Effect.forkIn(chat.scope),
 		);
@@ -528,6 +637,7 @@ const make = Effect.gen(function* () {
 			peers: yield* Ref.make<readonly { readonly peer: Chat; readonly turnId: string }[]>([]),
 			accepting: yield* Semaphore.make(1),
 			usage: yield* Ref.make(0),
+			preparing: yield* SubscriptionRef.make(Option.none<Preparing>()),
 		};
 		yield* records.open(chat).pipe(Effect.andThen(records.recover(key)), Effect.andThen(records.seal(key)), Effect.mapError(broken));
 		return opened;
@@ -562,6 +672,18 @@ const make = Effect.gen(function* () {
 
 	const watch = (chat: Conversation.Chat) => Stream.unwrap(open(chat).pipe(
 		Effect.map((opened) => records.watch(opened.key).pipe(Stream.mapError(broken))),
+	));
+
+	const earlier = Effect.fn("Conversations.earlier")(function* (chat: Conversation.Chat, range: Records.Range) {
+		const opened = yield* open(chat);
+		return yield* records.earlier(opened.key, range).pipe(Effect.mapError(broken));
+	});
+
+	const preparing = (chat: Conversation.Chat) => Stream.unwrap(open(chat).pipe(
+		Effect.map((opened) => SubscriptionRef.changes(opened.preparing).pipe(
+			Stream.map(Option.match({ onNone: () => null, onSome: ({ value }) => value })),
+			Stream.changes,
+		)),
 	));
 
 	const requireImages = Effect.fn("Conversations.requireImages")(function* (botId: Bot.Id) {
@@ -634,8 +756,7 @@ const make = Effect.gen(function* () {
 		return Option.isSome(active);
 	});
 
-	const state = Effect.fn("Conversations.state")(function* (botId: Bot.Id) {
-		const chat = (yield* Ref.get(chats)).get(botId);
+	const state = Effect.fnUntraced(function* (botId: Bot.Id, chat: Chat | undefined, latest: Records.Turn | undefined) {
 		if (chat) {
 			const fault = yield* Ref.get(chat.fault);
 			if (Option.isSome(fault)) {
@@ -649,15 +770,21 @@ const make = Effect.gen(function* () {
 		if (yield* browser.waiting(botId)) {
 			return { kind: "waiting", tool: "browse" } satisfies Bot.State;
 		}
-		if (yield* busy(botId)) {
+		if (chat && (latest?.status === "running" || latest?.status === "stopping")) {
 			return { kind: "working" } satisfies Bot.State;
 		}
-		const latest = yield* records.latest(botId).pipe(Effect.orDie);
-		if (Option.isSome(latest) && latest.value.status === "failed" && latest.value.failure !== null) {
-			return { kind: "failed", message: latest.value.failure } satisfies Bot.State;
+		if (latest?.status === "failed" && latest.failure !== null) {
+			return { kind: "failed", message: latest.failure } satisfies Bot.State;
 		}
 		return { kind: "idle" } satisfies Bot.State;
 	});
+
+	const listed = Effect.gen(function* () {
+		const all = yield* bots.list;
+		const latest = yield* records.lastTurns.pipe(Effect.orDie);
+		const opened = yield* Ref.get(chats);
+		return yield* Effect.forEach(all, (bot) => state(bot.id, opened.get(bot.id), latest.get(bot.id)).pipe(Effect.map((state) => ({ bot, state }))));
+	}).pipe(Effect.withSpan("Conversations.listed"));
 
 	const closeAll = Effect.fn("Conversations.closeAll")(function* (botId: Bot.Id) {
 		const map = yield* Ref.get(chats);
@@ -705,6 +832,8 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		watch,
+		earlier,
+		preparing,
 		send,
 		answer,
 		cancel: cancelMain,
@@ -712,7 +841,7 @@ const make = Effect.gen(function* () {
 		external,
 		reply,
 		busy,
-		state,
+		listed,
 		forget,
 		release,
 	});

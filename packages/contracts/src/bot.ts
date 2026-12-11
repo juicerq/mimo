@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Model from "./model.ts";
 
-const NAME_RULE = "Use um nome de 1 a 80 caracteres visíveis.";
+export const NAME_RULE = "Use um nome de 1 a 80 caracteres visíveis.";
 
 export const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("Bot.Id"));
 export type Id = typeof Id.Type;
@@ -11,6 +11,34 @@ export const Name = Schema.Trim.check(
 	Schema.isMaxLength(80, { message: NAME_RULE }),
 	Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u, { message: NAME_RULE }),
 );
+
+export const mention = (name: string) => `@${name}, `;
+
+export function addressed<T extends Pick<Bot, "id" | "name">>(bots: readonly T[], current: Id, text: string) {
+	const candidates = bots.filter(({ name }) => {
+		const prefix = `@${name}`;
+		return text.toLowerCase().startsWith(prefix.toLowerCase()) && /^(?:[,:]\s*|\s+)/u.test(text.slice(prefix.length));
+	});
+	const explicit = candidates.filter(({ name }) => /^[,:]/u.test(text.slice(name.length + 1)));
+	const target = explicit.length ? explicit : candidates;
+	const [bot] = target;
+	if (!bot || bot.id === current || target.length !== 1) {
+		return null;
+	}
+	const prompt = text.slice(bot.name.length + 1).replace(/^[,:]?\s*/u, "").trim();
+	if (!prompt || prompt.includes("@")) {
+		return null;
+	}
+	return { bot: bot.name, prompt };
+}
+
+export const MEMORY_LIMIT = 2_000;
+export const Memory = Schema.Struct({ index: Schema.Int, text: Schema.String });
+export type Memory = typeof Memory.Type;
+export const MemoryChange = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("save"), previous: Schema.NullOr(Memory), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("remove"), previous: Memory }),
+]);
 
 export const Purpose = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4_000));
 

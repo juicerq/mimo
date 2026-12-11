@@ -58,10 +58,8 @@ const handlers = HttpApiBuilder.group(Control.Api, "bots", Effect.fn(function* (
 
 	return group.handleAll({
 		list: Effect.fn("Control.list")(function* () {
-			const listed = yield* bots.list.pipe(Effect.orDie);
-			return yield* Effect.forEach(listed, (bot) => conversations.state(bot.id).pipe(
-				Effect.map((state): Control.Listed => ({ name: bot.name, purpose: bot.purpose, state: state.kind })),
-			));
+			const listed = yield* conversations.listed;
+			return listed.map(({ bot, state }): Control.Listed => ({ name: bot.name, purpose: bot.purpose, state: state.kind }));
 		}),
 		send: Effect.fn("Control.send")(function* ({ params, payload }) {
 			const bot = yield* find(params.name);
@@ -81,7 +79,7 @@ const handlers = HttpApiBuilder.group(Control.Api, "bots", Effect.fn(function* (
 			if (outcome.value.failure !== null) {
 				return { status: "failed", reason: outcome.value.failure } satisfies Control.Reply;
 			}
-			return { status: "done", text: outcome.value.text, files: images.path(bot.id, outcome.value.media) } satisfies Control.Reply;
+			return { status: "done", text: outcome.value.text, files: [...images.path(bot.id, outcome.value.media), ...outcome.value.files] } satisfies Control.Reply;
 		}),
 		stop: Effect.fn("Control.stop")(function* ({ params }) {
 			const bot = yield* find(params.name);

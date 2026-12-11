@@ -326,6 +326,35 @@ const browserProfiles = Effect.gen(function* () {
 	yield* sql`CREATE UNIQUE INDEX browser_profile_name ON browser_profiles (botId, lower("name"))`;
 });
 
+const speechFiles = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE speeches ADD files text NOT NULL DEFAULT '[]'`;
+	yield* sql`ALTER TABLE speeches ADD alert text`;
+});
+
+const reminders = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE reminders (
+		id text PRIMARY KEY NOT NULL,
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		text text NOT NULL,
+		due integer NOT NULL
+	)`;
+	yield* sql`CREATE INDEX reminders_due ON reminders (due)`;
+});
+
+const conversationIndexes = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE INDEX turn_order ON turns (conversationId, seq)`;
+	yield* sql`CREATE INDEX message_order ON messages (conversationId, seq)`;
+	yield* sql`CREATE INDEX record_turn ON records (turnId, kind, seq)`;
+});
+
+const sessionInstructions = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE provider_sessions ADD COLUMN instructionsHash text`;
+});
+
 const browserSites = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	yield* sql`CREATE TABLE browser_sites (
@@ -346,5 +375,9 @@ export const all = {
 	"7_account_names": accountNames,
 	"8_settled_turns": settledTurns,
 	"9_browser_profiles": browserProfiles,
-	"10_browser_sites": browserSites,
+	"10_speech_files": speechFiles,
+	"11_reminders": reminders,
+	"12_conversation_indexes": conversationIndexes,
+	"13_session_instructions": sessionInstructions,
+	"14_browser_sites": browserSites,
 };

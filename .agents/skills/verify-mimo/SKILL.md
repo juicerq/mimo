@@ -30,7 +30,7 @@ $CONTROL doctor
 - Os provedores precisam das CLIs no `PATH` do usuário: `claude` (o mimo roda `claude auth status --json`) e `codex` (o mimo abre `codex app-server`). Sem a conta logada, Configurações › Contas mostra o provedor desconectado e o app não cria bot, porque não tem modelo para dar a ele.
 - Por isso duas instâncias convivem: o app de dev do usuário (`bun run dev`) e a instância da verificação têm porta, dados e perfil próprios. O helper mantém uma instância de verificação por checkout e recusa um segundo `launch`.
 - Pronto significa: o log tem `DevTools listening`, a árvore de acessibilidade tem `complementary "Bots"` e o Electron está com `--ozone-platform=headless`. O `launch` espera até 90 s por isso. A janela só carrega depois que o servidor RPC do main sobe, então uma árvore vazia quer dizer que o main falhou: leia `$CONTROL log`.
-- Um sandbox novo não tem bots: a primeira tela pede o nome do primeiro bot. Para reusar dados entre duas execuções (persistência), use `$CONTROL launch --data <dir>` com o `data` de um run anterior.
+- Num sandbox novo, a primeira mensagem cria o bot. Sem conta conectada, a primeira tela oferece o login. Para reusar dados entre duas execuções (persistência), use `$CONTROL launch --data <dir>` com o `data` de um run anterior.
 - Não clique em link externo (`https://...` que abre fora da janela): o main chama `shell.openExternal`, e isso pode abrir o navegador do usuário mesmo com o Electron headless.
 
 Se o app não subir, o `launch` imprime o fim de `app.log`. Conserte a precondição antes de gerar prova. Um erro na abertura do main aparece no log como `O Mimo não conseguiu abrir` mais a causa.
@@ -91,13 +91,14 @@ Padrões de prova:
   | `compactions` | os Resumos: `start` (onde a Janela passa a começar) e `summary` |
   | `provider_sessions` | a sessão do provedor, que é cache: `provider`, `modelId`, `sessionId` e `covered` (até qual linha de `messages` ela já viu) |
   | `memories` | a Memória do Bot |
+  | `reminders` | os Lembretes pendentes com texto e instante de entrega |
   | `routines` | as Rotinas |
   | `actions` | o registro de ações (`send_email`, `delete_routine`, `delete_bot`) |
   | `preferences` | `mimo:theme`, `mimo:detail`, `mimo:bot`, `mimo:info` |
   | `model_catalogs` | o último catálogo de modelos que cada provedor devolveu |
   | `effect_sql_migrations` | as migrações aplicadas |
 
-- o modelo é remoto e a redação varia: asserte tokens únicos, ids, nomes de tool e caminhos, não frases. As tools do mimo (as 22 de `apps/agent/src/toolkit.ts`) chegam ao Registro com o nome puro, como `send_message` e `save_memory`; as tools nativas do provedor têm o nome dele: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch`, `WebFetch` no Claude, e `bash`, `edit` e `web_search` no Codex;
+- o modelo é remoto e a redação varia: asserte tokens únicos, ids, nomes de tool e caminhos, não frases. As tools do mimo (as 25 de `apps/agent/src/toolkit.ts`) chegam ao Registro com o nome puro, como `send_message` e `save_memory`; as tools nativas do provedor têm o nome dele: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch`, `WebFetch` no Claude, e `bash`, `edit` e `web_search` no Codex;
 - Gmail, rascunhos e envios são reais. A prova padrão de aprovação é **recusar** (`Não`); envio aprovado só para endereço próprio, com assunto `VERIFICACAO ...`, e limpeza manual depois.
 
 ## Cleanup

@@ -49,7 +49,18 @@ const code = <M>(h: Html.H<M>, { language, value }: Markdown.CodeBlock) =>
 const table = <M>(h: Html.H<M>, _table: Markdown.Table, header: Parameters<Markdown.Views<M>["Table"]>[2], rows: Parameters<Markdown.Views<M>["Table"]>[3]) =>
 	h.div.class("overflow-x-auto").children(h.table.children(h.thead.children(header), h.tbody.children(rows)));
 
-export const Prose = <M>(h: Html.H<M>, text: string) => {
-	const { document } = MarkdownParser.parseMarkdownLenient(text, { islands: {} });
-	return Markdown.viewBlocks(h, document, { views: { Link: link, CodeBlock: code, Table: table } });
-};
+interface Section {
+	readonly table: boolean;
+	readonly document: Markdown.Document;
+}
+
+export const sections = (text: string): readonly Section[] =>
+	MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document.blocks.reduce<readonly Section[]>((found, block) => {
+		const last = found.at(-1);
+		if (block._tag !== "Table" && last !== undefined && !last.table) {
+			return [...found.slice(0, -1), { table: false, document: { blocks: [...last.document.blocks, block] } }];
+		}
+		return [...found, { table: block._tag === "Table", document: { blocks: [block] } }];
+	}, []);
+
+export const Prose = <M>(h: Html.H<M>, section: Section) => Markdown.viewBlocks(h, section.document, { views: { Link: link, CodeBlock: code, Table: table } });

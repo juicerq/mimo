@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -16,7 +17,15 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import * as Api from "./api.ts";
-import { Icon } from "./ui.ts";
+import { Avatar } from "./avatar.ts";
+import { afterPaint } from "./paint.ts";
+import { Button, Icon } from "./ui.ts";
+
+export const FocusComposer = Command.make("FocusComposer", {}, () =>
+	Effect.sync(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]')?.focus()).pipe(
+		Effect.as(Component.noop),
+	),
+);
 
 const FORM = "column pt-2 pb-5 short:pb-2.5";
 const TILES = "flex flex-wrap gap-2 px-3 pt-3";
@@ -36,8 +45,8 @@ type Picture = typeof Picture.Type;
 const Submission = Schema.Struct({ text: Schema.String, images: Schema.Array(Conversation.Pasted) });
 type Submission = typeof Submission.Type;
 
-const Attempt = Schema.Struct({ id: Schema.String, ...Submission.fields });
-type Attempt = typeof Attempt.Type;
+export const Attempt = Schema.Struct({ id: Schema.String, ...Submission.fields });
+export type Attempt = typeof Attempt.Type;
 
 const Saved = Schema.Struct({
 	draft: Schema.String,
@@ -80,10 +89,12 @@ class Unreadable extends Schema.TaggedError<Unreadable>()("Composer.Unreadable",
 	}
 }
 
-const ComposerEvents = UiSchema.TaggedEnum({ Failed: { message: Schema.String } });
+const ComposerEvents = UiSchema.TaggedEnum({ Failed: { message: Schema.String }, First: { attempt: Attempt } });
 
 const ComposerMessage = UiSchema.TaggedEnum({
 	CompletedRestore: { saved: Saved },
+	Highlighted: { index: Schema.NullOr(Schema.Int) },
+	Mentioned: { name: Schema.String },
 	UpdatedDraft: { text: Schema.String },
 	RequestedSend: {},
 	CompletedNewId: { id: Schema.String },
@@ -123,8 +134,11 @@ const Restore = Command.make("Composer.Restore", { args: { botId: Bot.Id } }, ({
 	}),
 );
 
-const Remember = Command.make("Composer.Remember", { args: { botId: Bot.Id, change: Change } }, ({ botId, change }) =>
+const Remember = Command.make("Composer.Remember", { args: { botId: Schema.NullOr(Bot.Id), change: Change } }, ({ botId, change }) =>
 	Effect.gen(function* () {
+		if (botId === null) {
+			return Component.noop;
+		}
 		const memory = yield* Memory;
 		yield* Ref.update(memory, (all) => HashMap.set(all, botId, merge(Option.getOrElse(HashMap.get(all, botId), () => BLANK), change)));
 		return Component.noop;
@@ -221,11 +235,34 @@ const attemptFor = (previous: Attempt | null, submission: Submission, id: string
 	return { id, ...submission };
 };
 
-const pressedKey = ({ key, shift, composing }: Html.KeyPayload) => {
-	if (key !== "Enter" || shift || composing) {
+function matches(bots: readonly Bot.Listed[], botId: Bot.Id | null, draft: string, attached: boolean) {
+	if (botId === null || attached || !draft.startsWith("@")) {
+		return [];
+	}
+	const query = draft.slice(1).toLowerCase();
+	return bots.filter((bot) => bot.id !== botId && bot.name.toLowerCase().startsWith(query)).slice(0, 5);
+}
+
+const pressedKey = (suggestions: readonly Bot.Listed[], index: number) => ({ key, shift, composing }: Html.KeyPayload) => {
+	if (shift || composing) {
 		return;
 	}
-	return ComposerMessage.RequestedSend();
+	const active = suggestions[index];
+	if (active) {
+		if (key === "Escape") {
+			return ComposerMessage.Highlighted({ index: null });
+		}
+		if (key === "ArrowDown" || key === "ArrowUp") {
+			const step = key === "ArrowDown" ? 1 : -1;
+			return ComposerMessage.Highlighted({ index: (index + step + suggestions.length) % suggestions.length });
+		}
+		if (key === "Tab" || key === "Enter") {
+			return ComposerMessage.Mentioned({ name: active.name });
+		}
+	}
+	if (key === "Enter") {
+		return ComposerMessage.RequestedSend();
+	}
 };
 
 const pasted = ({ files }: Html.PastePayload) => {
@@ -258,14 +295,26 @@ const tileOf = <M>(h: Html.H<M>, picture: Picture) => {
 	);
 };
 
-const remember = (botId: Bot.Id, change: Change) => Remember.make({ botId, change });
+const remember = (botId: Bot.Id | null, change: Change) => Remember.make({ botId, change });
 
 const refocus = HtmlCommand.focus(Input, () => Component.noop);
 
+const FocusAfterPaint = Command.make("Composer.FocusAfterPaint", { args: { start: Schema.Number } }, ({ start }) =>
+	afterPaint.pipe(
+		Effect.andThen(Effect.sync(() => {
+			const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]');
+			input?.focus({ preventScroll: true });
+			input?.setSelectionRange(start, start);
+		})),
+		Effect.as(Component.noop),
+	),
+);
+
 export const Composer = Html.component({
 	name: "Composer",
-	props: Schema.Struct({ botId: Bot.Id, name: Schema.String, working: Schema.Boolean }),
+	props: Schema.Struct({ botId: Schema.NullOr(Bot.Id), name: Schema.String, working: Schema.Boolean }),
 	model: Schema.Struct({
+		highlight: Schema.NullOr(Schema.Int),
 		draft: Schema.String,
 		pictures: Schema.Array(Picture),
 		attempt: Schema.NullOr(Attempt),
@@ -273,26 +322,42 @@ export const Composer = Html.component({
 	}),
 	message: ComposerMessage,
 	events: ComposerEvents,
+	queries: { bots: { query: Api.Bots, args: () => ({}) } },
 }).make({
-	init: ($) => $.set({ ...BLANK, sending: null }).run(Restore.make({ botId: $.props.botId })),
+	init: ($) => {
+		const initial = $.set({ ...BLANK, sending: null, highlight: 0 });
+		if ($.props.botId === null) {
+			return initial.run(refocus);
+		}
+		return initial.run(Restore.make({ botId: $.props.botId }));
+	},
 	update: {
 		CompletedRestore: ($, { saved }) => {
 			const draft = $.model.draft === "" ? saved.draft : $.model.draft;
 			return $.set({
+				highlight: 0,
 				draft,
 				pictures: $.model.pictures.length === 0 ? saved.pictures : $.model.pictures,
 				attempt: $.model.attempt ?? saved.attempt,
 				sending: $.model.sending,
-			}).run(refocus, HtmlCommand.select(Input, () => Component.noop, { start: draft.length }));
+			}).run(FocusAfterPaint.make({ start: draft.length }));
+		},
+		Highlighted: ($, { index }) => $.evolve({ highlight: index }),
+		Mentioned: ($, { name }) => {
+			const draft = Bot.mention(name);
+			return $.evolve({ draft, highlight: null }).run(remember($.props.botId, { kind: "draft", draft }), refocus, HtmlCommand.select(Input, () => Component.noop, { start: draft.length }));
 		},
 		UpdatedDraft: ($, { text }) =>
-			$.evolve({ draft: text }).run(remember($.props.botId, { kind: "draft", draft: text })),
+			$.evolve({ draft: text, highlight: 0 }).run(remember($.props.botId, { kind: "draft", draft: text })),
 		RequestedSend: ($) => {
 			const text = $.model.draft.trim();
-			if ($.model.sending !== null || (text === "" && $.model.pictures.length === 0)) {
+			if ($.model.sending !== null || ($.props.botId === null && $.props.working) || (text === "" && $.model.pictures.length === 0)) {
 				return $.model;
 			}
 			const images = $.model.pictures.map(({ mimeType, data }) => ({ mimeType, data }));
+			if ($.props.botId === null) {
+				return $.evolve({ sending: { text, images } }).run(NewId.make());
+			}
 			return $.evolve({ draft: "", pictures: [], sending: { text, images } }).run(
 				NewId.make(),
 				remember($.props.botId, { kind: "draft", draft: "" }),
@@ -305,6 +370,9 @@ export const Composer = Html.component({
 				return $.model;
 			}
 			const attempt = attemptFor($.model.attempt, $.model.sending, id);
+			if ($.props.botId === null) {
+				return $.evolve({ attempt, sending: null }).emit(ComposerEvents.First({ attempt }));
+			}
 			return $.evolve({ attempt }).run(
 				remember($.props.botId, { kind: "attempt", attempt }),
 				Api.Send.make({ botId: $.props.botId, id: attempt.id, text: attempt.text, images: attempt.images }).pipe(
@@ -350,28 +418,45 @@ export const Composer = Html.component({
 			const kept = $.model.pictures.filter((picture) => picture.id !== id);
 			return $.evolve({ pictures: kept }).run(remember($.props.botId, { kind: "pictures", pictures: kept }));
 		},
-		ClickedStop: ($) =>
-			$.run(
+		ClickedStop: ($) => {
+			if ($.props.botId === null) {
+				return $.model;
+			}
+			return $.run(
 				Api.Cancel.make({ botId: $.props.botId }).pipe(
 					Command.match({
 						onSuccess: () => ComposerMessage.SucceededCancel(),
 						onFailure: (error) => ComposerMessage.FailedCancel({ message: error.message }),
 					}),
 				),
-			),
+			);
+		},
 		SucceededCancel: ($) => $.model,
 		FailedCancel: ($, { message }) => $.emit(ComposerEvents.Failed({ message })),
 	},
 	view: (h, model) => {
+		const bots = AsyncResult.getOrElse(h.queries.bots, () => []);
+		const suggestions = model.highlight === null ? [] : matches(bots, h.props.botId, model.draft, model.pictures.length > 0);
+		const active = Math.min(model.highlight ?? 0, suggestions.length - 1);
 		const empty = model.draft.trim() === "" && model.pictures.length === 0;
-		const stopping = h.props.working && empty;
+		const starting = h.props.botId === null && h.props.working;
+		const stopping = h.props.botId !== null && h.props.working && empty;
 		return h.form
-			.class(FORM)
+			.class(h.props.botId === null ? "w-full" : FORM)
 			.on("submit", ComposerMessage.RequestedSend())
 			.dropTarget({ accepts: ["Files"], dropEffect: "copy" })
 			.on("drop", dropped)
 			.children(
-				h.div.attrs({ role: "group", "data-slot": "input-group" }).class(GROUP).children(
+				suggestions.length > 0 && h.div.key("suggestions").class("mb-2 rounded-2xl border bg-popover p-1.5 text-popover-foreground shadow-sm").children(
+					h.p.class("px-2 py-1 text-xs text-muted-foreground").children("Perguntar direto"),
+					suggestions.map((bot, index) =>
+						Button(h, { variant: "ghost", class: `w-full justify-start gap-2 ${index === active ? "bg-muted" : ""}` })
+							.key(bot.id)
+							.on("click", ComposerMessage.Mentioned({ name: bot.name }))
+							.children(Avatar(h, { name: bot.name, state: "idle", size: 20 }), h.span.class("truncate").children(bot.name)),
+					),
+				),
+				h.div.key("composer").attrs({ role: "group", "data-slot": "input-group" }).class(GROUP).children(
 					model.pictures.length > 0 &&
 						h.ul.class(TILES).children(
 							model.pictures.map((picture) =>
@@ -392,6 +477,7 @@ export const Composer = Html.component({
 							h.button
 								.attrs({ type: "button", "aria-label": "Anexar imagem ou vídeo", title: "Anexar imagem ou vídeo" })
 								.class(ATTACH)
+								.disabled(starting)
 								.on("click", ComposerMessage.ClickedAttach())
 								.children(Icon(h, "paperclip")),
 						),
@@ -400,13 +486,14 @@ export const Composer = Html.component({
 							.attrs({
 								rows: "1",
 								"aria-label": "Mensagem",
-								placeholder: `Mensagem para ${h.props.name}`,
+								placeholder: h.props.botId === null ? "Escreva sua primeira mensagem…" : `Mensagem para ${h.props.name}`,
 								"data-slot": "input-group-control",
 							})
 							.class(TEXTAREA)
+							.disabled(starting)
 							.value(model.draft)
 							.on("input", ({ value }) => ComposerMessage.UpdatedDraft({ text: value }))
-							.on("keydown", pressedKey, { preventDefault: true })
+							.on("keydown", pressedKey(suggestions, active), { preventDefault: true })
 							.on("paste", pasted, { preventDefault: true }),
 						h.div.attrs({ role: "group", "data-slot": "input-group-addon", "data-align": "inline-end" }).class(ADDON, "pr-1.5").children(
 							stopping
@@ -419,12 +506,12 @@ export const Composer = Html.component({
 										.attrs({
 											type: "submit",
 											"aria-label": "Enviar",
-											"aria-disabled": `${empty || model.sending !== null}`,
+											"aria-disabled": `${empty || starting || model.sending !== null}`,
 											"data-slot": "button",
 											"data-size": "icon-sm",
 										})
 										.class(SEND)
-										.children(Icon(h, "arrow-up")),
+										.children(starting ? Icon(h, "loader", "size-4 animate-spin") : Icon(h, "arrow-up")),
 						),
 					),
 				),

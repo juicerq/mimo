@@ -25,6 +25,7 @@ export const MessageHit = Schema.Struct({
 	seq: Schema.Number,
 	at: Schema.Number,
 	speaker: Speaker,
+	count: Schema.Number,
 	parts: Schema.Array(Part),
 });
 export type MessageHit = typeof MessageHit.Type;

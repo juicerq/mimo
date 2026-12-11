@@ -9,7 +9,7 @@ export const SPEECH_PREFIX = "speech:";
 const ASK = "ask_bot";
 
 const Warning = Schema.fromJsonString(Schema.Struct({ warning: Schema.NonEmptyString }));
-const Asked = Schema.Struct({ bot: Schema.String, prompt: Schema.String });
+const Asked = Schema.Struct({ bot: Schema.String, prompt: Schema.optionalKey(Schema.String), direct: Schema.optionalKey(Schema.Boolean) });
 const Answered = Schema.fromJsonString(ToolResults.Answered);
 
 const decodeWarning = Schema.decodeUnknownOption(Warning);
@@ -40,15 +40,23 @@ export function entryEvent(entry: Transcript.Entry): Conversation.Event {
 	}
 }
 
-export function callEvent(call: { id: string; name: string; input: unknown }): Option.Option<Conversation.Event> {
+export function showsWork(name: string): boolean {
+	return name !== SPEAK && name !== ASK;
+}
+
+export function callEvent(call: { id: string; name: string; input: unknown }, original: string | null): Option.Option<Conversation.Event> {
 	if (call.name === SPEAK) {
 		return Option.none();
 	}
 	if (call.name === ASK) {
-		return Option.some(Option.match(decodeAsked(call.input), {
-			onNone: (): Conversation.Event => ({ type: "tool", id: call.id, toolName: call.name, input: call.input }),
-			onSome: (asked): Conversation.Event => ({ type: "asked", id: call.id, peer: asked.bot, prompt: asked.prompt }),
-		}));
+		const asked = decodeAsked(call.input);
+		if (Option.isSome(asked)) {
+			const { bot, prompt, direct } = asked.value;
+			const text = prompt ?? (direct ? original : null);
+			if (text) {
+				return Option.some({ type: "asked", id: call.id, peer: bot, prompt: text });
+			}
+		}
 	}
 	return Option.some({ type: "tool", id: call.id, toolName: call.name, input: call.input });
 }

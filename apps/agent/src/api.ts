@@ -13,11 +13,13 @@ import * as Browser from "./browser.ts";
 import * as Conversations from "./conversations.ts";
 import * as Gmail from "./gmail.ts";
 import * as Logins from "./logins.ts";
+import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
 import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Search from "./search.ts";
+import * as Startup from "./startup.ts";
 
 const DAY = 86_400_000;
 
@@ -25,6 +27,7 @@ const refused = (error: { readonly message: string }) => new Conversation.Refuse
 
 export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const preferences = yield* Preferences.Service;
+	const memory = yield* Memory.Service;
 	const bots = yield* Bots.Service;
 	const conversations = yield* Conversations.Service;
 	const records = yield* Records.Service;
@@ -34,6 +37,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const browser = yield* Browser.Service;
 	const profiles = yield* Profiles.Service;
 	const actions = yield* Actions.Service;
+	const startup = yield* Startup.Service;
 	const reactivity = yield* Reactivity.Reactivity;
 
 	const found = Effect.fn("Api.found")(function* (botId: Bot.Id) {
@@ -45,15 +49,15 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	});
 
 	const listed = Effect.gen(function* () {
-		const all = yield* bots.list;
+		const all = yield* conversations.listed;
 		const last = yield* records.lastMessages.pipe(Effect.orDie);
-		return yield* Effect.forEach(all, (bot) => conversations.state(bot.id).pipe(Effect.map((state): Bot.Listed => ({
+		return all.map(({ bot, state }): Bot.Listed => ({
 			id: bot.id,
 			name: bot.name,
 			createdAt: bot.createdAt,
 			state,
 			last: last.get(bot.id) ?? null,
-		}))));
+		}));
 	});
 
 	const ownedProfile = Effect.fn("Api.ownedProfile")(function* (botId: Bot.Id, id: ProfileId) {
@@ -64,6 +68,8 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	});
 
 	return AgentRpcs.of({
+		"Startup.settle": () => startup.settle,
+
 		"Preferences.read": () => preferences.read,
 		"Preferences.save": (changes) => preferences.save(changes),
 
@@ -84,6 +90,16 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 			);
 		}),
 
+		"Memory.watch": ({ botId }) => memory.watch(botId),
+		"Memory.change": Effect.fn("Api.changeMemory")(function* ({ botId, change }) {
+			yield* found(botId);
+			if (change.kind === "remove") {
+				yield* memory.remove(botId, change.previous).pipe(Effect.mapError(refused));
+				return;
+			}
+			yield* memory.save(botId, change.text, change.previous).pipe(Effect.mapError(refused));
+		}),
+
 		"Bot.read": ({ botId }) => found(botId),
 		"Bot.models": () => providers.catalog,
 		"Bot.selectModel": Effect.fn("Api.selectModel")(function* ({ botId, model }) {
@@ -94,6 +110,8 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Bot.setPurpose": ({ botId, purpose }) => bots.update(botId, { purpose: purpose || null }),
 
 		"Conversation.watch": (chat) => conversations.watch(chat),
+		"Conversation.earlier": ({ chat, before, until }) => conversations.earlier(chat, { before, ...until !== undefined && { until } }),
+		"Conversation.preparing": (chat) => conversations.preparing(chat),
 		"Conversation.send": Effect.fn("Api.send")(function* ({ botId, id, text, images }) {
 			if (text.length === 0 && images.length === 0) {
 				return yield* new Conversation.Refused({ reason: "Escreva alguma coisa ou cole uma imagem." });
@@ -105,7 +123,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 
 		"Search.run": Effect.fn("Api.search")(function* ({ query }) {
 			const all = yield* bots.list;
-			const rows = yield* records.spoken;
+			const rows = yield* records.spoken();
 			return Search.run({ bots: all.map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose })), rows, query });
 		}, Effect.orDie),
 

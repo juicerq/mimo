@@ -56,7 +56,10 @@ class Refused extends Schema.TaggedError<Refused>()("Images.Refused", {
 	}
 }
 
+type Attachment = { readonly kind: "media"; readonly name: string } | { readonly kind: "file"; readonly path: string };
+
 export interface Interface {
+	readonly attach: (botId: Bot.Id, source: string) => Effect.Effect<Attachment, Refused>;
 	readonly save: (botId: Bot.Id, pasted: Conversation.Pasted) => Effect.Effect<string, Refused>;
 	readonly keep: (botId: Bot.Id, source: string) => Effect.Effect<string, Refused>;
 	readonly path: (botId: Bot.Id, names: readonly string[]) => readonly string[];
@@ -110,6 +113,20 @@ const make = Effect.gen(function* () {
 		return yield* store(botId, bytes, kind.stored);
 	});
 
+	const attach = Effect.fn("Images.attach")(function* (botId: Bot.Id, source: string) {
+		if (!platform.isAbsolute(source)) {
+			return yield* new Refused({ reason: `Use o caminho completo do arquivo, e não ${source}.` });
+		}
+		if (KINDS[platform.extname(source).slice(1).toLowerCase()]) {
+			return { kind: "media", name: yield* keep(botId, source) } satisfies Attachment;
+		}
+		const info = yield* fs.stat(source).pipe(Effect.mapError(() => new Refused({ reason: `Não achei o arquivo ${source}.` })));
+		if (info.type !== "File") {
+			return yield* new Refused({ reason: `${source} não é um arquivo.` });
+		}
+		return { kind: "file", path: platform.normalize(source) } satisfies Attachment;
+	});
+
 	const pictures = Effect.fn("Images.pictures")(function* (botId: Bot.Id, names: readonly string[]) {
 		const found = yield* Effect.forEach(names.filter(Transcript.isImageName), (name) => {
 			const path = file(botId, name);
@@ -136,7 +153,7 @@ const make = Effect.gen(function* () {
 		return found.flat();
 	});
 
-	return Service.of({ save, keep, path: (botId, names) => names.map((name) => file(botId, name)), file, pictures, videos });
+	return Service.of({ attach, save, keep, path: (botId, names) => names.map((name) => file(botId, name)), file, pictures, videos });
 });
 
 export const layer = Layer.effect(Service, make);

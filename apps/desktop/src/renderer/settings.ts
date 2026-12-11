@@ -84,7 +84,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 					Setting(h, {
 						key: "level",
 						label: "Detalhe",
-						hint: "Completo mostra também cada ferramenta que o bot usa.",
+						hint: "Completo mostra o que o bot está fazendo e cada passo do trabalho.",
 						group: LevelGroup,
 						value: preferences.level,
 						items: Detail.literals,
@@ -104,7 +104,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 				],
 			};
 		case "accounts":
-			return { title: "Contas", body: [Accounts(h, {})] };
+			return { title: "Contas", body: [Accounts(h, { props: { welcome: false } })] };
 		case "apps":
 			return { title: "Aplicativos", body: [Apps(h, {})] };
 	}

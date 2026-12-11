@@ -15,6 +15,8 @@ const BotInput = { botId: Bot.Id };
 const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
 
 export const AgentRpcs = RpcGroup.make(
+	Rpc.make("Startup.settle"),
+
 	Rpc.make("Preferences.read", { success: Preferences.schema }),
 	Rpc.make("Preferences.save", { payload: Preferences.schema }),
 
@@ -23,6 +25,8 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Bots.delete", { payload: BotInput, error: BotErrors }),
 
 	Rpc.make("Bot.read", { payload: BotInput, success: Bot.schema, error: Bot.Missing }),
+	Rpc.make("Memory.watch", { payload: BotInput, success: Schema.Array(Bot.Memory), stream: true }),
+	Rpc.make("Memory.change", { payload: { ...BotInput, change: Bot.MemoryChange }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
 	Rpc.make("Bot.models", { success: Model.Catalog }),
 	Rpc.make("Bot.selectModel", {
 		payload: { ...BotInput, model: Model.Selection },
@@ -38,6 +42,17 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Conversation.watch", {
 		payload: Conversation.Chat,
 		success: Conversation.Batch,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+		stream: true,
+	}),
+	Rpc.make("Conversation.earlier", {
+		payload: { chat: Conversation.Chat, before: Schema.Int, until: Schema.optionalKey(Schema.Int) },
+		success: Conversation.Page,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+	}),
+	Rpc.make("Conversation.preparing", {
+		payload: Conversation.Chat,
+		success: Conversation.Preparing,
 		error: Schema.Union([BotErrors, Conversation.Broken]),
 		stream: true,
 	}),
@@ -98,6 +113,8 @@ export const WindowRpcs = RpcGroup.make(
 	Rpc.make("Window.toggleMaximized"),
 	Rpc.make("Window.close"),
 	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
+	Rpc.make("Window.openFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
+	Rpc.make("Window.revealFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
 );
 export const UpdateRpcs = RpcGroup.make(
 	Rpc.make("Update.watch", { success: Update.schema, stream: true }),

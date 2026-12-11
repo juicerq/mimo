@@ -9,6 +9,9 @@ export class Bots extends UiRpc.StreamService<Bots>()("mimo/Bots", { ...target, 
 export class CreateBot extends UiRpc.CommandService<CreateBot>()("mimo/CreateBot", { ...target, tag: "Bots.create" }) {}
 export class DeleteBot extends UiRpc.CommandService<DeleteBot>()("mimo/DeleteBot", { ...target, tag: "Bots.delete" }) {}
 
+export class Memories extends UiRpc.StreamService<Memories>()("mimo/Memories", { ...target, tag: "Memory.watch" }) {}
+export class ChangeMemory extends UiRpc.CommandService<ChangeMemory>()("mimo/ChangeMemory", { ...target, tag: "Memory.change" }) {}
+
 export class ReadBot extends UiRpc.QueryService<ReadBot>()("mimo/ReadBot", { ...target, tag: "Bot.read", staleTime: "1 second", refetchInterval: "1 second" }) {}
 export class Models extends UiRpc.QueryService<Models>()("mimo/Models", { ...target, tag: "Bot.models", staleTime: "10 minutes" }) {}
 export class SelectModel extends UiRpc.CommandService<SelectModel>()("mimo/SelectModel", {
@@ -24,6 +27,7 @@ export class SetPurpose extends UiRpc.CommandService<SetPurpose>()("mimo/SetPurp
 	writes: (bot, { botId }) => [ReadBot.set({ botId }, bot)],
 }) {}
 
+export class Earlier extends UiRpc.CommandService<Earlier>()("mimo/Earlier", { ...target, tag: "Conversation.earlier" }) {}
 export class Send extends UiRpc.CommandService<Send>()("mimo/Send", { ...target, tag: "Conversation.send" }) {}
 export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...target, tag: "Conversation.answer" }) {}
 export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
@@ -79,6 +83,12 @@ export class SaveSite extends UiRpc.CommandService<SaveSite>()("mimo/SaveSite", 
 export class RevealSite extends UiRpc.CommandService<RevealSite>()("mimo/RevealSite", { ...target, tag: "Sites.reveal" }) {}
 export class FillSite extends UiRpc.CommandService<FillSite>()("mimo/FillSite", { ...target, tag: "Sites.fill", invalidates: ({ botId, id }) => [ListSites.entry({ botId, id })] }) {}
 
+export class Settle extends UiRpc.CommandService<Settle>()("mimo/Settle", {
+	...target,
+	tag: "Startup.settle",
+	invalidates: () => [Accounts, Models],
+}) {}
+
 export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
 export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {
 	...target,
@@ -101,6 +111,8 @@ export class Maximized extends UiRpc.StreamService<Maximized>()("mimo/Maximized"
 export class Minimize extends UiRpc.CommandService<Minimize>()("mimo/Minimize", { ...target, tag: "Window.minimize" }) {}
 export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mimo/ToggleMaximized", { ...target, tag: "Window.toggleMaximized" }) {}
 export class Close extends UiRpc.CommandService<Close>()("mimo/Close", { ...target, tag: "Window.close" }) {}
+export class OpenFile extends UiRpc.CommandService<OpenFile>()("mimo/OpenFile", { ...target, tag: "Window.openFile" }) {}
+export class RevealFile extends UiRpc.CommandService<RevealFile>()("mimo/RevealFile", { ...target, tag: "Window.revealFile" }) {}
 
 export class UpdateState extends UiRpc.StreamService<UpdateState>()("mimo/UpdateState", { ...target, tag: "Update.watch" }) {}
 export class CheckUpdate extends UiRpc.CommandService<CheckUpdate>()("mimo/CheckUpdate", { ...target, tag: "Update.check" }) {}
@@ -111,15 +123,16 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mi
 
 export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
-	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
-	Send.layer, Answer.layer, Cancel.layer,
+	Memories.layer, ChangeMemory.layer, ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
+	Earlier.layer, Send.layer, Answer.layer, Cancel.layer,
 	Search.layer, Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
 	ListSites.layer, VisitSite.layer, RemoveSite.layer, SaveSite.layer, RevealSite.layer, FillSite.layer,
 	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
-	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
+	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer, OpenFile.layer, RevealFile.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,
+	Settle.layer,
 );

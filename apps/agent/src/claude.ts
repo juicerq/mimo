@@ -1,8 +1,10 @@
-import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type * as Model from "@mimo/contracts/model";
 import type * as Usage from "@mimo/contracts/usage";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -14,9 +16,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Home from "./home.ts";
 import * as Provider from "./provider.ts";
+import * as Startup from "./startup.ts";
 
 const PROVIDER = "claude" satisfies Model.Provider;
 const DEFAULT_CONTEXT = 200_000;
+const INTERRUPT_WAIT = Duration.seconds(1);
+const RETURN_WAIT = Duration.seconds(3);
+export const RELEASE_WAIT = Duration.sum(INTERRUPT_WAIT, RETURN_WAIT);
 const NATIVE_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"];
 const SIGN_IN = /https:\/\/\S*(?:claude\.ai|claude\.com|anthropic\.com)\S*/u;
 
@@ -43,6 +49,11 @@ const Block = Schema.Union([
 type Block = typeof Block.Type;
 const decodeParts = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const decodeBlock = Schema.decodeUnknownOption(Block);
+const BlockStart = Schema.Struct({
+	type: Schema.Literal("content_block_start"),
+	content_block: Schema.Struct({ type: Schema.Literal("tool_use"), id: Schema.String, name: Schema.String }),
+});
+const decodeBlockStart = Schema.decodeUnknownOption(BlockStart);
 
 function blocks(content: unknown): readonly Block[] {
 	return Option.match(decodeParts(content), {
@@ -84,6 +95,17 @@ function assistantEvents(message: Extract<SDKMessage, { type: "assistant" }>, na
 	return found;
 }
 
+function preparingEvents(message: Extract<SDKMessage, { type: "stream_event" }>): readonly Provider.Event[] {
+	if (message.parent_tool_use_id !== null || message.event.type !== "content_block_start") {
+		return [];
+	}
+	return Option.toArray(Option.map(decodeBlockStart(message.event), ({ content_block }): Provider.Event => ({
+		kind: "preparing",
+		id: content_block.id,
+		name: Provider.toolName(content_block.name),
+	})));
+}
+
 function resultEvents(content: unknown, names: Map<string, string>): readonly Provider.Event[] {
 	return blocks(content).flatMap((part): readonly Provider.Event[] => {
 		if (part.type !== "tool_result") {
@@ -123,6 +145,9 @@ function events(message: SDKMessage, names: Map<string, string>): readonly Provi
 	if (message.type === "system" && message.subtype === "init") {
 		return [{ kind: "session", id: message.session_id }];
 	}
+	if (message.type === "stream_event") {
+		return preparingEvents(message);
+	}
 	if (message.type === "assistant" && message.parent_tool_use_id === null) {
 		return assistantEvents(message, names);
 	}
@@ -134,24 +159,61 @@ function events(message: SDKMessage, names: Map<string, string>): readonly Provi
 
 const decodeMediaType = Schema.decodeUnknownOption(Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]));
 
-function prompt(input: Pick<Provider.Turn, "text" | "pictures">, pictures: readonly { data: string; mimeType: string }[]): AsyncIterable<SDKUserMessage> {
-	const message: SDKUserMessage = {
+function userMessage(text: string, pictures: readonly { data: string; mimeType: string }[]): SDKUserMessage {
+	return {
 		type: "user",
 		parent_tool_use_id: null,
 		message: {
 			role: "user",
 			content: [
 				...pictures.flatMap((picture) => Option.toArray(Option.map(decodeMediaType(picture.mimeType), (mediaType) => ({ type: "image" as const, source: { type: "base64" as const, media_type: mediaType, data: picture.data } })))),
-				{ type: "text" as const, text: input.text },
+				{ type: "text" as const, text },
 			],
 		},
 	};
+}
+
+const holdOpen = Effect.fnUntraced(function* (message?: SDKUserMessage) {
+	const ended = yield* Effect.acquireRelease(
+		Effect.sync(() => Promise.withResolvers<void>()),
+		(ended) => Effect.sync(ended.resolve),
+	);
 	return {
 		async *[Symbol.asyncIterator]() {
-			yield message;
+			if (message) {
+				yield message;
+			}
+			await ended.promise;
 		},
-	};
+	} satisfies AsyncIterable<SDKUserMessage>;
+});
+
+function messages(run: Query) {
+	const readOnly: AsyncIterable<SDKMessage> = { [Symbol.asyncIterator]: () => ({ next: () => run.next() }) };
+	return Stream.fromAsyncIterable(readOnly, caught).pipe(Stream.takeUntil((message) => message.type === "result"));
 }
+
+function releaseStep(name: "interrupt" | "return", wait: Duration.Duration, work: () => Promise<unknown>) {
+	return Effect.tryPromise({ try: work, catch: caught }).pipe(
+		Effect.timeoutOrElse({
+			duration: wait,
+			orElse: () => Effect.logWarning("claude.release_timeout").pipe(Effect.annotateLogs({ step: name, waitMs: Duration.toMillis(wait) })),
+		}),
+		Effect.catchTag("Provider.Failed", (error) => Effect.logDebug("claude.release_rejected").pipe(Effect.annotateLogs({ step: name, reason: error.reason }))),
+		Effect.asVoid,
+	);
+}
+
+function close(run: Query) {
+	return Effect.sync(() => run.close());
+}
+
+const releaseTurn = Effect.fnUntraced(function* (run: Query, exit: Exit.Exit<unknown, unknown>) {
+	if (Exit.hasInterrupts(exit)) {
+		yield* releaseStep("interrupt", INTERRUPT_WAIT, () => run.interrupt());
+	}
+	yield* releaseStep("return", RETURN_WAIT, () => run.return());
+});
 
 export interface Interface extends Provider.Interface {}
 
@@ -171,6 +233,9 @@ const make = Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 	const fs = yield* FileSystem.FileSystem;
 	const home = yield* Home.Service;
+	const sdk = yield* Effect.cached(Effect.promise(() => import("@anthropic-ai/claude-agent-sdk")));
+	const startup = yield* Startup.Service;
+	yield* startup.after(sdk, { stagger: "200 millis" }).pipe(Effect.forkScoped);
 
 	const baseOptions = (place: Provider.Place, model: Model.Selection, instructions: string): Options => ({
 		model: model.id,
@@ -183,37 +248,27 @@ const make = Effect.gen(function* () {
 		env: { ...subscriptionEnv(place), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 	});
 
-	const opened = (make: (controller: AbortController) => Query) => Effect.acquireRelease(
-		Effect.sync(() => {
-			const controller = new AbortController();
-			return { controller, run: make(controller) };
-		}),
-		({ controller, run }) => Effect.promise(async () => {
-			await run.interrupt().catch(() => {});
-			run.close();
-			controller.abort();
-		}),
-	);
+	const opened = Effect.fnUntraced(function* (options: Options, prompt: string | AsyncIterable<SDKUserMessage>, release: typeof releaseTurn = close) {
+		const { query } = yield* sdk;
+		return yield* Effect.acquireRelease(Effect.sync(() => query({ prompt, options })), release);
+	});
 
 	const turn = (input: Provider.Turn): Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope> => Stream.unwrap(Effect.gen(function* () {
 		const pictures = yield* Effect.forEach(input.pictures, (picture) => fs.readFile(picture.path).pipe(
 			Effect.map((bytes) => ({ data: Buffer.from(bytes).toString("base64"), mimeType: picture.mimeType })),
 			Effect.mapError((error) => failed(`a imagem não abriu: ${error.message}`)),
 		));
-		const { run } = yield* opened((controller) => query({
-			prompt: prompt(input, pictures),
-			options: {
-				...baseOptions(input.place, input.model, input.instructions),
-				abortController: controller,
-				tools: NATIVE_TOOLS,
-				allowedTools: [...NATIVE_TOOLS, `mcp__${Provider.MIMO_SERVER}__*`],
-				mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` } } },
-				...Option.isSome(input.session) && { resume: input.session.value },
-			},
-		}));
+		const prompt = yield* holdOpen(userMessage(input.text, pictures));
+		const run = yield* opened({
+			...baseOptions(input.place, input.model, input.instructions),
+			tools: NATIVE_TOOLS,
+			includePartialMessages: true,
+			allowedTools: [...NATIVE_TOOLS, `mcp__${Provider.MIMO_SERVER}__*`],
+			mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` }, timeout: Provider.TOOL_WAIT_SECONDS * 1000 } },
+			...Option.isSome(input.session) && { resume: input.session.value },
+		}, prompt, releaseTurn);
 		const names = new Map<string, string>();
-		return Stream.fromAsyncIterable(run, caught).pipe(
-			Stream.takeUntil((message) => message.type === "result"),
+		return messages(run).pipe(
 			Stream.mapEffect((message): Effect.Effect<readonly Provider.Event[], Provider.Failed> => {
 				if (message.type === "result" && message.subtype !== "success") {
 					return Effect.fail(failed(message.errors.join("; ") || message.subtype));
@@ -228,13 +283,9 @@ const make = Effect.gen(function* () {
 	}));
 
 	const complete = (input: Provider.Completion) => Effect.scoped(Effect.gen(function* () {
-		const { run } = yield* opened((controller) => query({
-			prompt: input.prompt,
-			options: { ...baseOptions(input.place, input.model, input.instructions), abortController: controller, tools: [], maxTurns: 1 },
-		}));
+		const run = yield* opened({ ...baseOptions(input.place, input.model, input.instructions), tools: [], maxTurns: 1 }, input.prompt);
 		const answer = yield* Ref.make("");
-		yield* Stream.fromAsyncIterable(run, caught).pipe(
-			Stream.takeUntil((message) => message.type === "result"),
+		yield* messages(run).pipe(
 			Stream.runForEach((message) => {
 				if (message.type === "result" && message.subtype === "success") {
 					return Ref.set(answer, message.result);
@@ -248,21 +299,12 @@ const make = Effect.gen(function* () {
 		return (yield* Ref.get(answer)).trim();
 	})).pipe(Effect.withSpan("Claude.complete"));
 
-	const idle = (controller: AbortController): AsyncIterable<SDKUserMessage> => ({
-		[Symbol.asyncIterator]: () => ({
-			next: () => new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
-				controller.signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
-			}),
-		}),
+	const probe = Effect.fnUntraced(function* (place: Provider.Place) {
+		return yield* opened({ settingSources: [], env: subscriptionEnv(place) }, yield* holdOpen());
 	});
 
-	const probe = (place: Provider.Place) => opened((controller) => query({
-		prompt: idle(controller),
-		options: { settingSources: [], abortController: controller, env: subscriptionEnv(place) },
-	}));
-
 	const limits = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
-		const { run } = yield* probe(place);
+		const run = yield* probe(place);
 		const usage = yield* Effect.tryPromise({ try: () => run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), catch: caught });
 		const meters = usage.rate_limits;
 		if (!usage.rate_limits_available || !meters) {
@@ -278,7 +320,7 @@ const make = Effect.gen(function* () {
 	})).pipe(Effect.withSpan("Claude.limits"));
 
 	const models = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
-		const { run } = yield* probe(place);
+		const run = yield* probe(place);
 		const listed = yield* Effect.tryPromise({ try: () => run.supportedModels(), catch: caught });
 		const ids = new Set(listed.map((model) => model.value));
 		return listed.filter((model) => model.value !== "default" && !(model.resolvedModel && model.resolvedModel !== model.value && ids.has(model.resolvedModel))).map((model): Model.Option => {

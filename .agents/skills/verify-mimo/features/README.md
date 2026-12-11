@@ -11,7 +11,7 @@ Este diretório é a fonte mantida para verificar o comportamento visível do ap
 - `$CONTROL doctor` precisa confirmar processo, CDP, janela headless, HEAD e `main: igual ao do launch`.
 - Nunca dirija uma instância que este `launch` não iniciou. O app de dev do usuário costuma estar aberto ao lado, em outra porta.
 - O modelo é remoto, vem da assinatura do Claude ou do ChatGPT (Codex) que já está logada na máquina; turnos levam segundos e a redação varia. Um bot novo nasce com o primeiro modelo do catálogo (o da OpenAI, quando a conta do Codex está conectada, senão o do Claude) e o esforço padrão dele. `MIMO_MODEL=<provedor>/<modelo>` (como `codex/gpt-5.5`) e `MIMO_EFFORT` fixam outro antes do `launch`; ou troque pela barra Sobre quando a receita pedir.
-- Precisa de pelo menos um provedor conectado: sem conta, `Bots.create` recusa com `Nenhum provedor conectado` e o app não cria bot. `$CONTROL db 'select provider, entry from model_catalogs'` mostra o que cada provedor listou.
+- Para conversar, conecte pelo menos um provedor. Sem conta, a primeira tela oferece `Entrar com Claude` e `Entrar com ChatGPT`. `$CONTROL db 'select provider, entry from model_catalogs'` mostra o que cada provedor listou.
 
 ## Convenções de condução
 

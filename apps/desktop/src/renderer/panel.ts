@@ -86,7 +86,7 @@ export const Panel = <M, Id extends string, Body extends View.Input<M, unknown>>
 						),
 						dialog.close(Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-4 right-4" })).children(
 							Icon(h, "close"),
-							h.span.class("sr-only").children("Close"),
+							h.span.class("sr-only").children("Fechar"),
 						),
 					),
 				),

@@ -1,4 +1,3 @@
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import type * as Login from "@mimo/contracts/login";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
@@ -22,7 +21,6 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { createServer } from "node:http";
 import * as Home from "./home.ts";
 import * as Mail from "./mail.ts";
 
@@ -421,6 +419,8 @@ const make = Effect.gen(function* () {
 		const state = yield* random.uuidV4();
 		const received = yield* Deferred.make<string>();
 
+		const NodeHttpServer = yield* Effect.promise(() => import("@effect/platform-node/NodeHttpServer"));
+		const { createServer } = yield* Effect.promise(() => import("node:http"));
 		const server = yield* NodeHttpServer.make(() => createServer(), { port: Number(REDIRECT.port), host: REDIRECT.hostname }).pipe(
 			Effect.mapError(() => new Failed({ reason: `A porta ${REDIRECT.port} está ocupada; feche o que estiver usando e tente de novo.` })),
 		);

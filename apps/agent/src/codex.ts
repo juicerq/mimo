@@ -1,8 +1,9 @@
-import * as CodexClient from "@mimo/codex-app-server/client";
+import type * as CodexClient from "@mimo/codex-app-server/client";
 import * as CodexErrors from "@mimo/codex-app-server/errors";
 import type * as CodexRpc from "@mimo/codex-app-server/rpc";
 import type * as Model from "@mimo/contracts/model";
 import type * as Usage from "@mimo/contracts/usage";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,10 +25,12 @@ import * as Provider from "./provider.ts";
 
 const PROVIDER = "codex" satisfies Model.Provider;
 const DEFAULT_CONTEXT = 272_000;
+const PREVIEW_INTERVAL_MS = 65;
 const IDLE = "10 minutes";
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly Model.Effort[];
 
 type Notice =
+	| { readonly method: "item/agentMessage/delta"; readonly params: CodexRpc.ServerNotificationParamsByMethod["item/agentMessage/delta"] }
 	| { readonly method: "item/started"; readonly params: CodexRpc.ServerNotificationParamsByMethod["item/started"] }
 	| { readonly method: "item/completed"; readonly params: CodexRpc.ServerNotificationParamsByMethod["item/completed"] }
 	| { readonly method: "turn/completed"; readonly params: CodexRpc.ServerNotificationParamsByMethod["turn/completed"] }
@@ -107,13 +110,17 @@ function call(item: Item): Option.Option<Provider.Event> {
 	}
 }
 
+function message(item: Extract<Item, { type: "agentMessage" }>): readonly Provider.Event[] {
+	if (item.phase === "commentary" || item.phase === "partial_answer" || !item.text.trim()) {
+		return [];
+	}
+	return [{ kind: "draft", text: item.text }];
+}
+
 function completed(item: Item): readonly Provider.Event[] {
 	switch (item.type) {
 		case "agentMessage":
-			if (!item.text.trim()) {
-				return [];
-			}
-			return [{ kind: "draft", text: item.text }];
+			return message(item);
 		case "mcpToolCall": {
 			const failure = item.error ? item.error.message : null;
 			const output = failure ?? text(item.result?.content ?? []);
@@ -130,8 +137,14 @@ function completed(item: Item): readonly Provider.Event[] {
 	}
 }
 
-function threadOf(notice: Notice): string {
-	return notice.params.threadId;
+function belongsTo(notice: Notice, threadId: string, turnId: string): boolean {
+	if (notice.params.threadId !== threadId) {
+		return false;
+	}
+	if (notice.method === "turn/completed") {
+		return notice.params.turn.id === turnId;
+	}
+	return !("turnId" in notice.params) || !notice.params.turnId || notice.params.turnId === turnId;
 }
 
 export interface Interface extends Provider.Interface {}
@@ -150,9 +163,9 @@ const make = Effect.gen(function* () {
 	const open = Effect.fnUntraced(function* (codexHome: Option.Option<string>) {
 		const env = Option.match(codexHome, { onNone: () => ({}), onSome: (dir) => ({ CODEX_HOME: dir }) });
 		const handle = yield* spawner.spawn(ChildProcess.make("codex", ["app-server"], { cwd: home.data(), env, extendEnv: true, forceKillAfter: "3 seconds" }));
-		const context = yield* Layer.build(CodexClient.layerChildProcess(handle));
-		const client = Context.get(context, CodexClient.CodexAppServerClient);
-		return client;
+		const { layerChildProcess, CodexAppServerClient } = yield* Effect.promise(() => import("@mimo/codex-app-server/client"));
+		const context = yield* Layer.build(layerChildProcess(handle));
+		return Context.get(context, CodexAppServerClient);
 	});
 
 	const initialize = (client: CodexClient.CodexAppServerClient["Service"]) =>
@@ -187,6 +200,7 @@ const make = Effect.gen(function* () {
 		yield* Ref.update(generations, (map) => new Map(map).set(codexHome, started));
 		const notices = yield* PubSub.unbounded<Notice>();
 		const publish = (notice: Notice) => PubSub.publish(notices, notice).pipe(Effect.asVoid);
+		yield* client.handleServerNotification("item/agentMessage/delta", (params) => publish({ method: "item/agentMessage/delta", params }));
 		yield* client.handleServerNotification("item/started", (params) => publish({ method: "item/started", params }));
 		yield* client.handleServerNotification("item/completed", (params) => publish({ method: "item/completed", params }));
 		yield* client.handleServerNotification("turn/completed", (params) => publish({ method: "turn/completed", params }));
@@ -309,7 +323,7 @@ const make = Effect.gen(function* () {
 			config: {
 				project_doc_max_bytes: 0,
 				mcp_servers: {
-					[Provider.MIMO_SERVER]: { url: tools.url, http_headers: { Authorization: `Bearer ${tools.token}` } },
+					[Provider.MIMO_SERVER]: { url: tools.url, http_headers: { Authorization: `Bearer ${tools.token}` }, tool_timeout_sec: Provider.TOOL_WAIT_SECONDS },
 				},
 			},
 		}),
@@ -328,7 +342,7 @@ const make = Effect.gen(function* () {
 		const subscription = yield* PubSub.subscribe(notices);
 		const config = threadConfig(input);
 		const threadId = yield* Option.match(input.session, {
-			onSome: (session) => client.request("thread/resume", { threadId: session, ...config }),
+			onSome: (session) => client.request("thread/resume", { threadId: session, excludeTurns: true, ...config }),
 			onNone: () => client.request("thread/start", config),
 		}).pipe(Effect.map((response) => response.thread.id), Effect.mapError(described));
 		const started = yield* client.request("turn/start", {
@@ -345,14 +359,37 @@ const make = Effect.gen(function* () {
 		yield* Effect.addFinalizer(() => Deferred.isDone(finished).pipe(
 			Effect.flatMap((done) => done ? Effect.void : client.request("turn/interrupt", { threadId, turnId }).pipe(Effect.ignore)),
 		));
+		let answer: { id: string; text: string; shownAt: number } | undefined;
+		const preview = Effect.fnUntraced(function* (delta: CodexRpc.ServerNotificationParamsByMethod["item/agentMessage/delta"]): Effect.fn.Return<readonly Provider.Event[]> {
+			if (Option.isNone(input.tools) || !answer || delta.itemId !== answer.id) {
+				return [];
+			}
+			answer.text += delta.delta;
+			const now = yield* Clock.currentTimeMillis;
+			if (now - answer.shownAt < PREVIEW_INTERVAL_MS || !/[^*#`_\s]/u.test(answer.text)) {
+				return [];
+			}
+			answer.shownAt = now;
+			return [{ kind: "preview", text: answer.text }];
+		});
 		const events = Stream.fromSubscription(subscription).pipe(
-			Stream.filter((notice) => threadOf(notice) === threadId),
+			Stream.filter((notice) => belongsTo(notice, threadId, turnId)),
 			Stream.takeUntil((notice) => notice.method === "turn/completed"),
 			Stream.mapEffect((notice): Effect.Effect<readonly Provider.Event[], Provider.Failed> => Effect.gen(function* () {
 				switch (notice.method) {
-					case "item/started":
-						return Option.toArray(call(notice.params.item));
+					case "item/started": {
+						const item = notice.params.item;
+						if (item.type === "agentMessage" && item.phase === "final_answer") {
+							answer = { id: item.id, text: item.text, shownAt: 0 };
+						}
+						return Option.toArray(call(item));
+					}
+					case "item/agentMessage/delta":
+						return yield* preview(notice.params);
 					case "item/completed":
+						if (notice.params.item.id === answer?.id) {
+							answer = undefined;
+						}
 						return completed(notice.params.item);
 					case "thread/tokenUsage/updated": {
 						const usage = notice.params.tokenUsage;

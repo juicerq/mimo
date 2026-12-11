@@ -11,6 +11,9 @@ export type Width = typeof Width.Type;
 
 export const Keys = Schema.fromJsonString(Schema.Array(Schema.String));
 
+export const Marks = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Number));
+export type Marks = typeof Marks.Type;
+
 export const schema = Schema.Struct({
 	"mimo:theme": Schema.optionalKey(Theme),
 	"mimo:detail": Schema.optionalKey(Detail),
@@ -19,5 +22,7 @@ export const schema = Schema.Struct({
 	"mimo:info": Schema.optionalKey(Schema.Literals(["open", "closed"])),
 	"mimo:pinned": Schema.optionalKey(Keys),
 	"mimo:favorites": Schema.optionalKey(Keys),
+	"mimo:seen": Schema.optionalKey(Marks),
+	"mimo:dismissed": Schema.optionalKey(Marks),
 });
 export type Preferences = typeof schema.Type;

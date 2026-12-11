@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "electron-vite";
-import agent from "../agent/package.json" with { type: "json" };
 
 const markdownAsText: Plugin = {
 	name: "markdown-as-text",
@@ -23,16 +22,14 @@ const keepUiRegistrations: Plugin = {
 	},
 };
 
-const workspace = (name: string): boolean => name.startsWith("@mimo/");
-
 export default defineConfig({
 	main: {
 		plugins: [markdownAsText],
 		resolve: { alias: { "@agent": fileURLToPath(new URL("../agent/src", import.meta.url)) } },
 		build: {
 			externalizeDeps: {
-				include: Object.keys(agent.dependencies).filter((name) => !workspace(name)),
-				exclude: ["@mimo/contracts", "@mimo/codex-app-server"],
+				include: ["@anthropic-ai/claude-agent-sdk", "ws"],
+				exclude: ["@mimo/contracts", "@mimo/codex-app-server", "effect", "@effect/platform-node", "@effect/platform-node-shared", "@effect/sql-sqlite-node"],
 			},
 		},
 	},
