@@ -13,8 +13,9 @@ O documento nasceu como plano e agora descreve o que foi feito. Onde o código s
 | Tela | `effect/ui` e `effect/ui/kit`; React, TanStack Query, base-ui, shadcn e lucide-react saíram | `apps/desktop/src/renderer` |
 | Motor dos Turnos | O Pi saiu. O Claude entra por `@anthropic-ai/claude-agent-sdk`; o Codex, por `codex app-server` com o cliente do pacote `@mimo/codex-app-server` | `apps/agent/src/claude.ts`, `codex.ts`, `packages/codex-app-server` |
 | Dono da memória | O mimo. O Registro é a verdade; a sessão do provedor é cache | `records.ts`, tabela `provider_sessions` |
-| Provedores | Claude e Codex, pelas assinaturas já autenticadas nas CLIs. OpenCode Zen e Go saíram | `providers.ts` |
-| Tools do mimo | Um `Toolkit` do Effect AI com 21 tools, servido aos dois provedores por um servidor MCP local | `toolkit.ts`, `gateway.ts` |
+| Provedores | Claude e Codex, pelas assinaturas já autenticadas nas CLIs, com uma ou mais Contas de cada um. OpenCode Zen e Go saíram | `providers.ts`, `accounts.ts` |
+| CLI | `mimo bots`, `ask` e `stop`, que falam com o app aberto por uma API HTTP local, tipada com `HttpApi` | `control.ts`, `packages/contracts/src/control.ts`, `apps/desktop/src/cli/main.ts` |
+| Tools do mimo | Um `Toolkit` do Effect AI com 22 tools, servido aos dois provedores por um servidor MCP local | `toolkit.ts`, `gateway.ts` |
 | Busca na web | A busca nativa do provedor. A Exa saiu | `claude.ts` (`WebSearch`, `WebFetch`), `codex.ts` (`webSearch`) |
 | Banco | `effect/sql` com `@effect/sql-sqlite-node`; Drizzle, better-sqlite3 e o `electron-rebuild` saíram | `database.ts`, `migrations.ts` |
 | Validação | `Schema` em todo lugar; zod saiu | |
@@ -77,7 +78,7 @@ O núcleo decide e a borda executa. São núcleo, sem o tipo `Effect`, só `Sche
 
 | Decisão | Módulo |
 | --- | --- |
-| as marcas do Registro (`[resumo]`, `[rotina: x]`, `[pergunta de x]`, `[imagem: h.png]`), a leitura delas e o Selo (quais chamadas ficaram sem resultado) | `transcript.ts` |
+| as marcas do Registro (`[resumo]`, `[rotina: x]`, `[pergunta de x]`, `[agente externo: x]`, `[imagem: h.png]`, `[video: h.mp4]`), a leitura delas e o Selo (quais chamadas ficaram sem resultado) | `transcript.ts` |
 | a tradução do que o provedor fez em fatos do Registro | `facts.ts` |
 | a Passagem (a Janela vira texto) e a Compactação (quando está cheia, onde cortar, quanto sobra) | `passage.ts` |
 | a busca no que saiu da Janela | `history.ts` |
@@ -100,17 +101,19 @@ Cada service é um módulo com `Interface`, `Service` e `layer`, como manda o CO
 | `Bots` | a tabela `bots`, nomes únicos sem diferenciar maiúsculas, apagar o Bot e a pasta dele |
 | `Records` | as tabelas do Registro, das entregas, das Falas, dos Turnos, das Compactações e das sessões do provedor |
 | `Conversations` | quais Conversas estão abertas, o Turno de cada uma, a Compactação e a Passagem que vai ao provedor |
-| `Providers` | qual adaptador atende um Modelo do Bot, o catálogo de modelos e o estado das contas |
+| `Accounts` | a Conta da máquina, as encontradas (`~/.claude-*` com login), as adicionadas pelo mimo (tabela `accounts` e as pastas em `accounts/`) e os nomes (`account_names`) |
+| `Providers` | qual adaptador atende um Modelo do Bot, o catálogo de modelos de cada Conta, o estado das contas e os limites de uso |
 | `Claude`, `Codex` | o processo da CLI, o protocolo e a tradução dos eventos; cada um cumpre `Provider.Interface` |
 | `Gateway` | o servidor MCP local e os tokens de Turno |
 | `Browser` | as sessões do Navegador; a vista concreta (`Browser.Views`) vem do Electron por layer |
 | `Gmail` | o OAuth com PKCE, os tokens em cache e a API, sobre `HttpClient` |
 | `Logins` | os logins em andamento, o de cada provedor e o do Gmail |
-| `Memory`, `Routines`, `Images`, `Rules`, `Actions`, `Preferences` | cada um a sua tabela ou arquivo |
+| `Memory`, `Routines`, `Images`, `Secrets`, `Rules`, `Actions`, `Preferences` | cada um a sua tabela ou arquivo. `Images` guarda os Anexos (imagem, vídeo e página `.html`) e `Secrets` guarda as respostas secretas das Perguntas |
 | `Dispatcher` | um tick por minuto que dispara as Rotinas vencidas; é um layer sem interface |
+| `Control` | a API HTTP da CLI em `127.0.0.1`, o token e o arquivo `control.json` na Casa; é um layer sem interface |
 | `Api` | os handlers do `AgentRpcs`, que ligam os services ao RPC |
 
-Dois nomes do plano não são services. O `Toolkit` é um `Toolkit` do Effect AI (`Tools`) com o layer `handlers` e o service `Toolkit.Turn`, que carrega o Turno em andamento até as tools. As Aprovações são uma fábrica, `Approvals.make`, que cada Conversa chama uma vez.
+Dois nomes do plano não são services. O `Toolkit` é um `Toolkit` do Effect AI (`Tools`) com o layer `handlers` e o service `Toolkit.Turn`, que carrega o Turno em andamento até as tools. As Aprovações são uma fábrica, `Approvals.make`, que cada Conversa chama uma vez; as Perguntas (`ask_user`) usam a mesma fila e voltam com `Approvals.Answer`, que leva o sim ou não e as respostas dos campos.
 
 `Agent.layer` junta tudo e é a única coisa que o processo principal precisa conhecer do agente, além do `RpcGroup`. O processo principal o fornece com `Page.layer`, que dá ao `Browser` a vista do Electron.
 
@@ -172,7 +175,7 @@ sequenceDiagram
 
 **Codex.** `codex.ts` abre `codex app-server` como processo filho, atrás de um `RcRef` com dez minutos de ociosidade, e fala JSON-RPC por stdio pelo cliente de `@mimo/codex-app-server`. O app-server do mimo roda com um `CODEX_HOME` próprio dentro da Casa (`<Casa>/codex`), onde o mimo escreve um `config.toml` que desliga os recursos que não fazem parte do mimo (navegador, computer use, memórias, plugins, multiagente e geração de imagem). Ele entra na conta da pessoa com os tokens de `~/.codex/auth.json` (`account/login/start` com `chatgptAuthTokens`); quando o app-server pede renovação, o mimo abre outro `codex app-server` sobre o `CODEX_HOME` da pessoa, deixa a CLI renovar e devolve os tokens novos. Cada Turno usa `thread/start` ou `thread/resume` com `baseInstructions` (o prompt do mimo), `approvalPolicy: "never"`, `sandbox: "danger-full-access"` e o gateway declarado em `config.mcp_servers`, também com o token da Conversa em `http_headers`. O token é o mesmo em todos os Turnos da Conversa, porque o Codex guarda o cabeçalho da sessão retomada, e o gateway só o aceita enquanto um Turno dela roda. O Resumo da Compactação roda numa thread `read-only`, sem o gateway e sem busca na web. Se o processo do app-server sai no meio de um Turno, o Turno falha na hora. O que é nativo do Codex (`commandExecution`, `fileChange`, `webSearch`) aparece como as tools `bash`, `edit` e `web_search`. Interromper o stream manda `turn/interrupt`.
 
-**O gateway.** `gateway.ts` sobe um `McpServer` sobre HTTP em `127.0.0.1`, numa porta efêmera, com as 21 tools de `Toolkit.Tools`. Cada Turno chama `Gateway.register` com a chave da Conversa. Na primeira vez o gateway gera um token aleatório de 32 bytes para ela; depois reusa o mesmo. O Turno fica ligado ao token enquanto o escopo dele está aberto e sai quando o escopo fecha. O middleware de autenticação lê o `Bearer`, entrega o `Toolkit.Turn` do token aos handlers e corre contra o `Deferred` de parada do Turno. Um token sem Turno ativo responde que o Turno terminou, e uma chamada em voo quando o Turno é interrompido falha na hora.
+**O gateway.** `gateway.ts` sobe um `McpServer` sobre HTTP em `127.0.0.1`, numa porta efêmera, com as 22 tools de `Toolkit.Tools`. Cada Turno chama `Gateway.register` com a chave da Conversa. Na primeira vez o gateway gera um token aleatório de 32 bytes para ela; depois reusa o mesmo. O Turno fica ligado ao token enquanto o escopo dele está aberto e sai quando o escopo fecha. O middleware de autenticação lê o `Bearer`, entrega o `Toolkit.Turn` do token aos handlers e corre contra o `Deferred` de parada do Turno. Um token sem Turno ativo responde que o Turno terminou, e uma chamada em voo quando o Turno é interrompido falha na hora.
 
 **Tools nativas e tools do mimo.** O que o provedor já faz bem e não é do domínio do mimo vem do provedor: o computador (shell, ler, escrever e editar arquivos) e a busca na web. O que é do domínio do mimo vem do `Toolkit`: `send_message`, `current_time`, Memória (`save_memory`, `remove_memory`), `search_history` e `read_history`, Rotinas (`create_routine`, `list_routines`, `update_routine`, `delete_routine`), `list_bots`, `set_purpose`, `ask_bot`, Gmail (`list_accounts`, `connect_gmail`, `disconnect_gmail`, `list_unread`, `read_thread`, `create_draft`, `send_email`) e `browse`. As tools nativas rodam sem pedir permissão, a partir da pasta pessoal, como o computador sempre rodou. A Aprovação continua só no `send_email`, dentro do `Toolkit`.
 
@@ -200,7 +203,10 @@ O banco que já está em `~/.mimo` é um contrato. As migrações passam pelo `M
 
 1. `1_baseline` cria o schema num banco novo e, num banco que veio do Drizzle (reconhecido pela tabela `bots`), só completa o que faltava (`interruptedBy`, `model_catalogs`, `bots.purpose`), sem recriar nada;
 2. `2_transcript` converte cada linha de `AgentMessage` em `Transcript.Item` e deixa como `entry`, com o texto que tiverem, as que não entende; tira o prefixo `[resumo]` dos Resumos; troca o provedor `openai-codex` por `codex`, o esforço `off` por `none` e a coluna `bots.reasoning` por `bots.effort`; e esvazia `model_catalogs`, que se refaz ao vivo;
-3. `3_provider_sessions` cria `provider_sessions`.
+3. `3_provider_sessions` cria `provider_sessions`;
+4. `4_accounts` cria `accounts`, dá aos Bots e às sessões do provedor a coluna `account` e refaz `model_catalogs` por Conta (o catálogo se lê ao vivo de novo);
+5. `5_speech_media` põe a lista de Anexos em `speeches`;
+6. `6_spends` cria `spends`, o gasto de tokens de cada Turno.
 
 Nada do que a pessoa escreveu é apagado.
 
@@ -214,7 +220,7 @@ O visual não mudou: o Tailwind e o `styles.css` continuam, e cada componente no
 
 1. **A Passagem é texto nos dois provedores.** O plano mandava a do Codex por `thread/inject_items`. O código manda a Passagem na frente da primeira mensagem nos dois: um caminho só, que não depende de um método experimental do protocolo.
 2. **A busca na web é a do provedor.** Não há service `WebSearch`, `HttpClient` para a Exa nem `EXA_API_KEY`.
-3. **As tools do mimo chegam por um gateway MCP local.** O plano previa `createSdkMcpServer` no Claude e `dynamicTools` no Codex. Um servidor MCP HTTP em `127.0.0.1` atende os dois com as mesmas 21 tools e a mesma autenticação por Turno.
+3. **As tools do mimo chegam por um gateway MCP local.** O plano previa `createSdkMcpServer` no Claude e `dynamicTools` no Codex. Um servidor MCP HTTP em `127.0.0.1` atende os dois com as mesmas 22 tools e a mesma autenticação por Turno.
 4. **O transporte é um socket sobre `MessagePort`, com JSON.** O plano falava de RPC sem serialização, como no protocolo de workers. O código usa `RpcServer.layerProtocolSocketServer` e `RpcSerialization.layerJson`, com a `MessagePort` no papel de `WebSocket`, e as portas passam pelo preload e por um `ipcMain`.
 5. **A janela carrega depois do servidor.** A tela só começa a carregar quando o `RpcServer` já está escutando.
 6. **`Transcript.Item` tem três variantes, não quatro.** A chamada de tool mora dentro do item `assistant`, e o rascunho é o texto desse mesmo item. Não existem `draft` nem `call` soltos.

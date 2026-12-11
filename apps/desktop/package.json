@@ -12,6 +12,7 @@
 		"build": "electron-vite build"
 	},
 	"dependencies": {
+		"@effect/platform-node": "4.2.1",
 		"@mimo/contracts": "workspace:*",
 		"blobatar": "2.7.0",
 		"effect": "4.2.1",

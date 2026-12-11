@@ -97,7 +97,7 @@ Padrões de prova:
   | `model_catalogs` | o último catálogo de modelos que cada provedor devolveu |
   | `effect_sql_migrations` | as migrações aplicadas |
 
-- o modelo é remoto e a redação varia: asserte tokens únicos, ids, nomes de tool e caminhos, não frases. As tools do mimo (as 21 de `apps/agent/src/toolkit.ts`) chegam ao Registro com o nome puro, como `send_message` e `save_memory`; as tools nativas do provedor têm o nome dele: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch`, `WebFetch` no Claude, e `bash`, `edit` e `web_search` no Codex;
+- o modelo é remoto e a redação varia: asserte tokens únicos, ids, nomes de tool e caminhos, não frases. As tools do mimo (as 22 de `apps/agent/src/toolkit.ts`) chegam ao Registro com o nome puro, como `send_message` e `save_memory`; as tools nativas do provedor têm o nome dele: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebSearch`, `WebFetch` no Claude, e `bash`, `edit` e `web_search` no Codex;
 - Gmail, rascunhos e envios são reais. A prova padrão de aprovação é **recusar** (`Não`); envio aprovado só para endereço próprio, com assunto `VERIFICACAO ...`, e limpeza manual depois.
 
 ## Cleanup

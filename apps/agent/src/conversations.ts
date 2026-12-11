@@ -80,12 +80,21 @@ interface Routine {
 	readonly prompt: string;
 }
 
+interface External {
+	readonly id: string;
+	readonly from: string;
+	readonly text: string;
+	readonly files: readonly string[];
+}
+
 export interface Interface {
 	readonly watch: (chat: Conversation.Chat) => Stream.Stream<Conversation.Batch, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly send: (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
-	readonly answer: (botId: Bot.Id, approvalId: string, approved: boolean) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly answer: (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly cancel: (botId: Bot.Id) => Effect.Effect<void, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly routine: (botId: Bot.Id, routine: Routine) => Effect.Effect<boolean, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly external: (botId: Bot.Id, message: External) => Effect.Effect<boolean, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly reply: (botId: Bot.Id, id: string) => Effect.Effect<Option.Option<Records.Outcome>, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly busy: (botId: Bot.Id) => Effect.Effect<boolean>;
 	readonly state: (botId: Bot.Id) => Effect.Effect<Bot.State>;
 	readonly forget: (botId: Bot.Id) => Effect.Effect<void>;
@@ -151,11 +160,13 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		const earlier = Transcript.ordered(window.rows.filter((row) => row.seq < keepFrom.value));
-		const text = yield* providers.get(model.provider).complete({
-			model,
-			instructions: Passage.SUMMARY_PROMPT,
-			prompt: Passage.render(window.summary, earlier),
-		}).pipe(
+		const text = yield* providers.place(model.account).pipe(
+			Effect.flatMap((place) => providers.get(model.provider).complete({
+				place,
+				model,
+				instructions: Passage.SUMMARY_PROMPT,
+				prompt: Passage.render(window.summary, earlier),
+			})),
 			Effect.filterOrFail((summary) => summary.length > 0, () => "o modelo não devolveu um resumo"),
 			Effect.mapError((error) => typeof error === "string" ? error : error.message),
 		);
@@ -173,7 +184,7 @@ const make = Effect.gen(function* () {
 		Effect.catchIf((error): error is string => typeof error === "string", (reason) => records.emit(chat.key, { type: "warning", text: `A conversa não foi resumida: ${reason}` }, turnId)),
 	));
 
-	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string) => Effect.gen(function* () {
+	const conversation = (stream: Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope>, chat: Chat, turnId: string, model: Model.Selection) => Effect.gen(function* () {
 		const draft = yield* Ref.make("");
 		const calls = yield* Ref.make(new Map<string, string>());
 		const session = yield* Ref.make(Option.none<string>());
@@ -190,6 +201,11 @@ const make = Effect.gen(function* () {
 				case "draft":
 					yield* Ref.set(acted, true);
 					yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
+					return;
+				case "spend":
+					yield* records.spend(chat.key, turnId, { account: model.account, modelId: model.id, input: event.input, output: event.output, cached: event.cached }).pipe(
+						Effect.catch((error) => Effect.logWarning("usage.record_failed", error)),
+					);
 					return;
 				case "usage":
 					yield* Ref.set(chat.usage, event.contextTokens);
@@ -272,12 +288,16 @@ const make = Effect.gen(function* () {
 		}
 	});
 
-	const waitFor = (chat: Chat, id: string): Effect.Effect<string, string> => records.changes(chat.key).pipe(
+	const settled = (chat: Chat, id: string) => records.changes(chat.key).pipe(
 		Stream.mapEffect(() => records.answerFor(chat.key, id)),
 		Stream.filter(Option.isSome),
 		Stream.runHead,
+		Effect.map(Option.flatten),
+	);
+
+	const waitFor = (chat: Chat, id: string): Effect.Effect<string, string> => settled(chat, id).pipe(
 		Effect.mapError((error) => error.message),
-		Effect.flatMap((found) => Option.match(Option.flatten(found), {
+		Effect.flatMap(Option.match({
 			onNone: () => Effect.fail(STOPPED),
 			onSome: (outcome) => outcome.failure === null ? Effect.succeed(outcome.text) : Effect.fail(outcome.failure),
 		})),
@@ -290,7 +310,7 @@ const make = Effect.gen(function* () {
 	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, outcome: Outcome) {
 		const last = (yield* records.window(chat.key)).rows.at(-1)?.seq ?? 0;
 		if (Option.isSome(outcome.session)) {
-			yield* records.keepSession(chat.key, { provider: model.provider, modelId: model.id, sessionId: outcome.session.value, covered: last });
+			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, sessionId: outcome.session.value, covered: last });
 		}
 		if (Exit.isFailure(outcome.exit)) {
 			const failure = Exit.findErrorOption(outcome.exit);
@@ -308,7 +328,7 @@ const make = Effect.gen(function* () {
 		if (!trailing) {
 			return Option.some(NO_FINAL);
 		}
-		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true }).pipe(
+		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [] }).pipe(
 			Effect.catchTag("Records.Refused", () => Effect.void),
 		);
 		return Option.none<string>();
@@ -325,43 +345,54 @@ const make = Effect.gen(function* () {
 			return Option.some(model.failure.reason);
 		}
 		const described = model.success;
+		const located = yield* providers.place(bot.model.account).pipe(Effect.result);
+		if (located._tag === "Failure") {
+			return Option.some(located.failure.reason);
+		}
+		const place = located.success;
 		const instructions = yield* instructionsFor(bot);
 		yield* compact(chat, turnId, described, instructions);
 		if (Option.isNone(yield* records.active(chat.key)) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
 		}
+		const request = (toolName: string, input: unknown) => Effect.gen(function* () {
+			const running = yield* records.active(chat.key).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
+			if (!Option.exists(running, (current) => current.id === turnId && current.status === "running")) {
+				return { approved: false, answers: {} } satisfies Approvals.Answer;
+			}
+			const host = yield* origin(chat);
+			return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
+		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
-			speak: (text, done) => Effect.gen(function* () {
+			speak: (text, done, attachments) => Effect.gen(function* () {
+				const media = yield* Effect.forEach(attachments, (source) => images.keep(bot.id, source).pipe(Effect.mapError((error) => error.message)));
 				const id = yield* random.uuidV4();
-				yield* records.speak(chat.key, turnId, { id, text, done }).pipe(
+				yield* records.speak(chat.key, turnId, { id, text, done, media }).pipe(
 					Effect.mapError((error) => error._tag === "Records.Refused" ? error.reason : "Não foi possível salvar a fala."),
 				);
 			}),
 			ask: (input) => ask(chat, input),
-			approve: (toolName, input) => Effect.gen(function* () {
-				const running = yield* records.active(chat.key).pipe(Effect.orElseSucceed(() => Option.none<Records.Turn>()));
-				if (!Option.exists(running, (current) => current.id === turnId && current.status === "running")) {
-					return false;
-				}
-				const host = yield* origin(chat);
-				return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
-			}),
+			approve: (toolName, input) => request(toolName, input).pipe(Effect.map((answer) => answer.approved)),
+			inquire: (form) => request("ask_user", form),
 		};
 		const tools = yield* gateway.register(chat.key, turn, stopped);
 		const window = yield* records.window(chat.key);
 		const deliveryId = window.rows.at(-1)?.id;
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
 		const kept = yield* records.session(chat.key);
-		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.modelId === bot.model.id);
-		const pictures = entry.kind === "user" ? yield* images.pictures(bot.id, entry.images) : [];
-		const text = Transcript.entryText(entry);
+		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id);
+		const attached = entry.kind === "user" || entry.kind === "external" ? entry.images : [];
+		const pictures = yield* images.pictures(bot.id, attached);
+		const videos = yield* images.videos(bot.id, attached);
+		const text = [Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 		const start = (session: Option.Option<Records.Session>) => {
 			const context = Option.match(session, {
 				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
 				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), "missed"),
 			});
 			return providers.get(bot.model.provider).turn({
+				place,
 				model: bot.model,
 				instructions,
 				session: Option.map(session, (current) => current.sessionId),
@@ -371,11 +402,11 @@ const make = Effect.gen(function* () {
 				cwd: home.user(),
 			});
 		};
-		let outcome = yield* conversation(start(resumable), chat, turnId);
+		let outcome = yield* conversation(start(resumable), chat, turnId, bot.model);
 		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
 		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
-			outcome = yield* conversation(start(Option.none()), chat, turnId);
+			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model);
 		}
 		return yield* settle(chat, turnId, bot.model, outcome);
 	}, Effect.scoped);
@@ -443,7 +474,7 @@ const make = Effect.gen(function* () {
 				return Option.none<string>();
 			}
 			const busy = Option.isSome(yield* records.active(chat.key));
-			if ((delivery.entry.kind === "routine" || delivery.entry.kind === "answer") && busy) {
+			if ((delivery.entry.kind === "routine" || delivery.entry.kind === "answer" || delivery.entry.kind === "external") && busy) {
 				return Option.none<string>();
 			}
 			if (stops !== (yield* Ref.get(chat.stops))) {
@@ -525,17 +556,21 @@ const make = Effect.gen(function* () {
 		Effect.map((opened) => records.watch(opened.key).pipe(Stream.mapError(broken))),
 	));
 
+	const requireImages = Effect.fn("Conversations.requireImages")(function* (botId: Bot.Id) {
+		const bot = yield* bots.read(botId);
+		const model = yield* Option.match(bot, {
+			onNone: () => Effect.fail(new Bot.Missing({ id: botId })),
+			onSome: (found) => providers.describe(found.model).pipe(Effect.mapError((error) => new Conversation.Refused({ reason: error.reason }))),
+		});
+		if (!model.images) {
+			return yield* new Conversation.Refused({ reason: `${model.name} não lê imagem. Escolha outro modelo em Sobre o bot.` });
+		}
+	});
+
 	const send = Effect.fn("Conversations.send")(function* (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) {
 		const chat = yield* main(botId);
-		if (pasted.length > 0) {
-			const bot = yield* bots.read(botId);
-			const model = yield* Option.match(bot, {
-				onNone: () => Effect.fail(new Bot.Missing({ id: botId })),
-				onSome: (found) => providers.describe(found.model).pipe(Effect.mapError((error) => new Conversation.Refused({ reason: error.reason }))),
-			});
-			if (!model.images) {
-				return yield* new Conversation.Refused({ reason: `${model.name} não lê imagem. Escolha outro modelo em Sobre o bot.` });
-			}
+		if (pasted.some((item) => item.mimeType.startsWith("image/"))) {
+			yield* requireImages(botId);
 		}
 		const names = yield* Effect.forEach(pasted, (image) => images.save(botId, image).pipe(
 			Effect.mapError((error) => new Conversation.Refused({ reason: error.reason })),
@@ -543,9 +578,9 @@ const make = Effect.gen(function* () {
 		yield* submit(chat, { id, entry: { kind: "user", text, images: names } });
 	});
 
-	const answer = Effect.fn("Conversations.answer")(function* (botId: Bot.Id, approvalId: string, approved: boolean) {
+	const answer = Effect.fn("Conversations.answer")(function* (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) {
 		const chat = yield* main(botId);
-		if (yield* chat.approvals.resolve(approvalId, approved)) {
+		if (yield* chat.approvals.resolve(approvalId, reply)) {
 			return;
 		}
 		const open = Option.exists(yield* chat.approvals.current, (current) => current.id === approvalId);
@@ -564,6 +599,23 @@ const make = Effect.gen(function* () {
 		}
 		yield* waitFor(chat, input.id).pipe(Effect.mapError((reason) => new Conversation.Refused({ reason })));
 		return true;
+	});
+
+	const external = Effect.fn("Conversations.external")(function* (botId: Bot.Id, input: External) {
+		const chat = yield* main(botId);
+		const names = yield* Effect.forEach(input.files, (source) => images.keep(botId, source).pipe(
+			Effect.mapError((error) => new Conversation.Refused({ reason: error.reason })),
+		));
+		if (names.some(Transcript.isImageName)) {
+			yield* requireImages(botId);
+		}
+		const turnId = yield* submit(chat, { id: input.id, entry: { kind: "external", from: input.from, text: input.text, images: names } });
+		return Option.isSome(turnId);
+	});
+
+	const reply = Effect.fn("Conversations.reply")(function* (botId: Bot.Id, id: string) {
+		const chat = yield* main(botId);
+		return yield* settled(chat, id).pipe(Effect.mapError(broken));
 	});
 
 	const busy = Effect.fn("Conversations.busy")(function* (botId: Bot.Id) {
@@ -633,6 +685,8 @@ const make = Effect.gen(function* () {
 		answer,
 		cancel: cancelMain,
 		routine,
+		external,
+		reply,
 		busy,
 		state,
 		forget,

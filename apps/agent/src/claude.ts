@@ -1,5 +1,6 @@
 import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type * as Model from "@mimo/contracts/model";
+import type * as Usage from "@mimo/contracts/usage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -92,7 +93,33 @@ function resultEvents(content: unknown, names: Map<string, string>): readonly Pr
 	});
 }
 
+function spendEvents(message: Extract<SDKMessage, { type: "result" }>): readonly Provider.Event[] {
+	const { usage } = message;
+	return [{
+		kind: "spend",
+		input: usage.input_tokens + usage.cache_creation_input_tokens,
+		output: usage.output_tokens,
+		cached: usage.cache_read_input_tokens,
+	}];
+}
+
+type Meter = { readonly utilization: number | null; readonly utilization_precise?: number | null; readonly resets_at: string | null } | null | undefined;
+
+function window(label: string, meter: Meter): readonly Usage.Window[] {
+	if (!meter) {
+		return [];
+	}
+	const percent = meter.utilization_precise ?? meter.utilization;
+	if (percent === null || percent === undefined) {
+		return [];
+	}
+	return [{ label, percent, resetsAt: meter.resets_at }];
+}
+
 function events(message: SDKMessage, names: Map<string, string>): readonly Provider.Event[] {
+	if (message.type === "result") {
+		return spendEvents(message);
+	}
 	if (message.type === "system" && message.subtype === "init") {
 		return [{ kind: "session", id: message.session_id }];
 	}
@@ -132,8 +159,12 @@ export class Service extends Context.Service<Service, Interface>()("Claude.Servi
 
 const API_KEYS: ReadonlySet<string> = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
 
-function subscriptionEnv(): Record<string, string | undefined> {
-	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !API_KEYS.has(name)));
+function subscriptionEnv(place: Provider.Place): Record<string, string | undefined> {
+	const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !API_KEYS.has(name)));
+	return Option.match(place.dir, {
+		onNone: () => inherited,
+		onSome: (dir) => ({ ...inherited, CLAUDE_CONFIG_DIR: dir }),
+	});
 }
 
 const make = Effect.gen(function* () {
@@ -141,7 +172,7 @@ const make = Effect.gen(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const home = yield* Home.Service;
 
-	const baseOptions = (model: Model.Selection, instructions: string): Options => ({
+	const baseOptions = (place: Provider.Place, model: Model.Selection, instructions: string): Options => ({
 		model: model.id,
 		...model.effort !== "none" && model.effort !== "minimal" && { effort: model.effort },
 		systemPrompt: instructions,
@@ -149,7 +180,7 @@ const make = Effect.gen(function* () {
 		permissionMode: "bypassPermissions",
 		allowDangerouslySkipPermissions: true,
 		cwd: home.user(),
-		env: { ...subscriptionEnv(), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+		env: { ...subscriptionEnv(place), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
 	});
 
 	const opened = (make: (controller: AbortController) => Query) => Effect.acquireRelease(
@@ -172,7 +203,7 @@ const make = Effect.gen(function* () {
 		const { run } = yield* opened((controller) => query({
 			prompt: prompt(input, pictures),
 			options: {
-				...baseOptions(input.model, input.instructions),
+				...baseOptions(input.place, input.model, input.instructions),
 				abortController: controller,
 				tools: NATIVE_TOOLS,
 				allowedTools: [...NATIVE_TOOLS, `mcp__${Provider.MIMO_SERVER}__*`],
@@ -199,7 +230,7 @@ const make = Effect.gen(function* () {
 	const complete = (input: Provider.Completion) => Effect.scoped(Effect.gen(function* () {
 		const { run } = yield* opened((controller) => query({
 			prompt: input.prompt,
-			options: { ...baseOptions(input.model, input.instructions), abortController: controller, tools: [], maxTurns: 1 },
+			options: { ...baseOptions(input.place, input.model, input.instructions), abortController: controller, tools: [], maxTurns: 1 },
 		}));
 		const answer = yield* Ref.make("");
 		yield* Stream.fromAsyncIterable(run, caught).pipe(
@@ -217,23 +248,44 @@ const make = Effect.gen(function* () {
 		return (yield* Ref.get(answer)).trim();
 	})).pipe(Effect.withSpan("Claude.complete"));
 
-	const models = Effect.scoped(Effect.gen(function* () {
-		const { run } = yield* opened((controller) => query({
-			prompt: {
-				[Symbol.asyncIterator]: () => ({
-					next: () => new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
-						controller.signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
-					}),
-				}),
-			},
-			options: { settingSources: [], abortController: controller },
-		}));
+	const idle = (controller: AbortController): AsyncIterable<SDKUserMessage> => ({
+		[Symbol.asyncIterator]: () => ({
+			next: () => new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
+				controller.signal.addEventListener("abort", () => resolve({ done: true, value: undefined }), { once: true });
+			}),
+		}),
+	});
+
+	const probe = (place: Provider.Place) => opened((controller) => query({
+		prompt: idle(controller),
+		options: { settingSources: [], abortController: controller, env: subscriptionEnv(place) },
+	}));
+
+	const limits = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const { run } = yield* probe(place);
+		const usage = yield* Effect.tryPromise({ try: () => run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), catch: caught });
+		const meters = usage.rate_limits;
+		if (!usage.rate_limits_available || !meters) {
+			return yield* failed("esta conta não tem limites de plano para mostrar");
+		}
+		return [
+			...window("Sessão de 5 horas", meters.five_hour),
+			...window("Semana", meters.seven_day),
+			...window("Semana no Opus", meters.seven_day_opus),
+			...window("Semana no Sonnet", meters.seven_day_sonnet),
+			...(meters.model_scoped ?? []).flatMap((scoped) => window(`Semana no ${scoped.display_name}`, scoped)),
+		];
+	})).pipe(Effect.withSpan("Claude.limits"));
+
+	const models = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const { run } = yield* probe(place);
 		const listed = yield* Effect.tryPromise({ try: () => run.supportedModels(), catch: caught });
 		const ids = new Set(listed.map((model) => model.value));
 		return listed.filter((model) => model.value !== "default" && !(model.resolvedModel && model.resolvedModel !== model.value && ids.has(model.resolvedModel))).map((model): Model.Option => {
 			const efforts: readonly Model.Effort[] = model.supportsEffort ? model.supportedEffortLevels ?? ["low", "medium", "high"] : ["none"];
 			return {
 				provider: PROVIDER,
+				account: place.id,
 				id: model.value,
 				name: model.displayName,
 				contextWindow: model.value.includes("[1m]") ? 1_000_000 : DEFAULT_CONTEXT,
@@ -244,19 +296,25 @@ const make = Effect.gen(function* () {
 		});
 	})).pipe(Effect.withSpan("Claude.models"));
 
-	const account = spawner.string(ChildProcess.make("claude", ["auth", "status", "--json"], { env: subscriptionEnv() })).pipe(
-		Effect.map((output): Model.Account => Option.match(decodeAuthStatus(output), {
-			onNone: () => ({ provider: PROVIDER, status: "disconnected", account: null, detail: null }),
+	const account = (place: Provider.Place) => spawner.string(ChildProcess.make("claude", ["auth", "status", "--json"], { env: subscriptionEnv(place) })).pipe(
+		Effect.map((output): Pick<Model.Account, "status" | "email" | "detail"> => Option.match(decodeAuthStatus(output), {
+			onNone: () => ({ status: "disconnected", email: null, detail: null }),
 			onSome: (status) => status.loggedIn
-				? { provider: PROVIDER, status: "connected", account: status.email ?? null, detail: status.subscriptionType ?? null }
-				: { provider: PROVIDER, status: "disconnected", account: null, detail: null },
+				? { status: "connected", email: status.email ?? null, detail: status.subscriptionType ?? null }
+				: { status: "disconnected", email: null, detail: null },
 		})),
-		Effect.catch((error) => Effect.succeed<Model.Account>({ provider: PROVIDER, status: "missing", account: null, detail: error.message })),
+		Effect.catch((error) => Effect.succeed<Pick<Model.Account, "status" | "email" | "detail">>({ status: "missing", email: null, detail: error.message })),
 		Effect.withSpan("Claude.account"),
 	);
 
-	const login = (interaction: Provider.Interaction) => Effect.scoped(Effect.gen(function* () {
-		const handle = yield* spawner.spawn(ChildProcess.make("claude", ["auth", "login", "--claudeai"], { cwd: home.user(), env: subscriptionEnv() }));
+	const logout = (place: Provider.Place) => spawner.string(ChildProcess.make("claude", ["auth", "logout"], { env: subscriptionEnv(place) })).pipe(
+		Effect.asVoid,
+		Effect.mapError((error) => failed(error.message)),
+		Effect.withSpan("Claude.logout"),
+	);
+
+	const login = (place: Provider.Place, interaction: Provider.Interaction) => Effect.scoped(Effect.gen(function* () {
+		const handle = yield* spawner.spawn(ChildProcess.make("claude", ["auth", "login", "--claudeai"], { cwd: home.user(), env: subscriptionEnv(place) }));
 		const url = yield* handle.all.pipe(
 			Stream.decodeText(),
 			Stream.splitLines,
@@ -267,18 +325,23 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(url)) {
 			return yield* failed("o claude não mostrou o link de login");
 		}
-		yield* interaction.emit({ type: "url", url: url.value, instructions: "Abra o link, entre com a sua conta do Claude e cole aqui o código que aparecer." });
-		const code = yield* interaction.ask({ kind: "secret", message: "Código do Claude:", options: [] });
-		yield* Stream.make(new TextEncoder().encode(`${code.trim()}\n`)).pipe(Stream.run(handle.stdin));
-		const exit = yield* handle.exitCode;
+		yield* interaction.emit({ type: "url", url: url.value, instructions: "Abra o link e entre com a sua conta do Claude. Ao terminar no navegador o login conclui sozinho; só cole o código aqui se ele aparecer e o login não concluir." });
+		const pasted = interaction.ask({ kind: "secret", message: "Código do Claude (só se o navegador não concluir sozinho):", options: [] }).pipe(
+			Effect.flatMap((code) => Stream.make(new TextEncoder().encode(`${code.trim()}\n`)).pipe(Stream.run(handle.stdin), Effect.ignore)),
+			Effect.andThen(handle.exitCode),
+		);
+		const exit = yield* Effect.race(handle.exitCode, pasted);
 		if (exit !== 0) {
 			return yield* failed("o login do Claude não terminou");
 		}
-		const connected = yield* account;
-		return Option.fromNullishOr(connected.account);
+		const connected = yield* account(place);
+		if (connected.status !== "connected") {
+			return yield* failed("o login do Claude não terminou");
+		}
+		return Option.fromNullishOr(connected.email);
 	})).pipe(Effect.mapError((error) => error._tag === "Provider.Failed" ? error : failed(error.message)));
 
-	return Service.of({ provider: PROVIDER, models, account, turn, complete, login });
+	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout });
 });
 
 export const layer = Layer.effect(Service, make);

@@ -10,7 +10,7 @@ import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Check, Globe, LoaderCircle, Mail, X } from "lucide";
+import { Check, Globe, LoaderCircle, Lock, Mail, X } from "lucide";
 import * as Api from "./api.ts";
 import * as Browsing from "./browsing.ts";
 import * as Feed from "./feed.ts";
@@ -113,6 +113,109 @@ export const Approval = Html.component({
 						h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(pending).on("click", ApprovalMessage.ClickedAnswer({ approved: true })).children("Enviar"),
 					)
 					: Outcome(h, outcome === "approved", "Você aprovou", "Você recusou"),
+			),
+			model.failed !== null && h.p.attr("role", "alert").class("mt-2 text-xs text-destructive").children(model.failed),
+		);
+	},
+});
+
+const InquiryMessage = UiSchema.TaggedEnum({
+	ChangedField: { name: Schema.String, value: Schema.String },
+	ClickedSubmit: {},
+	ClickedDecline: {},
+	Sent: {},
+	FailedAnswer: { message: Schema.String },
+});
+
+const CONFIRM = [{ value: "yes", label: "Sim" }, { value: "no", label: "Não" }] as const;
+
+type InquiryHtml = Html.H<typeof InquiryMessage.Type>;
+
+const fieldControl = (h: InquiryHtml, field: Conversation.Field, value: string) => {
+	const input = (type: string) =>
+		h.input
+			.attrs({ type, "aria-label": field.label, autocomplete: "off", spellcheck: "false" })
+			.class(INPUT)
+			.value(value)
+			.on("input", ({ value: typed }) => InquiryMessage.ChangedField({ name: field.name, value: typed }));
+	switch (field.kind) {
+		case "text":
+			return input("text");
+		case "secret":
+			return h.div.class("flex flex-col gap-1").children(
+				input("password"),
+				h.span.class("flex items-center gap-1 text-xs text-muted-foreground").children(Icon(h, Lock, "size-3"), "Fica só neste computador. O bot lê de um arquivo e não vê o valor."),
+			);
+		case "choice":
+			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex flex-wrap gap-1.5").children(
+				(field.options ?? []).map((option) => choiceButton(h, field.name, option, option, value === option)),
+			);
+		case "confirm":
+			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex gap-1.5").children(
+				CONFIRM.map((option) => choiceButton(h, field.name, option.value, option.label, value === option.value)),
+			);
+	}
+};
+
+const choiceButton = (h: InquiryHtml, name: string, value: string, label: string, selected: boolean) =>
+	h.button
+		.key(`${name}:${value}`)
+		.attrs({ type: "button", role: "radio", "aria-checked": selected ? "true" : "false" })
+		.class(buttonClass(selected ? "default" : "outline", "sm"))
+		.on("click", InquiryMessage.ChangedField({ name, value }))
+		.children(label);
+
+export const Inquiry = Html.component({
+	name: "Inquiry",
+	props: Schema.Struct({
+		botId: Bot.Id,
+		name: Schema.String,
+		approval: Conversation.Approval,
+		form: Conversation.Form,
+		outcome: Schema.NullOr(Schema.Literals(["approved", "denied"])),
+	}),
+	model: Schema.Struct({ values: Conversation.Answers, failed: Schema.NullOr(Schema.String) }),
+	message: InquiryMessage,
+}).make({
+	init: () => ({ values: {}, failed: null }),
+	update: {
+		ChangedField: ($, { name, value }) => $.evolve({ values: (values) => ({ ...values, [name]: value }) }),
+		ClickedSubmit: ($) =>
+			$.evolve({ failed: null }).run(
+				Api.Answer.make({ botId: $.props.botId, id: $.props.approval.id, approved: true, answers: $.model.values }).pipe(
+					Command.match({ onSuccess: () => InquiryMessage.Sent(), onFailure: (error) => InquiryMessage.FailedAnswer({ message: error.message }) }),
+				),
+			),
+		ClickedDecline: ($) =>
+			$.evolve({ failed: null }).run(
+				Api.Answer.make({ botId: $.props.botId, id: $.props.approval.id, approved: false }).pipe(
+					Command.match({ onSuccess: () => InquiryMessage.Sent(), onFailure: (error) => InquiryMessage.FailedAnswer({ message: error.message }) }),
+				),
+			),
+		Sent: ($) => $.evolve({ values: {} }),
+		FailedAnswer: ($, { message }) => $.evolve({ failed: message }),
+	},
+	view: (h, model) => {
+		const { form, outcome, approval, name } = h.props;
+		const pending = h.isRunning(Api.Answer);
+		const complete = form.fields.every((field) => (model.values[field.name] ?? "").trim() !== "");
+		return Bubble(h, "bot").attrs({ role: "group", "aria-label": "Pergunta do bot" }).children(
+			h.p.children(approval.bot === name ? form.title : [h.strong.children(approval.bot), ": ", form.title]),
+			h.div.class(cx(QUOTE, "flex flex-col gap-3")).children(
+				form.fields.map((field) =>
+					h.div.key(field.name).class("flex flex-col gap-1.5").children(
+						h.span.class("text-xs text-muted-foreground").children(field.label),
+						fieldControl(h, field, model.values[field.name] ?? ""),
+					),
+				),
+			),
+			h.div.class("mt-3 flex justify-end pl-3").children(
+				outcome === null
+					? h.div.class("flex gap-2").children(
+						h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(pending).on("click", InquiryMessage.ClickedDecline()).children("Agora não"),
+						h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(pending || !complete).on("click", InquiryMessage.ClickedSubmit()).children("Enviar"),
+					)
+					: Outcome(h, outcome === "approved", "Você respondeu", "Você recusou"),
 			),
 			model.failed !== null && h.p.attr("role", "alert").class("mt-2 text-xs text-destructive").children(model.failed),
 		);

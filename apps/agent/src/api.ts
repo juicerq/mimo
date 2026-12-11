@@ -1,6 +1,8 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
 import { AgentRpcs } from "@mimo/contracts/rpcs";
+import * as Usage from "@mimo/contracts/usage";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
@@ -13,6 +15,8 @@ import * as Logins from "./logins.ts";
 import * as Preferences from "./preferences.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
+
+const DAY = 86_400_000;
 
 const refused = (error: { readonly message: string }) => new Conversation.Refused({ reason: error.message });
 
@@ -82,10 +86,28 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 			}
 			yield* conversations.send(botId, id, text, images);
 		}),
-		"Conversation.answer": ({ botId, id, approved }) => conversations.answer(botId, id, approved),
+		"Conversation.answer": ({ botId, id, approved, answers }) => conversations.answer(botId, id, { approved, answers: answers ?? {} }),
 		"Conversation.cancel": ({ botId }) => conversations.cancel(botId),
 
 		"Providers.accounts": () => providers.accounts,
+		"Providers.disconnect": ({ account }) => providers.disconnect(account).pipe(Effect.mapError(refused)),
+		"Providers.rename": ({ account, name }) => providers.rename(account, name).pipe(Effect.mapError(refused)),
+
+		"Usage.limits": () => providers.limits,
+		"Usage.spent": Effect.fn("Api.spent")(function* () {
+			const now = yield* Clock.currentTimeMillis;
+			const rows = yield* records.spent(now - Usage.DAYS * DAY).pipe(Effect.orDie);
+			const names = new Map((yield* bots.list.pipe(Effect.orDie)).map((bot) => [bot.id, bot.name]));
+			return rows
+				.flatMap((row): readonly Usage.Spent[] => {
+					const name = names.get(row.botId);
+					if (name === undefined) {
+						return [];
+					}
+					return [{ ...row, name }];
+				})
+				.toSorted((left, right) => right.input + right.output - (left.input + left.output));
+		}),
 
 		"Login.watch": () => logins.watch,
 		"Login.start": ({ target }) => logins.start(target),

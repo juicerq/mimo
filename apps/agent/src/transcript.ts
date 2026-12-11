@@ -1,7 +1,9 @@
+import * as Conversation from "@mimo/contracts/conversation";
 import * as Schema from "effect/Schema";
 
 export const Entry = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("user"), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("external"), from: Schema.String, text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({ kind: Schema.Literal("ask"), peer: Schema.String, text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
@@ -33,30 +35,37 @@ export interface Row {
 
 const SUMMARY_MARK = "[resumo]";
 const ROUTINE_MARK = /^\[rotina(?:: (?<name>[^\]\n]+))?\]\n/u;
+const EXTERNAL_MARK = /^\[agente externo: (?<from>[^\]\n]+)\]\n/u;
 const PEER_MARK = /^\[(?<kind>pergunta|resposta|erro) de (?<peer>[^\]\n]+)\]\n/u;
-const IMAGE_MARK = /^\[imagem: (?<name>[a-f0-9]{16}\.[a-z]{3,4})\]\n/u;
+const MEDIA_MARK = /^\[(?:imagem|video): (?<name>[a-f0-9]{16}\.[a-z0-9]{3,4})\]\n/u;
 const PEER_MARKS = { ask: "pergunta", answer: "resposta", failure: "erro" } as const;
 const CUT = "Interrompido: o mimo fechou antes desta ação terminar, então ela pode ou não ter acontecido.";
 
-export function isImageName(name: string): boolean {
-	return IMAGE_MARK.test(`[imagem: ${name}]\n`);
+export function isMediaName(name: string): boolean {
+	return MEDIA_MARK.test(`[imagem: ${name}]\n`);
 }
 
-export function markImages(names: readonly string[], text: string): string {
+export function isImageName(name: string): boolean {
+	return isMediaName(name) && !Conversation.isVideoName(name);
+}
+
+const mediaMark = (name: string): string => Conversation.isVideoName(name) ? `[video: ${name}]` : `[imagem: ${name}]`;
+
+export function markMedia(names: readonly string[], text: string): string {
 	if (names.length === 0) {
 		return text;
 	}
-	return [...names.map((name) => `[imagem: ${name}]`), text].join("\n");
+	return [...names.map(mediaMark), text].join("\n");
 }
 
-function splitImages(text: string): { names: readonly string[]; text: string } {
+function splitMedia(text: string): { names: readonly string[]; text: string } {
 	const names: string[] = [];
 	let rest = text;
-	let mark = IMAGE_MARK.exec(rest);
+	let mark = MEDIA_MARK.exec(rest);
 	while (mark?.groups?.name) {
 		names.push(mark.groups.name);
 		rest = rest.slice(mark[0].length);
-		mark = IMAGE_MARK.exec(rest);
+		mark = MEDIA_MARK.exec(rest);
 	}
 	return { names, text: rest };
 }
@@ -81,7 +90,9 @@ export function entryText(entry: Entry): string {
 		case "summary":
 			return `${SUMMARY_MARK}\n${entry.text}`;
 		case "user":
-			return markImages(entry.images, entry.text);
+			return markMedia(entry.images, entry.text);
+		case "external":
+			return `[agente externo: ${entry.from}]\n${markMedia(entry.images, entry.text)}`;
 	}
 }
 
@@ -98,6 +109,11 @@ function peerEntry(text: string): Entry | null {
 }
 
 export function entryOf(text: string): Entry {
+	const external = EXTERNAL_MARK.exec(text);
+	if (external?.groups?.from) {
+		const pasted = splitMedia(text.slice(external[0].length));
+		return { kind: "external", from: external.groups.from, text: pasted.text, images: pasted.names };
+	}
 	const routine = ROUTINE_MARK.exec(text);
 	if (routine) {
 		return { kind: "routine", name: routine.groups?.name ?? "rotina", text: text.slice(routine[0].length) };
@@ -109,7 +125,7 @@ export function entryOf(text: string): Entry {
 	if (text.startsWith(`${SUMMARY_MARK}\n`)) {
 		return { kind: "summary", text: text.slice(SUMMARY_MARK.length + 1) };
 	}
-	const pasted = splitImages(text);
+	const pasted = splitMedia(text);
 	return { kind: "user", text: pasted.text, images: pasted.names };
 }
 

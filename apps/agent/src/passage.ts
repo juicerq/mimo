@@ -38,7 +38,9 @@ function entryLine(text: string): string {
 	const entry = Transcript.entryOf(text);
 	switch (entry.kind) {
 		case "user":
-			return `**Pessoa:** ${Transcript.markImages(entry.images, entry.text)}`;
+			return `**Pessoa:** ${Transcript.markMedia(entry.images, entry.text)}`;
+		case "external":
+			return `**Agente externo ${entry.from}:** ${Transcript.markMedia(entry.images, entry.text)}`;
 		case "ask":
 			return `**Pergunta de ${entry.peer}:** ${entry.text}`;
 		case "answer":

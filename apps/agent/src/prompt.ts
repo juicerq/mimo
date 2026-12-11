@@ -2,6 +2,7 @@ import type * as Bot from "@mimo/contracts/bot";
 import * as Option from "effect/Option";
 import base from "./instructions/base.md" with { type: "text" };
 import browser from "./instructions/browser.md" with { type: "text" };
+import chat from "./instructions/chat.md" with { type: "text" };
 import computer from "./instructions/computer.md" with { type: "text" };
 import gmail from "./instructions/gmail.md" with { type: "text" };
 import peers from "./instructions/peers.md" with { type: "text" };
@@ -21,6 +22,7 @@ export function instructions(parts: Parts): string {
 		routines,
 		peers,
 		browser,
+		chat,
 		`${computer}\nO terminal começa em ${parts.home}.`,
 		`Seu nome é ${parts.bot.name}.`,
 		`# Seu propósito\n\n${parts.bot.purpose ?? "Ainda vazio."}`,

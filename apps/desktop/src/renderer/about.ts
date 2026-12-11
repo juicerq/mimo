@@ -1,6 +1,6 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Model from "@mimo/contracts/model";
-import { Check, ChevronDown } from "lucide";
+import { Check, ChevronDown, Search, Star } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,11 +10,12 @@ import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Combobox, type ComboboxEvents } from "effect/ui/kit/Combobox";
+import { Popover } from "effect/ui/kit/Popover";
 import { Slider } from "effect/ui/kit/Slider";
 import * as Api from "./api.ts";
+import { Mark } from "./marks.ts";
 import { Preview } from "./preview.ts";
-import { Button, Field, Icon } from "./ui.ts";
+import { Button, cx, Field, Icon } from "./ui.ts";
 
 const EFFORT_NAMES: Record<Model.Effort, string> = {
 	none: "Nenhum",
@@ -45,21 +46,22 @@ const STARS = [
 	{ x: 0.97, y: 0.6, size: 1.5, delay: 0.3 },
 ];
 
-const POPUP = "group/combobox-content relative max-h-(--available-height) w-72 max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
-
-const SEARCH = "m-1 mb-0 flex h-8 w-auto min-w-0 items-center rounded-lg border border-input/30 bg-input/30 transition-colors outline-none";
-
-const SEARCH_INPUT = "h-8 w-full min-w-0 flex-1 rounded-none border-0 bg-transparent py-1 pr-3.5 pl-2.5 text-base outline-none placeholder:text-muted-foreground md:text-sm dark:bg-transparent";
-
-const LIST = "no-scrollbar max-h-[min(calc(--spacing(72)---spacing(9)),calc(var(--available-height)---spacing(9)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 data-empty:p-0";
-
-const EMPTY = "hidden w-full justify-center py-2 text-center text-sm text-muted-foreground group-data-empty/combobox-content:flex";
-
-const ITEM = "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-[variant=destructive]:data-highlighted:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+const PICKER = "relative flex h-86 w-90 max-w-(--available-width) flex-row overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
+const RAIL = "flex w-11 shrink-0 flex-col gap-1 overflow-y-auto bg-muted/30 p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+const RAIL_BUTTON = "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background";
+const PANE = "flex min-h-0 min-w-0 flex-1 flex-col border-l border-border/70 bg-muted/40";
+const SEARCH = "m-1.5 mb-0 flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input/30 bg-input/30 px-2 text-muted-foreground transition-colors focus-within:border-ring/60";
+const SEARCH_INPUT = "h-8 w-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground";
+const LIST = "min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.5";
+const ROW = "group/row flex items-center rounded-md hover:bg-accent has-[:focus-visible]:bg-accent";
+const ROW_PICK = "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1.5 pr-1 pl-2 text-left text-sm outline-none";
+const STAR = "mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50";
+const EMPTY = "px-2 py-6 text-center text-sm text-muted-foreground";
+const SEARCH_ID = "model-search";
 
 const TEXTAREA = "flex field-sizing-content max-h-64 min-h-24 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
 
-const keyOf = (model: Pick<Model.Selection, "provider" | "id">): string => `${model.provider}|${model.id}`;
+const keyOf = (model: Pick<Model.Selection, "account" | "id">): string => `${model.account}|${model.id}`;
 
 const optionsOf = <E>(catalog: AsyncResult.AsyncResult<Model.Catalog, E>): readonly Model.Option[] =>
 	Option.match(AsyncResult.value(catalog), { onNone: () => [], onSome: (value) => value.models });
@@ -69,13 +71,6 @@ const failureOf = <E extends { readonly message: string }>(result: AsyncResult.A
 
 const effortsOf = (options: readonly Model.Option[], selection: Model.Selection): readonly Model.Effort[] =>
 	options.find((option) => keyOf(option) === keyOf(selection))?.efforts ?? [selection.effort];
-
-const currentKey = (options: readonly Model.Option[], selection: Model.Selection): string | null => {
-	if (options.some((option) => keyOf(option) === keyOf(selection))) {
-		return keyOf(selection);
-	}
-	return null;
-};
 
 const sparkOf = (count: number, shown: number): number => {
 	if (count < 2) {
@@ -106,7 +101,9 @@ const stepOf = (value: number | readonly number[]): number | undefined => {
 	return undefined;
 };
 
-class RefreshModels extends Command.Service<RefreshModels>()("mimo/RefreshModels", { invalidates: () => [Api.Models] }) {
+const FAVORITES = "favorites";
+
+class RefreshModels extends Command.Service<RefreshModels>()("mimo/RefreshModels", { invalidates: () => [Api.Models, Api.Accounts] }) {
 	static readonly layer = this.toLayer(() => Effect.void);
 }
 
@@ -166,9 +163,12 @@ const Purpose = Html.component({
 	},
 });
 
+const AboutEvents = UiSchema.TaggedEnum({ ChangedFavorites: { favorites: Schema.Array(Schema.String) } });
+
 const AboutModel = Schema.Struct({
 	open: Schema.Boolean,
 	text: Schema.String,
+	rail: Schema.NullOr(Schema.String),
 	held: Schema.NullOr(Schema.Number),
 	failure: Schema.NullOr(Schema.String),
 });
@@ -178,7 +178,9 @@ const AboutMessage = UiSchema.TaggedEnum({
 	RequestedOpenModels: {},
 	RequestedCloseModels: {},
 	UpdatedModelSearch: { text: Schema.String },
+	ClickedRail: { rail: Schema.String },
 	PickedModel: { key: Schema.String },
+	ToggledFavorite: { key: Schema.String },
 	MovedEffort: { step: Schema.Number },
 	CommittedEffort: { step: Schema.Number },
 	SucceededSelectModel: {},
@@ -193,13 +195,6 @@ const select = (botId: Bot.Id, model: Model.Selection) =>
 			onFailure: (error) => AboutMessage.FailedSelectModel({ reason: error.message }),
 		}),
 	);
-
-const picked = (value: string | readonly string[] | null): AboutMessage | undefined => {
-	if (typeof value !== "string") {
-		return undefined;
-	}
-	return AboutMessage.PickedModel({ key: value });
-};
 
 const moved = (value: number | readonly number[]): AboutMessage | undefined => {
 	const step = stepOf(value);
@@ -217,66 +212,150 @@ const committed = (value: number | readonly number[]): AboutMessage | undefined 
 	return AboutMessage.CommittedEffort({ step });
 };
 
-const emitted = (event: ComboboxEvents): AboutMessage | undefined => {
-	switch (event._tag) {
-		case "RequestedOpen":
-			return AboutMessage.RequestedOpenModels();
-		case "RequestedClose":
-			return AboutMessage.RequestedCloseModels();
-		case "Picked":
-			return picked(event.value);
-		case "RequestedInputValue":
-			return AboutMessage.UpdatedModelSearch({ text: event.inputValue });
-		case "Highlighted":
-		case "Settled":
-			return undefined;
+const connectedOf = (accounts: readonly Model.Account[]): readonly Model.Account[] =>
+	accounts.filter((account) => account.status === "connected");
+
+const initialOf = (account: Model.Account): string => (Model.nameOf(account) ?? account.provider).slice(0, 1).toUpperCase();
+
+const accountName = (account: Pick<Model.Account, "provider" | "email" | "label">): string => {
+	const name = Model.nameOf(account);
+	if (name === null) {
+		return Model.PROVIDER_NAMES[account.provider];
 	}
+	return `${Model.PROVIDER_NAMES[account.provider]} · ${name}`;
 };
 
-const ModelPicker = (h: Html.H<AboutMessage>, model: AboutModel, selection: Model.Selection, options: readonly Model.Option[], loading: boolean) => {
+const matches = (option: Model.Option, text: string): boolean => option.name.toLowerCase().includes(text.trim().toLowerCase());
+
+const emptyText = (state: { readonly loading: boolean; readonly searching: boolean; readonly favorites: boolean; readonly hasFavorites: boolean }): string => {
+	if (state.loading) {
+		return "Carregando modelos…";
+	}
+	if (state.searching) {
+		return "Nenhum modelo com esse nome.";
+	}
+	if (state.favorites && !state.hasFavorites) {
+		return "Toque na estrela de um modelo para fixá-lo aqui.";
+	}
+	return "Nenhum modelo nesta conta.";
+};
+
+const railButton = (h: Html.H<AboutMessage>, options: {
+	readonly rail: string;
+	readonly label: string;
+	readonly pressed: boolean;
+	readonly provider?: Model.Provider | undefined;
+	readonly badge?: string | undefined;
+}) =>
+	h.button
+		.key(options.rail)
+		.attrs({ type: "button", "aria-label": options.label, title: options.label, "aria-pressed": options.pressed ? "true" : "false" })
+		.class(RAIL_BUTTON)
+		.on("click", AboutMessage.ClickedRail({ rail: options.rail }))
+		.children(
+			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-5"),
+			options.badge !== undefined && h.span.class("absolute right-0 bottom-0 z-10 grid h-3 min-w-3 place-items-center rounded-full bg-muted px-0.5 text-[0.55rem] leading-none font-semibold text-muted-foreground ring-1 ring-background").children(options.badge),
+			options.pressed && h.span.class("pointer-events-none absolute top-1/2 -right-1 h-5 w-0.75 -translate-y-1/2 rounded-full bg-primary").attr("aria-hidden", "true"),
+		);
+
+const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boolean, favorite: boolean) =>
+	h.div.key(keyOf(option)).class(ROW).children(
+		h.button
+			.attrs({ type: "button", "aria-label": `${option.name}, ${Model.PROVIDER_NAMES[option.provider]}` })
+			.class(ROW_PICK)
+			.on("click", AboutMessage.PickedModel({ key: keyOf(option) }))
+			.children(
+				Mark(h, option.provider, "size-4 shrink-0"),
+				h.span.class("min-w-0 truncate leading-snug").children(option.name),
+				selected && Icon(h, Check, "size-3.5 shrink-0"),
+			),
+		h.button
+			.attrs({ type: "button", "aria-label": favorite ? `Tirar ${option.name} dos favoritos` : `Favoritar ${option.name}`, "aria-pressed": favorite ? "true" : "false" })
+			.class(STAR)
+			.on("click", AboutMessage.ToggledFavorite({ key: keyOf(option) }))
+			.children(Icon(h, Star, cx("size-3.5", favorite ? "fill-current text-warning" : "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"))),
+	);
+
+const ModelPicker = (
+	h: Html.H<AboutMessage>,
+	model: AboutModel,
+	selection: Model.Selection,
+	options: readonly Model.Option[],
+	accounts: readonly Model.Account[],
+	favorites: readonly string[],
+	loading: boolean,
+) => {
 	const chosen = options.find((option) => keyOf(option) === keyOf(selection));
-	return Combobox(h, {
-		props: {
-			open: model.open,
-			inputValue: model.text,
-			items: options.map((option) => ({ value: keyOf(option), label: option.name, group: Model.PROVIDER_NAMES[option.provider] })),
-			value: currentKey(options, selection),
-			inputInPopup: true,
-			align: "end",
-			sideOffset: 6,
+	const owner = accounts.find((account) => account.id === selection.account);
+	const rails = connectedOf(accounts);
+	const hasFavorites = options.some((option) => favorites.includes(keyOf(option)));
+	const rail = model.rail ?? (rails.some((account) => account.id === selection.account) ? selection.account : rails[0]?.id ?? FAVORITES);
+	const searching = model.text.trim() !== "";
+	const shown = options.filter((option) => {
+		if (searching) {
+			return matches(option, model.text);
+		}
+		if (rail === FAVORITES) {
+			return favorites.includes(keyOf(option));
+		}
+		return option.account === rail;
+	});
+	return Popover(h, {
+		props: { open: model.open, side: "bottom", align: "end", sideOffset: 6 },
+		onEmit: {
+			RequestedOpen: () => AboutMessage.RequestedOpenModels(),
+			RequestedClose: () => AboutMessage.RequestedCloseModels(),
+			Settled: () => {},
 		},
-		onEmit: emitted,
-		view: (combobox) =>
+		view: (popover) =>
 			h.div.class("contents").children(
-				combobox.trigger(
-					Button(h, { variant: "outline", class: "h-auto! w-full justify-between! py-1.5 font-normal! [&_svg:not([class*='size-'])]:size-4" }).attr("aria-label", "Modelo"),
-				).children(
-					h.span.class("flex min-w-0 flex-col items-start").children(
-						h.span.class("max-w-full truncate").children(chosen?.name ?? selection.id),
-						h.span.class("max-w-full truncate text-xs text-muted-foreground").children(Model.PROVIDER_NAMES[selection.provider]),
+				popover.trigger({
+					element: Button(h, { variant: "outline", class: "h-auto! w-full justify-between! py-1.5 font-normal! [&_svg:not([class*='size-'])]:size-4" }).attr("aria-label", "Modelo"),
+				}).children(
+					h.span.class("flex min-w-0 items-center gap-2").children(
+						Mark(h, selection.provider, "size-4 shrink-0"),
+						h.span.class("flex min-w-0 flex-col items-start").children(
+							h.span.class("max-w-full truncate").children(chosen?.name ?? selection.id),
+							h.span.class("max-w-full truncate text-xs text-muted-foreground").children(owner === undefined ? Model.PROVIDER_NAMES[selection.provider] : accountName(owner)),
+						),
 					),
 					Icon(h, ChevronDown, "pointer-events-none size-4 text-muted-foreground"),
 				),
-				combobox.positioner(h.div.class("isolate z-50 m-0 overflow-visible border-0 bg-transparent p-0")).children(
-					combobox.popup(h.div.attr("aria-label", "Modelos").class(POPUP)).children(
-						h.div.class(SEARCH).children(
-							combobox.input(h.input.attr("placeholder", "Procurar modelo").class(SEARCH_INPUT)),
-						),
-						combobox.empty(h.div.class(EMPTY)).children(loading ? "Carregando modelos…" : "Nenhum modelo com esse nome."),
-						combobox.list(h.div.class(LIST)).children(
-							combobox.groups.map((group) => {
-								const name = group.key ?? "";
-								return combobox.group({ element: h.div.key(name), group: name }).children(
-									combobox.groupLabel({ element: h.div.class("px-2 py-1.5 text-xs text-muted-foreground"), group: name }).children(name),
-									group.items.map((item) =>
-										combobox.item({ element: h.div.class(ITEM), value: item.value }).children(
-											item.label,
-											combobox.itemIndicator({ element: h.span.class("pointer-events-none absolute right-2 flex size-4 items-center justify-center"), value: item.value })
-												?.children(Icon(h, Check, "pointer-events-none")),
-										)
-									),
-								);
-							}),
+				popover.portal(h.div)?.children(
+					popover.positioner(h.div.class("isolate z-50 m-0 overflow-visible border-0 bg-transparent p-0")).children(
+						popover.popup(h.div.attr("aria-label", "Modelos").class(PICKER)).children(
+							h.div.attr("role", "toolbar").attr("aria-orientation", "vertical").attr("aria-label", "Contas").class(RAIL).children(
+								railButton(h, {
+									rail: FAVORITES,
+									label: "Favoritos",
+									pressed: !searching && rail === FAVORITES,
+								}),
+								h.div.class("my-0.5 border-b border-border/70").attr("aria-hidden", "true"),
+								rails.map((account) => {
+									const same = rails.filter((entry) => entry.provider === account.provider);
+									return railButton(h, {
+										rail: account.id,
+										label: accountName(account),
+										pressed: !searching && rail === account.id,
+										provider: account.provider,
+										badge: same.length > 1 ? initialOf(account) : undefined,
+									});
+								}),
+							),
+							h.div.class(PANE).children(
+								h.label.class(SEARCH).children(
+									Icon(h, Search, "size-3.5 shrink-0"),
+									popover.initialFocus(h.input)
+										.attrs({ id: SEARCH_ID, type: "search", placeholder: "Procurar modelo", "aria-label": "Procurar modelo", autocomplete: "off", spellcheck: "false" })
+										.class(SEARCH_INPUT)
+										.value(model.text)
+										.on("input", ({ value }) => AboutMessage.UpdatedModelSearch({ text: value })),
+								),
+								h.div.attr("role", "list").class(LIST).children(
+									shown.map((option) => modelRow(h, option, keyOf(option) === keyOf(selection), favorites.includes(keyOf(option)))),
+									shown.length === 0 && h.p.class(EMPTY).children(emptyText({ loading, searching, favorites: rail === FAVORITES, hasFavorites })),
+								),
+							),
 						),
 					),
 				),
@@ -333,19 +412,26 @@ const EffortSlider = (h: Html.H<AboutMessage>, model: AboutModel, selection: Mod
 
 export const About = Html.component({
 	name: "About",
-	props: Schema.Struct({ botId: Bot.Id }),
+	props: Schema.Struct({ botId: Bot.Id, favorites: Schema.Array(Schema.String) }),
 	model: AboutModel,
 	message: AboutMessage,
+	events: AboutEvents,
 	queries: {
 		bot: { query: Api.ReadBot, args: ({ props }) => ({ botId: props.botId }) },
 		catalog: { query: Api.Models, args: () => ({}) },
+		accounts: { query: Api.Accounts, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ open: false, text: "", held: null, failure: null }),
+	init: () => ({ open: false, text: "", rail: null, held: null, failure: null }),
 	update: {
-		RequestedOpenModels: ($) => $.evolve({ open: true }).run(RefreshModels.make()),
-		RequestedCloseModels: ($) => $.evolve({ open: false }),
+		RequestedOpenModels: ($) => $.evolve({ open: true, rail: null, text: "" }).run(RefreshModels.make()),
+		RequestedCloseModels: ($) => $.evolve({ open: false, text: "" }),
 		UpdatedModelSearch: ($, { text }) => $.evolve({ text }),
+		ClickedRail: ($, { rail }) => $.evolve({ rail, text: "" }),
+		ToggledFavorite: ($, { key }) => {
+			const favorites = $.props.favorites.includes(key) ? $.props.favorites.filter((entry) => entry !== key) : [...$.props.favorites, key];
+			return $.emit(AboutEvents.ChangedFavorites({ favorites }));
+		},
 		PickedModel: ($, { key }) => {
 			const closed = $.evolve({ open: false, text: "" });
 			const option = optionsOf($.queries.catalog).find((candidate) => keyOf(candidate) === key);
@@ -355,7 +441,7 @@ export const About = Html.component({
 			}
 			return closed
 				.evolve({ held: null, failure: null })
-				.run(select($.props.botId, { provider: option.provider, id: option.id, effort: option.defaultEffort }));
+				.run(select($.props.botId, { provider: option.provider, account: option.account, id: option.id, effort: option.defaultEffort }));
 		},
 		MovedEffort: ($, { step }) => $.evolve({ held: step }),
 		CommittedEffort: ($, { step }) => {
@@ -384,7 +470,7 @@ export const About = Html.component({
 		return h.div.class("contents").children(
 			Preview(h, { props: { botId: h.props.botId } }),
 			Purpose(h, { props: { botId: h.props.botId } }),
-			Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.isInitial(h.queries.catalog))),
+			Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.getOrElse(h.queries.accounts, () => []), h.props.favorites, AsyncResult.isInitial(h.queries.catalog))),
 			EffortSlider(h, model, selection, effortsOf(options, selection)),
 			Field(h, "Criado").children(h.p.class("text-sm").children(created(bot.value.createdAt))),
 			failure !== null && h.p.class("mt-5 text-xs text-destructive wrap-anywhere").children(failure),

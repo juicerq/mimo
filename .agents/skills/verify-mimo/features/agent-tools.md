@@ -2,7 +2,7 @@
 
 O usuário pede na conversa e o bot escolhe a tool: buscar na web, mexer no computador, guardar na Memória, criar Rotinas e perguntar a outros Bots. Nenhuma dessas tools pede confirmação; só o envio de e-mail pede (veja [gmail.md](./gmail.md)). A prova é o nome da tool na tela mais o efeito em disco.
 
-As tools vêm de duas fontes. As do mimo são as 21 de `apps/agent/src/toolkit.ts` (`send_message`, `current_time`, `save_memory`, `remove_memory`, `search_history`, `read_history`, `list_accounts`, `connect_gmail`, `disconnect_gmail`, `list_unread`, `read_thread`, `create_draft`, `send_email`, `create_routine`, `list_routines`, `update_routine`, `delete_routine`, `browse`, `list_bots`, `set_purpose`, `ask_bot`), servidas ao provedor por um gateway MCP local. As nativas são do provedor: o computador (shell, ler, escrever e editar arquivos) e a busca na web.
+As tools vêm de duas fontes. As do mimo são as 22 de `apps/agent/src/toolkit.ts` (`send_message`, `current_time`, `save_memory`, `remove_memory`, `search_history`, `read_history`, `list_accounts`, `connect_gmail`, `disconnect_gmail`, `list_unread`, `read_thread`, `create_draft`, `send_email`, `create_routine`, `list_routines`, `update_routine`, `delete_routine`, `browse`, `list_bots`, `set_purpose`, `ask_bot`, `ask_user`), servidas ao provedor por um gateway MCP local. As nativas são do provedor: o computador (shell, ler, escrever e editar arquivos) e a busca na web.
 
 ## Sub-features
 

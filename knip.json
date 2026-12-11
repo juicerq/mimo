@@ -7,5 +7,12 @@
 	},
 	"ignoreDependencies": [
 		"@effect/language-service"
-	]
+	],
+	"workspaces": {
+		"apps/desktop": {
+			"entry": [
+				"src/cli/main.ts"
+			]
+		}
+	}
 }

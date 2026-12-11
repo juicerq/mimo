@@ -20,6 +20,7 @@ const Row = Schema.Struct({
 	name: Schema.String,
 	createdAt: Schema.String,
 	provider: Model.Provider.pipe(Schema.catchDecoding(() => Effect.succeedSome("codex" as const))),
+	account: Schema.NullOr(Model.AccountId),
 	modelId: Schema.String,
 	effort: Model.Effort.pipe(Schema.catchDecoding(() => Effect.succeedSome("medium" as const))),
 	purpose: Schema.NullOr(Schema.String),
@@ -33,7 +34,7 @@ function fromRow(row: Row): Bot.Bot {
 		id: row.id,
 		name: row.name,
 		createdAt: row.createdAt,
-		model: { provider: row.provider, id: row.modelId, effort: row.effort },
+		model: { provider: row.provider, account: row.account ?? row.provider, id: row.modelId, effort: row.effort },
 		purpose: row.purpose,
 	};
 }
@@ -91,6 +92,7 @@ const make = Effect.gen(function* () {
 			name: bot.name,
 			createdAt,
 			provider: bot.model.provider,
+			account: bot.model.account,
 			modelId: bot.model.id,
 			effort: bot.model.effort,
 			purpose: null,
@@ -110,6 +112,7 @@ const make = Effect.gen(function* () {
 		};
 		yield* reactivity.mutation(KEYS, sql`UPDATE bots SET ${sql.update({
 			provider: bot.model.provider,
+			account: bot.model.account,
 			modelId: bot.model.id,
 			effort: bot.model.effort,
 			purpose: bot.purpose,

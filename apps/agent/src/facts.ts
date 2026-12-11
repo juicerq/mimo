@@ -25,6 +25,8 @@ export function entryEvent(entry: Transcript.Entry): Conversation.Event {
 	switch (entry.kind) {
 		case "routine":
 			return { type: "routine", name: entry.name, prompt: entry.text };
+		case "external":
+			return { type: "external", from: entry.from, text: entry.text, images: entry.images };
 		case "ask":
 			return { type: "user", text: entry.text, images: [] };
 		case "answer":

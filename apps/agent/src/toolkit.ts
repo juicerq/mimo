@@ -1,5 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
-import type * as Conversation from "@mimo/contracts/conversation";
+import * as Conversation from "@mimo/contracts/conversation";
 import type * as ToolResults from "@mimo/contracts/tools";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -17,6 +17,7 @@ import * as Logins from "./logins.ts";
 import * as Memory from "./memory.ts";
 import * as Records from "./records.ts";
 import * as Routines from "./routines.ts";
+import * as Secrets from "./secrets.ts";
 
 export interface AskInput {
 	readonly bot: string;
@@ -24,11 +25,17 @@ export interface AskInput {
 	readonly wait: boolean;
 }
 
+export interface Inquiry {
+	readonly approved: boolean;
+	readonly answers: Conversation.Answers;
+}
+
 export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
-	readonly speak: (text: string, done: boolean) => Effect.Effect<void, string>;
+	readonly speak: (text: string, done: boolean, attachments: readonly string[]) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
+	readonly inquire: (form: Conversation.Form) => Effect.Effect<Inquiry>;
 }>()("Toolkit.Turn") {}
 
 const described = <S extends Schema.Top>(schema: S, description: string) => schema.annotate({ description });
@@ -54,9 +61,15 @@ const makeEmpty = <const Name extends string>(name: Name, description: string) =
 	dependencies: [Turn],
 });
 
-const SendMessage = make("send_message", "Manda uma mensagem para a pessoa. É o único canal com ela: texto fora desta tool, inclusive o comentário ao lado de outra tool, é descartado sem ela ver. Use para dizer o que vai fazer, para dar notícia quando algo muda durante o trabalho, chamando junto com a próxima tool, e para a resposta final, com done: true.", {
+const SendMessage = make("send_message", "Manda uma mensagem para a pessoa. É o único canal com ela: texto fora desta tool, inclusive o comentário ao lado de outra tool, é descartado sem ela ver. Use para dizer o que vai fazer, para dar notícia quando algo muda durante o trabalho, chamando junto com a próxima tool, e para a resposta final, com done: true. Para mostrar algo em vez de descrever, anexe o arquivo: uma captura de tela, uma imagem, um vídeo ou uma página HTML.", {
 	text: described(Schema.Trim.check(Schema.isMinLength(1)), "O que a pessoa vai ler, em markdown."),
 	done: described(Schema.Boolean, "true se esta é a resposta final: o turno termina depois desta resposta. false se é uma notícia no meio do trabalho, e você ainda vai chamar mais tools."),
+	attachments: Schema.optionalKey(described(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(6)), "Caminhos completos de arquivos neste computador, que aparecem na conversa: imagem (png, jpg, gif, webp), vídeo (mp4, webm, mov) ou página .html. A página roda isolada, sem internet e sem acesso ao mimo, então ela precisa ser um arquivo único, com o CSS e o JavaScript dentro dele. Use uma página para tabela, gráfico, prévia de interface ou qualquer coisa que se entende melhor vendo.")),
+});
+
+const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na conversa e espera a resposta. Use quando você precisa de uma escolha, de um dado que só ela tem ou de uma senha, em vez de adivinhar ou de pedir em texto solto. Cada campo tem um tipo: text (resposta livre), choice (uma entre as options), confirm (sim ou não) ou secret (senha, chave ou token). Um secret nunca chega a você como texto: o valor vai para um arquivo que só a pessoa lê e você recebe o caminho dele. Use o arquivo dentro do comando que precisa do valor, como $(cat caminho), e nunca imprima nem repita o conteúdo. A pessoa pode recusar.", {
+	title: described(Schema.NonEmptyString, "Uma frase que diz para que são as respostas."),
+	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice."),
 });
 
 const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais.");
@@ -182,6 +195,7 @@ export const Tools = Toolkit.make(
 	ListBots,
 	SetPurpose,
 	AskBot,
+	AskUser,
 );
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -201,6 +215,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	const browser = yield* Browser.Service;
 	const bots = yield* Bots.Service;
 	const actions = yield* Actions.Service;
+	const secrets = yield* Secrets.Service;
 
 	const history = Effect.gen(function* () {
 		const turn = yield* Turn;
@@ -208,12 +223,31 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		return History.messages(archive);
 	});
 
+	const answered = Effect.fn("Toolkit.answered")(function* (botId: Bot.Id, field: Conversation.Field, value: string | undefined) {
+		if (value === undefined || value === "") {
+			return yield* Effect.fail(`A pessoa não respondeu ${field.name}.`);
+		}
+		switch (field.kind) {
+			case "text":
+				return [field.name, value] as const;
+			case "confirm":
+				return [field.name, value === "yes"] as const;
+			case "choice":
+				if (!field.options?.includes(value)) {
+					return yield* Effect.fail(`A resposta de ${field.name} não está entre as options.`);
+				}
+				return [field.name, value] as const;
+			case "secret":
+				return [field.name, { file: yield* secrets.keep(botId, field.name, value) }] as const;
+		}
+	});
+
 	const account = (query: string | undefined) => gmail.resolve(Option.fromNullishOr(query)).pipe(Effect.mapError(reason));
 
 	return Tools.of({
-		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done }) {
+		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done, attachments }) {
 			const turn = yield* Turn;
-			yield* turn.speak(text, done);
+			yield* turn.speak(text, done, attachments ?? []);
 			return yield* json({ sent: true } satisfies typeof ToolResults.Sent.Type);
 		}),
 		current_time: Effect.fn("Toolkit.current_time")(function* () {
@@ -345,6 +379,23 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		ask_bot: Effect.fn("Toolkit.ask_bot")(function* (input) {
 			const turn = yield* Turn;
 			return yield* json(yield* turn.ask({ bot: input.bot, prompt: input.prompt, wait: input.wait ?? false }));
+		}),
+		ask_user: Effect.fn("Toolkit.ask_user")(function* (form) {
+			const turn = yield* Turn;
+			const names = form.fields.map((field) => field.name);
+			if (new Set(names).size !== names.length) {
+				return yield* Effect.fail("Dois campos têm o mesmo name.");
+			}
+			const lacking = form.fields.find((field) => field.kind === "choice" && (field.options?.length ?? 0) < 2);
+			if (lacking) {
+				return yield* Effect.fail(`O campo ${lacking.name} é choice e precisa de pelo menos duas options.`);
+			}
+			const reply = yield* turn.inquire(form);
+			if (!reply.approved) {
+				return yield* json({ declined: true });
+			}
+			const answers = yield* Effect.forEach(form.fields, (field) => answered(turn.chat.botId, field, reply.answers[field.name]));
+			return yield* json({ answers: Object.fromEntries(answers) });
 		}),
 	});
 }));

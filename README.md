@@ -39,7 +39,9 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 | Gmail | Lê os não lidos, escreve Rascunhos e responde. Enviar pede Aprovação |
 | Rotinas | Roda um pedido a cada tantos minutos enquanto o app está aberto |
 | Memória | Guarda fatos e preferências que valem depois de um Resumo |
-| Imagens | Você cola uma imagem no campo de mensagem e ela vai junto com o texto |
+| Anexos | Você cola uma imagem ou um vídeo no campo de mensagem e ele vai junto com o texto. O Bot responde com imagens, vídeos e páginas HTML, que aparecem na conversa |
+| Perguntas | Quando precisa de uma escolha ou de uma senha, o Bot põe um cartão na conversa. A senha vai para um arquivo só seu e o Bot não a vê |
+| CLI | Qualquer agente de fora fala com um Bot pelo comando `mimo ask` |
 
 ## Bots conversam entre si
 
@@ -69,6 +71,21 @@ O `bun install` só baixa o binário do Electron: o banco usa o `node:sqlite` qu
 Os modelos aparecem em Configurações › Contas e no Sobre o bot, lidos ao vivo de cada assinatura. Se faltar uma conta, Configurações › Contas mostra o estado e leva ao login. `MIMO_MODEL` (como `codex/gpt-5.5`) e `MIMO_EFFORT` escolhem o modelo dos Bots novos.
 
 As chaves ficam em `~/.mimo/.env`, no formato do [`.env.example`](.env.example). O Gmail precisa de um cliente OAuth do tipo App para computador, criado no Google Cloud com a Gmail API ativa; a autorização volta para `127.0.0.1:53682`.
+
+## Falar com um Bot de fora
+
+Com o app aberto, qualquer programa ou agente conversa com um Bot pela linha de comando:
+
+```sh
+mimo bots
+mimo ask Ana "resuma os e-mails de hoje" --from meu-agente
+mimo ask Ana "o que tem nesta imagem?" -f ./foto.png
+mimo stop Ana
+```
+
+O `mimo ask` espera o Bot terminar e imprime a resposta, mais os caminhos dos arquivos que ele mandou de volta. `--no-wait` só envia, e `--json` devolve o resultado para um script. Se o Bot está em outra conversa, a CLI espera a vez. A mensagem aparece na conversa do Bot com o nome que você passou em `--from`. Com o app fechado, a CLI avisa e sai com erro. `MIMO_DATA_DIR` vale para ela também.
+
+O app abre uma porta só em `127.0.0.1`, protegida por um token que fica em `~/.mimo/control.json` (só você lê).
 
 O `~/.mimo/MIMO.md` é a instrução que vale para todos os Bots. O mimo lê o arquivo a cada Turno, então uma edição vale no Turno seguinte.
 

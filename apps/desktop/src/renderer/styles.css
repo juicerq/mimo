@@ -234,6 +234,10 @@
 		cursor: pointer;
 	}
 
+	body:has(.dialog-backdrop) :is(.animate-spin, .animate-pulse, .animate-twinkle):not([role="dialog"] *) {
+		animation-play-state: paused !important;
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		*,
 		::before,
@@ -264,7 +268,7 @@
 
 @utility column {
 	width: 100%;
-	max-width: 53rem;
+	max-width: var(--column-width, 53rem);
 	margin-inline: auto;
 	padding-inline: --spacing(6);
 }
@@ -272,6 +276,16 @@
 @utility surface-* {
 	--surface: --value(--color-*);
 	background-color: var(--surface);
+}
+
+@utility dialog-backdrop {
+	background: color-mix(in srgb, var(--background) 60%, transparent);
+	-webkit-backdrop-filter: blur(4px);
+	backdrop-filter: blur(4px);
+
+	@variant dark {
+		background: color-mix(in srgb, var(--background) 64%, transparent);
+	}
 }
 
 @layer components {

@@ -1,4 +1,4 @@
-import type * as Bot from "@mimo/contracts/bot";
+import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
 import * as Model from "@mimo/contracts/model";
 import * as Clock from "effect/Clock";
@@ -41,6 +41,7 @@ export type Turn = typeof Turn.Type;
 
 export const Session = Schema.Struct({
 	provider: Model.Provider,
+	account: Model.AccountId,
 	modelId: Schema.String,
 	sessionId: Schema.String,
 	covered: Schema.Number,
@@ -51,6 +52,7 @@ interface Speech {
 	readonly id: string;
 	readonly text: string;
 	readonly done: boolean;
+	readonly media: readonly string[];
 }
 
 interface Window {
@@ -58,9 +60,28 @@ interface Window {
 	readonly rows: readonly Transcript.Row[];
 }
 
-interface Outcome {
+interface Spend {
+	readonly account: Model.AccountId;
+	readonly modelId: string;
+	readonly input: number;
+	readonly output: number;
+	readonly cached: number;
+}
+
+const Spending = Schema.Struct({
+	botId: Bot.Id,
+	turns: Schema.Int,
+	input: Schema.Number,
+	output: Schema.Number,
+	cached: Schema.Number,
+	last: Schema.Number,
+});
+type Spending = typeof Spending.Type;
+
+export interface Outcome {
 	readonly failure: string | null;
 	readonly text: string;
+	readonly media: readonly string[];
 }
 
 export function key(chat: Conversation.Chat): string {
@@ -91,6 +112,8 @@ export interface Interface {
 	readonly cancel: (key: string, reason: Conversation.Interruption) => Effect.Effect<void, Failed>;
 	readonly finish: (key: string, turnId: string, failure: Option.Option<string>) => Effect.Effect<void, Failed>;
 	readonly recover: (key: string) => Effect.Effect<void, Failed>;
+	readonly spend: (key: string, turnId: string, spend: Spend) => Effect.Effect<void, Failed>;
+	readonly spent: (since: number) => Effect.Effect<readonly Spending[], Failed>;
 	readonly answerFor: (key: string, id: string) => Effect.Effect<Option.Option<Outcome>, Failed>;
 	readonly session: (key: string) => Effect.Effect<Option.Option<Session>, Failed>;
 	readonly keepSession: (key: string, session: Session) => Effect.Effect<void, Failed>;
@@ -108,7 +131,8 @@ const encodeEvent = Schema.encodeEffect(EventJson);
 const encodeEntry = Schema.encodeEffect(EntryJson);
 const encodeItem = Schema.encodeEffect(ItemJson);
 const decodeTurns = Schema.decodeUnknownEffect(Schema.Array(Turn));
-const decodeSessions = Schema.decodeUnknownEffect(Schema.Array(Session));
+const SessionRow = Schema.Struct({ ...Session.fields, account: Schema.NullOr(Model.AccountId) });
+const decodeSessions = Schema.decodeUnknownEffect(Schema.Array(SessionRow));
 const decodeEntryJson = Schema.decodeUnknownOption(EntryJson);
 
 function failing(operation: string) {
@@ -136,13 +160,18 @@ const RecordRow = Schema.Struct({ seq: Schema.Number, event: Schema.String });
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
 const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
-const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit });
+const MediaJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeMedia = Schema.encodeEffect(MediaJson);
+const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: MediaJson });
+
+const sameNames = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((name, index) => name === right[index]);
 const decodeMessages = Schema.decodeUnknownEffect(Schema.Array(MessageRow));
 const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(RecordRow));
 const decodeLast = Schema.decodeUnknownEffect(Schema.Array(LastRow));
 const decodeCompactions = Schema.decodeUnknownEffect(Schema.Array(CompactionRow));
 const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
 const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
+const decodeSpending = Schema.decodeUnknownEffect(Schema.Array(Spending));
 const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
 
 const make = Effect.gen(function* () {
@@ -333,10 +362,10 @@ const make = Effect.gen(function* () {
 
 	const speak = Effect.fn("Records.speak")(function* (conversationId: string, turnId: string, speech: Speech) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			const existing = yield* sql`SELECT turnId, text, done FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
+			const existing = yield* sql`SELECT turnId, text, done, media FROM speeches WHERE conversationId = ${conversationId} AND callId = ${speech.id}`.pipe(Effect.flatMap(decodeSpeeches));
 			const found = existing[0];
 			if (found) {
-				if (found.turnId !== turnId || found.text !== speech.text || found.done !== speech.done) {
+				if (found.turnId !== turnId || found.text !== speech.text || found.done !== speech.done || !sameNames(found.media, speech.media)) {
 					return yield* new Refused({ reason: "Esta fala já foi enviada com outro conteúdo." });
 				}
 				return;
@@ -349,10 +378,10 @@ const make = Effect.gen(function* () {
 				return yield* new Refused({ reason: "A fala final deste turno já foi enviada." });
 			}
 			const at = yield* Clock.currentTimeMillis;
-			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0 })}`;
+			yield* sql`INSERT INTO speeches ${sql.insert({ conversationId, turnId, callId: speech.id, text: speech.text, done: speech.done ? 1 : 0, media: yield* encodeMedia(speech.media) })}`;
 			const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
-			yield* appendItem(conversationId, { kind: "assistant", text: "", calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done } }], cut: true, at }, said);
-			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text } });
+			yield* appendItem(conversationId, { kind: "assistant", text: "", calls: [{ id: said, name: Facts.SPEAK, input: { text: speech.text, done: speech.done, ...speech.media.length > 0 && { attachments: speech.media } } }], cut: true, at }, said);
+			yield* appendRecord({ conversationId, turnId, id: `speech:${turnId}:${speech.id}`, at, event: { type: "reply", text: speech.text, media: speech.media } });
 			if (speech.done) {
 				yield* sql`UPDATE turns SET finalSpeech = ${speech.id} WHERE id = ${turnId}`;
 			}
@@ -445,17 +474,31 @@ const make = Effect.gen(function* () {
 		const replies = yield* sql`SELECT seq, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeRecords));
 		const reply = Option.flatMap(Option.fromNullishOr(replies[0]), (row) => decodeEvent(row.event));
 		const text = Option.match(reply, { onNone: () => "", onSome: (event) => event.type === "reply" ? event.text : "" });
+		const media = Option.match(reply, { onNone: () => [], onSome: (event): readonly string[] => event.type === "reply" ? event.media : [] });
 		const failure = turn.failure ?? (turn.status === "interrupted" ? "O trabalho foi parado." : null);
-		return Option.some({ failure, text });
+		return Option.some({ failure, text, media });
 	}, failing("answerFor"));
 
+	const spend = Effect.fn("Records.spend")(function* (conversationId: string, turnId: string, spent: Spend) {
+		const at = yield* Clock.currentTimeMillis;
+		yield* sql`INSERT INTO spends ${sql.insert({ turnId, conversationId, at, ...spent })} ON CONFLICT (turnId) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, cached = cached + excluded.cached, at = excluded.at`;
+	}, failing("spend"));
+
+	const spent = Effect.fn("Records.spent")(function* (since: number) {
+		return yield* sql`
+			SELECT c.botId AS botId, count(*) AS turns, sum(s.input) AS input, sum(s.output) AS output, sum(s.cached) AS cached, max(s.at) AS last
+			FROM spends s JOIN conversations c ON c.id = s.conversationId
+			WHERE s.at >= ${since}
+			GROUP BY c.botId`.pipe(Effect.flatMap(decodeSpending));
+	}, failing("spent"));
+
 	const session = Effect.fn("Records.session")(function* (conversationId: string) {
-		const rows = yield* sql`SELECT provider, modelId, sessionId, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
-		return Option.fromNullishOr(rows[0]);
+		const rows = yield* sql`SELECT provider, account, modelId, sessionId, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
+		return Option.map(Option.fromNullishOr(rows[0]), (row): Session => ({ ...row, account: row.account ?? row.provider }));
 	}, failing("session"));
 
 	const keepSession = Effect.fn("Records.keepSession")(function* (conversationId: string, kept: Session) {
-		yield* sql`INSERT INTO provider_sessions ${sql.insert({ conversationId, ...kept })} ON CONFLICT (conversationId) DO UPDATE SET provider = excluded.provider, modelId = excluded.modelId, sessionId = excluded.sessionId, covered = excluded.covered`;
+		yield* sql`INSERT INTO provider_sessions ${sql.insert({ conversationId, ...kept })} ON CONFLICT (conversationId) DO UPDATE SET provider = excluded.provider, account = excluded.account, modelId = excluded.modelId, sessionId = excluded.sessionId, covered = excluded.covered`;
 	}, failing("keepSession"));
 
 	const dropSession = Effect.fn("Records.dropSession")(function* (conversationId: string) {
@@ -464,7 +507,7 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		open, active, latest, window, archive, compact, lastMessage, lastMessages, watch, changes, emit, accepted, start,
-		speak, assistant, result, seal, cancel, finish, recover, answerFor, session, keepSession, dropSession,
+		speak, assistant, result, seal, cancel, finish, recover, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });
 

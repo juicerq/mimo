@@ -2,6 +2,7 @@ import * as CodexClient from "@mimo/codex-app-server/client";
 import * as CodexErrors from "@mimo/codex-app-server/errors";
 import type * as CodexRpc from "@mimo/codex-app-server/rpc";
 import type * as Model from "@mimo/contracts/model";
+import type * as Usage from "@mimo/contracts/usage";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -9,8 +10,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
-import * as RcRef from "effect/RcRef";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -40,6 +42,8 @@ interface Server {
 type Run = Omit<Provider.Turn, "tools"> & { readonly tools: Option.Option<Provider.Tools> };
 
 type Item = CodexRpc.ServerNotificationParamsByMethod["item/completed"]["item"];
+
+const NO_PARAMS: undefined = undefined;
 
 const CONFIG = [
 	"[features]",
@@ -138,9 +142,13 @@ const make = Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 	const fs = yield* FileSystem.FileSystem;
 	const home = yield* Home.Service;
+	const path = yield* Path.Path;
 
-	const open = Effect.fnUntraced(function* (options: { readonly own: boolean }) {
-		const env = options.own ? { CODEX_HOME: home.data("codex") } : {};
+	const ownHome = (place: Pick<Provider.Place, "dir">) => Option.getOrElse(place.dir, () => home.data("codex"));
+
+
+	const open = Effect.fnUntraced(function* (codexHome: Option.Option<string>) {
+		const env = Option.match(codexHome, { onNone: () => ({}), onSome: (dir) => ({ CODEX_HOME: dir }) });
 		const handle = yield* spawner.spawn(ChildProcess.make("codex", ["app-server"], { cwd: home.data(), env, extendEnv: true, forceKillAfter: "3 seconds" }));
 		const context = yield* Layer.build(CodexClient.layerChildProcess(handle));
 		const client = Context.get(context, CodexClient.CodexAppServerClient);
@@ -156,7 +164,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const refreshed = Effect.scoped(Effect.gen(function* () {
-		const client = yield* open({ own: false });
+		const client = yield* open(Option.none());
 		yield* initialize(client);
 		yield* client.request("account/read", { refreshToken: true });
 		const tokens = yield* userTokens;
@@ -166,14 +174,17 @@ const make = Effect.gen(function* () {
 		return tokens.value;
 	})).pipe(Effect.mapError((error) => error._tag === "Provider.Failed" ? error : failed(error.message)));
 
-	const invalidate = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-	const generation = yield* Ref.make(0);
+	const invalidate = yield* Ref.make<(key: string) => Effect.Effect<void>>(() => Effect.void);
+	const counter = yield* Ref.make(0);
+	const generations = yield* Ref.make(new Map<string, number>());
 
-	const start = Effect.gen(function* () {
-		yield* fs.makeDirectory(home.data("codex"), { recursive: true });
-		yield* fs.writeFileString(home.data("codex", "config.toml"), CONFIG);
-		const client = yield* open({ own: true });
-		const started = yield* Ref.updateAndGet(generation, (current) => current + 1);
+	const start = (codexHome: string) => Effect.gen(function* () {
+		const injected = codexHome === home.data("codex");
+		yield* fs.makeDirectory(codexHome, { recursive: true });
+		yield* fs.writeFileString(path.join(codexHome, "config.toml"), CONFIG);
+		const client = yield* open(Option.some(codexHome));
+		const started = yield* Ref.updateAndGet(counter, (current) => current + 1);
+		yield* Ref.update(generations, (map) => new Map(map).set(codexHome, started));
 		const notices = yield* PubSub.unbounded<Notice>();
 		const publish = (notice: Notice) => PubSub.publish(notices, notice).pipe(Effect.asVoid);
 		yield* client.handleServerNotification("item/started", (params) => publish({ method: "item/started", params }));
@@ -181,19 +192,23 @@ const make = Effect.gen(function* () {
 		yield* client.handleServerNotification("turn/completed", (params) => publish({ method: "turn/completed", params }));
 		yield* client.handleServerNotification("thread/tokenUsage/updated", (params) => publish({ method: "thread/tokenUsage/updated", params }));
 		yield* client.handleServerNotification("error", (params) => publish({ method: "error", params }));
-		yield* client.handleServerRequest("account/chatgptAuthTokens/refresh", () => refreshed.pipe(
-			Effect.mapError((error) => CodexErrors.CodexAppServerRequestError.internalError(error.reason)),
-		));
+		if (injected) {
+			yield* client.handleServerRequest("account/chatgptAuthTokens/refresh", () => refreshed.pipe(
+				Effect.mapError((error) => CodexErrors.CodexAppServerRequestError.internalError(error.reason)),
+			));
+		}
 		yield* initialize(client);
-		const tokens = yield* userTokens;
-		if (Option.isSome(tokens)) {
-			yield* client.request("account/login/start", { type: "chatgptAuthTokens", ...tokens.value });
+		if (injected) {
+			const tokens = yield* userTokens;
+			if (Option.isSome(tokens)) {
+				yield* client.request("account/login/start", { type: "chatgptAuthTokens", ...tokens.value });
+			}
 		}
 		yield* client.awaitTermination.pipe(
 			Effect.ignore,
 			Effect.andThen(Effect.gen(function* () {
-				if ((yield* Ref.get(generation)) === started) {
-					yield* Ref.get(invalidate).pipe(Effect.flatten, Effect.forkDetach);
+				if ((yield* Ref.get(generations)).get(codexHome) === started) {
+					yield* Ref.get(invalidate).pipe(Effect.flatMap((run) => run(codexHome)), Effect.forkDetach);
 				}
 			})),
 			Effect.forkScoped,
@@ -201,11 +216,13 @@ const make = Effect.gen(function* () {
 		return { client, notices } satisfies Server;
 	}).pipe(Effect.mapError((error) => failed(`o codex app-server não abriu: ${error.message}`)));
 
-	const server = yield* RcRef.make({ acquire: start, idleTimeToLive: IDLE });
-	yield* Ref.set(invalidate, RcRef.invalidate(server));
+	const servers = yield* RcMap.make({ lookup: start, idleTimeToLive: IDLE });
+	yield* Ref.set(invalidate, (key) => RcMap.invalidate(servers, key));
 
-	const contextWindows = Effect.gen(function* () {
-		const raw = yield* fs.readFileString(home.data("codex", "models_cache.json")).pipe(Effect.option);
+	const server = (place: Provider.Place) => RcMap.get(servers, ownHome(place));
+
+	const contextWindows = (place: Provider.Place) => Effect.gen(function* () {
+		const raw = yield* fs.readFileString(path.join(ownHome(place), "models_cache.json")).pipe(Effect.option);
 		const windows = new Map<string, number>();
 		Option.map(Option.flatMap(raw, decodeCache), (cache) => {
 			for (const model of cache.models) {
@@ -217,15 +234,16 @@ const make = Effect.gen(function* () {
 		return windows;
 	});
 
-	const models = Effect.scoped(Effect.gen(function* () {
-		const { client } = yield* RcRef.get(server);
+	const models = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const { client } = yield* server(place);
 		const listed = yield* client.request("model/list", {}).pipe(Effect.mapError(described));
-		const windows = yield* contextWindows;
+		const windows = yield* contextWindows(place);
 		return listed.data.filter((model) => !model.hidden).map((model): Model.Option => {
 			const efforts = [...new Set(model.supportedReasoningEfforts.flatMap((option) => Option.toArray(effortOf(option.reasoningEffort))))];
 			const fallback = efforts[0] ?? "medium";
 			return {
 				provider: PROVIDER,
+				account: place.id,
 				id: model.model,
 				name: model.displayName,
 				contextWindow: windows.get(model.model) ?? DEFAULT_CONTEXT,
@@ -236,17 +254,48 @@ const make = Effect.gen(function* () {
 		});
 	})).pipe(Effect.withSpan("Codex.models"));
 
-	const account = Effect.scoped(Effect.gen(function* () {
-		const { client } = yield* RcRef.get(server);
+	type Standing = Pick<Model.Account, "status" | "email" | "detail">;
+
+	const windowLabel = (minutes: number | null | undefined, fallback: string): string => {
+		if (minutes === 300) {
+			return "Sessão de 5 horas";
+		}
+		if (minutes === 10_080) {
+			return "Semana";
+		}
+		return fallback;
+	};
+
+	const limits = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const { client } = yield* server(place);
+		const response = yield* client.request("account/rateLimits/read", null).pipe(Effect.mapError(described));
+		const snapshot = response.rateLimitsByLimitId?.["codex"] ?? response.rateLimits;
+		const windows: readonly Usage.Window[] = [
+			...Option.toArray(Option.fromNullishOr(snapshot.primary)).map((found): Usage.Window => ({
+				label: windowLabel(found.windowDurationMins, "Janela principal"),
+				percent: found.usedPercent,
+				resetsAt: found.resetsAt ? new Date(found.resetsAt * 1000).toISOString() : null,
+			})),
+			...Option.toArray(Option.fromNullishOr(snapshot.secondary)).map((found): Usage.Window => ({
+				label: windowLabel(found.windowDurationMins, "Janela longa"),
+				percent: found.usedPercent,
+				resetsAt: found.resetsAt ? new Date(found.resetsAt * 1000).toISOString() : null,
+			})),
+		];
+		return windows;
+	})).pipe(Effect.withSpan("Codex.limits"));
+
+	const account = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const { client } = yield* server(place);
 		const response = yield* client.request("account/read", {}).pipe(Effect.mapError(described));
 		const found = response.account;
 		if (!found) {
-			return { provider: PROVIDER, status: "disconnected", account: null, detail: null } satisfies Model.Account;
+			return { status: "disconnected", email: null, detail: null } satisfies Standing;
 		}
 		const email = found.type === "chatgpt" ? found.email : null;
-		return { provider: PROVIDER, status: "connected", account: email, detail: found.type === "chatgpt" ? found.planType : found.type } satisfies Model.Account;
+		return { status: "connected", email, detail: found.type === "chatgpt" ? found.planType : found.type } satisfies Standing;
 	})).pipe(
-		Effect.catchTag("Provider.Failed", (error) => Effect.succeed({ provider: PROVIDER, status: "missing", account: null, detail: error.reason } satisfies Model.Account)),
+		Effect.catchTag("Provider.Failed", (error) => Effect.succeed({ status: "missing", email: null, detail: error.reason } satisfies Standing)),
 		Effect.withSpan("Codex.account"),
 	);
 
@@ -275,7 +324,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const execute = (input: Run): Stream.Stream<Provider.Event, Provider.Failed, Scope.Scope> => Stream.unwrap(Effect.gen(function* () {
-		const { client, notices } = yield* RcRef.get(server);
+		const { client, notices } = yield* server(input.place);
 		const subscription = yield* PubSub.subscribe(notices);
 		const config = threadConfig(input);
 		const threadId = yield* Option.match(input.session, {
@@ -307,7 +356,10 @@ const make = Effect.gen(function* () {
 						return completed(notice.params.item);
 					case "thread/tokenUsage/updated": {
 						const usage = notice.params.tokenUsage;
-						return [{ kind: "usage", contextTokens: usage.last.inputTokens + usage.last.outputTokens }] satisfies readonly Provider.Event[];
+						return [
+							{ kind: "usage", contextTokens: usage.last.inputTokens + usage.last.outputTokens },
+							{ kind: "spend", input: Math.max(0, usage.last.inputTokens - usage.last.cachedInputTokens), output: usage.last.outputTokens, cached: usage.last.cachedInputTokens },
+						] satisfies readonly Provider.Event[];
 					}
 					case "error":
 						if (notice.params.willRetry) {
@@ -335,6 +387,7 @@ const make = Effect.gen(function* () {
 
 	const complete = (input: Provider.Completion) => Effect.scoped(Effect.gen(function* () {
 		const drafts = yield* execute({
+			place: input.place,
 			model: input.model,
 			instructions: input.instructions,
 			session: Option.none(),
@@ -350,8 +403,8 @@ const make = Effect.gen(function* () {
 		return drafts.join("\n").trim();
 	})).pipe(Effect.withSpan("Codex.complete"));
 
-	const login = (interaction: Provider.Interaction) => Effect.scoped(Effect.gen(function* () {
-		const client = yield* open({ own: false }).pipe(Effect.mapError((error) => failed(error.message)));
+	const login = (place: Provider.Place, interaction: Provider.Interaction) => Effect.scoped(Effect.gen(function* () {
+		const client = yield* open(place.dir).pipe(Effect.mapError((error) => failed(error.message)));
 		const notices = yield* PubSub.unbounded<CodexRpc.ServerNotificationParamsByMethod["account/login/completed"]>();
 		yield* client.handleServerNotification("account/login/completed", (params) => PubSub.publish(notices, params).pipe(Effect.asVoid));
 		const subscription = yield* PubSub.subscribe(notices);
@@ -365,12 +418,19 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(done) || !done.value.success) {
 			return yield* failed(Option.match(done, { onNone: () => "o login não terminou", onSome: (value) => value.error ?? "o login não terminou" }));
 		}
-		yield* RcRef.invalidate(server);
-		const connected = yield* account;
-		return Option.fromNullishOr(connected.account);
+		yield* RcMap.invalidate(servers, ownHome(place));
+		const connected = yield* account(place);
+		return Option.fromNullishOr(connected.email);
 	}));
 
-	return Service.of({ provider: PROVIDER, models, account, turn, complete, login });
+	const logout = (place: Provider.Place) => Effect.scoped(Effect.gen(function* () {
+		const client = yield* open(place.dir).pipe(Effect.mapError((error) => failed(error.message)));
+		yield* initialize(client).pipe(Effect.mapError(described));
+		yield* client.request("account/logout", NO_PARAMS).pipe(Effect.mapError(described));
+		yield* RcMap.invalidate(servers, ownHome(place));
+	})).pipe(Effect.withSpan("Codex.logout"));
+
+	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout });
 });
 
 export const layer = Layer.effect(Service, make);

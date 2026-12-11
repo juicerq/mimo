@@ -119,8 +119,7 @@ const make = Effect.gen(function* () {
 				Effect.mapError((error) => new Failed({ reason: error.reason })),
 			);
 		}
-		return providers.get(target).login(flow).pipe(
-			Effect.tap(() => providers.refresh(target)),
+		return providers.add(target, flow).pipe(
 			Effect.mapError((error) => new Failed({ reason: error.reason })),
 		);
 	};

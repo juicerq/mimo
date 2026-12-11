@@ -276,8 +276,46 @@ const providerSessions = Effect.gen(function* () {
 	)`;
 });
 
+const accounts = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE accounts (id text PRIMARY KEY NOT NULL, provider text NOT NULL, createdAt text NOT NULL)`;
+	yield* sql`ALTER TABLE bots ADD account text`;
+	yield* sql`ALTER TABLE provider_sessions ADD account text`;
+	yield* sql`DROP TABLE model_catalogs`;
+	yield* sql`CREATE TABLE model_catalogs (account text PRIMARY KEY NOT NULL, entry text NOT NULL)`;
+});
+
+const speechMedia = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE speeches ADD media text NOT NULL DEFAULT '[]'`;
+});
+
+const spends = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE spends (
+		turnId text PRIMARY KEY NOT NULL REFERENCES turns(id) ON DELETE cascade,
+		conversationId text NOT NULL REFERENCES conversations(id) ON DELETE cascade,
+		at integer NOT NULL,
+		account text NOT NULL,
+		modelId text NOT NULL,
+		input integer NOT NULL,
+		output integer NOT NULL,
+		cached integer NOT NULL
+	)`;
+	yield* sql`CREATE INDEX spends_at ON spends (at)`;
+});
+
+const accountNames = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE account_names (id text PRIMARY KEY NOT NULL, name text NOT NULL)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
 	"3_provider_sessions": providerSessions,
+	"4_accounts": accounts,
+	"5_speech_media": speechMedia,
+	"6_spends": spends,
+	"7_account_names": accountNames,
 };

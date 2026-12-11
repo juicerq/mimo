@@ -14,7 +14,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 app.setDesktopName("mimo.desktop");
 
-if (process.env["XDG_SESSION_TYPE"] === "wayland") {
+if (process.env["MIMO_SOFTWARE_RENDERING"] === "1") {
 	app.commandLine.appendSwitch("disable-gpu-compositing");
 }
 

@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const decode = Schema.decodeUnknownEffect(Preferences.schema);
+const encode = Schema.encodeEffect(Preferences.schema);
 
 export interface Interface {
 	readonly read: Effect.Effect<Preferences.Preferences>;
@@ -26,7 +27,8 @@ const make = Effect.gen(function* () {
 	}).pipe(Effect.orDie, Effect.withSpan("Preferences.read"));
 
 	const save = Effect.fn("Preferences.save")(function* (changes: Preferences.Preferences) {
-		yield* sql.withTransaction(Effect.forEach(Object.entries(changes), ([key, value]) => {
+		const encoded = yield* encode(changes);
+		yield* sql.withTransaction(Effect.forEach(Object.entries(encoded), ([key, value]) => {
 			if (value === undefined) {
 				return Effect.void;
 			}

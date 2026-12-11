@@ -1,4 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
+import * as Conversation from "@mimo/contracts/conversation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -13,9 +14,10 @@ import * as Html from "effect/ui/html/Html";
 import type { IconNode } from "lucide";
 import { CircleX, Clock, MessageSquare, Send, Square, TriangleAlert, Wrench } from "lucide";
 import { Avatar } from "./avatar.ts";
-import { Approval, Bubble, Connect, Fields, Handoff } from "./cards.ts";
+import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
 import { Detail } from "@mimo/contracts/preferences";
+import { Media } from "./media.ts";
 import { Prose } from "./prose.ts";
 import { turnLabel, Working } from "./status.ts";
 import * as Tools from "./tools.ts";
@@ -23,8 +25,8 @@ import { cx, Icon } from "./ui.ts";
 import { Watch } from "./watch.ts";
 
 const CONNECT_GMAIL = "connect_gmail";
+const ASK_USER = "ask_user";
 const BROWSE = "browse";
-const PICTURES = "mimo-image";
 const EARLIER_MARGIN = "1200px 0px 0px";
 const SCROLL = "flex min-h-0 flex-1 flex-col-reverse overflow-y-auto scrollbar-gutter-both";
 const DOCK =
@@ -63,6 +65,8 @@ const WatchEarlier = Mount.makeStream("WatchEarlier", {}, (node: HTMLElement) =>
 		),
 	),
 );
+
+const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
 
@@ -133,18 +137,22 @@ const toolView = (h: Tags, row: Kind<"tool">) => {
 };
 
 const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id) => {
-	if (row.images.length === 0) {
+	if (row.images.length === 0 && row.from === null) {
 		return Bubble(h, "you").children(row.text);
 	}
 	return h.div.class("mt-5 flex flex-col items-end gap-1.5").children(
-		row.images.map((name) =>
-			h.img
-				.key(name)
-				.attrs({ src: `${PICTURES}://${botId}/${name}`, alt: "Imagem que você colou" })
-				.class("max-h-72 max-w-[min(85%,65ch)] rounded-2xl border border-border object-contain"),
-		),
+		row.from !== null && h.span.class("text-xs text-muted-foreground").children("Agente externo: ", h.strong.class("font-medium text-foreground").children(row.from)),
+		Media(h, botId, row.images, "you"),
 		row.text !== "" && Bubble(h, "you", { flush: true }).children(row.text),
 	);
+};
+
+const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id) => {
+	const bubble = row.text !== "" && Bubble(h, "bot", { flush: row.media.length > 0 }).class("markdown").children(Prose(h, row.text));
+	if (row.media.length === 0) {
+		return h.div.children(bubble);
+	}
+	return h.div.class("mt-5 flex flex-col items-start gap-1.5").children(bubble, Media(h, botId, row.media, "bot"));
 };
 
 const summaryView = (h: Tags, row: Kind<"summary">) =>
@@ -209,7 +217,7 @@ const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: B
 		case "you":
 			return youView(h, row, botId).key(String(index));
 		case "reply":
-			return Bubble(h, "bot").class("markdown").key(String(index)).children(Prose(h, row.text));
+			return replyView(h, row, botId).key(String(index));
 		case "summary":
 			return summaryView(h, row).key(String(index));
 		case "tool":
@@ -235,6 +243,10 @@ interface Scope {
 const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope) => {
 	const key = String(index);
 	if (row.kind === "approval") {
+		const form = Option.filter(decodeForm(row.approval.input), () => row.approval.toolName === ASK_USER);
+		if (Option.isSome(form)) {
+			return Inquiry(h, { key, props: { botId: scope.botId, name: scope.name, approval: row.approval, form: form.value, outcome: row.outcome } });
+		}
 		return Approval(h, { key, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } });
 	}
 	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
@@ -298,7 +310,7 @@ export const Transcript = Html.component({
 			feed.ready && empty && emptyView(h, name),
 			feed.ready &&
 				!empty &&
-				h.div.class("shrink-0 grow px-6 pt-2 pb-11").children(
+				h.div.class("column shrink-0 grow pt-2 pb-11").children(
 					start > 0 &&
 						h.div.key(`earlier:${start}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
 					rows

@@ -29,6 +29,20 @@ export class Answer extends UiRpc.CommandService<Answer>()("mimo/Answer", { ...t
 export class Cancel extends UiRpc.CommandService<Cancel>()("mimo/Cancel", { ...target, tag: "Conversation.cancel" }) {}
 
 export class Accounts extends UiRpc.QueryService<Accounts>()("mimo/Accounts", { ...target, tag: "Providers.accounts", staleTime: "1 minute" }) {}
+export class DisconnectAccount extends UiRpc.CommandService<DisconnectAccount>()("mimo/DisconnectAccount", {
+	...target,
+	tag: "Providers.disconnect",
+	invalidates: () => [Accounts, Models],
+}) {}
+
+export class RenameAccount extends UiRpc.CommandService<RenameAccount>()("mimo/RenameAccount", {
+	...target,
+	tag: "Providers.rename",
+	invalidates: () => [Accounts, Models, Limits],
+}) {}
+
+export class Limits extends UiRpc.QueryService<Limits>()("mimo/Limits", { ...target, tag: "Usage.limits", staleTime: "1 minute" }) {}
+export class Spent extends UiRpc.QueryService<Spent>()("mimo/Spent", { ...target, tag: "Usage.spent", staleTime: "1 second" }) {}
 
 export class StartLogin extends UiRpc.CommandService<StartLogin>()("mimo/StartLogin", { ...target, tag: "Login.start" }) {}
 export class AnswerLogin extends UiRpc.CommandService<AnswerLogin>()("mimo/AnswerLogin", { ...target, tag: "Login.answer" }) {}
@@ -56,7 +70,7 @@ export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
 	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
 	Send.layer, Answer.layer, Cancel.layer,
-	Accounts.layer,
+	Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,

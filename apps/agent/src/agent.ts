@@ -2,12 +2,14 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node-shared/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Accounts from "./accounts.ts";
 import * as Actions from "./actions.ts";
 import * as Api from "./api.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Claude from "./claude.ts";
 import * as Codex from "./codex.ts";
+import * as Control from "./control.ts";
 import * as Conversations from "./conversations.ts";
 import * as Database from "./database.ts";
 import * as Dispatcher from "./dispatcher.ts";
@@ -22,6 +24,7 @@ import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Routines from "./routines.ts";
 import * as Rules from "./rules.ts";
+import * as Secrets from "./secrets.ts";
 
 const platform = Layer.mergeAll(
 	NodeServices.layer,
@@ -36,12 +39,14 @@ const base = Home.layer.pipe(Layer.provideMerge(platform));
 const storage = Database.layer.pipe(Layer.provideMerge(base));
 
 const data = Layer.mergeAll(
+	Accounts.layer,
 	Bots.layer,
 	Records.layer,
 	Memory.layer,
 	Routines.layer,
 	Images.layer,
 	Rules.layer,
+	Secrets.layer,
 	Actions.layer,
 	Preferences.layer,
 	Gmail.layer,
@@ -61,5 +66,5 @@ const tools = Gateway.layer.pipe(Layer.provideMerge(services));
 
 const core = Conversations.layer.pipe(Layer.provideMerge(tools));
 
-export const layer = Layer.mergeAll(Api.layer, Dispatcher.layer).pipe(Layer.provideMerge(core));
+export const layer = Layer.mergeAll(Api.layer, Dispatcher.layer, Control.layer).pipe(Layer.provideMerge(core));
 

@@ -7,8 +7,8 @@ export type Result = typeof Result.Type;
 const Outcome = Schema.Literals(["approved", "denied"]);
 
 export const Row = Schema.Union([
-	Schema.Struct({ kind: Schema.Literal("you"), text: Schema.String, images: Schema.Array(Schema.String) }),
-	Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("you"), from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String) }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("asked"), peer: Schema.String, prompt: Schema.String }),
@@ -79,11 +79,12 @@ const resolveApproval = (rows: Row[], event: Of<"approval-resolved">): boolean =
 };
 
 const EDITS: Edits = {
-	user: adds((event) => ({ kind: "you", text: event.text, images: event.images })),
+	user: adds((event) => ({ kind: "you", from: null, text: event.text, images: event.images })),
+	external: adds((event) => ({ kind: "you", from: event.from, text: event.text, images: event.images })),
 	summary: adds((event) => ({ kind: "summary", text: event.text })),
 	warning: adds((event) => ({ kind: "warning", text: event.text })),
 	routine: adds((event) => ({ kind: "routine", name: event.name, prompt: event.prompt })),
-	reply: adds((event) => (event.text ? { kind: "reply", text: event.text } : null)),
+	reply: adds((event) => (event.text || event.media.length > 0 ? { kind: "reply", text: event.text, media: event.media } : null)),
 	tool: adds((event) => ({ kind: "tool", id: event.id, name: bareName(event.toolName), input: event.input, result: null })),
 	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),
 	answered: adds((event) => ({ kind: "answered", peer: event.peer, text: event.text, failed: event.failed })),

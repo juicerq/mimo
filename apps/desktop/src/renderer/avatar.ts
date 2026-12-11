@@ -11,7 +11,7 @@ export type { Look };
 
 const PRESENCE: Record<State, string | null> = { failed: "bg-destructive", waiting: "bg-warning", working: "bg-info", idle: null };
 
-export const STATE_LABELS: Record<State, string> = { failed: "falhou", waiting: "esperando aprovação", working: "trabalhando", idle: "parado" };
+export const STATE_LABELS: Record<State, string> = { failed: "falhou", waiting: "esperando você", working: "trabalhando", idle: "parado" };
 
 const showFace = (svg: SVGSVGElement, name: string) =>
 	Effect.acquireRelease(

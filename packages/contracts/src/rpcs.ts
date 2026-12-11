@@ -7,6 +7,7 @@ import * as Conversation from "./conversation.ts";
 import * as Login from "./login.ts";
 import * as Model from "./model.ts";
 import * as Preferences from "./preferences.ts";
+import * as Usage from "./usage.ts";
 
 const BotInput = { botId: Bot.Id };
 const BotErrors = Schema.Union([Bot.Missing, Bot.Deleting]);
@@ -43,7 +44,7 @@ export const AgentRpcs = RpcGroup.make(
 		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),
 	}),
 	Rpc.make("Conversation.answer", {
-		payload: { ...BotInput, id: Schema.NonEmptyString, approved: Schema.Boolean },
+		payload: { ...BotInput, id: Schema.NonEmptyString, approved: Schema.Boolean, answers: Schema.optionalKey(Conversation.Answers) },
 		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),
 	}),
 	Rpc.make("Conversation.cancel", {
@@ -52,6 +53,11 @@ export const AgentRpcs = RpcGroup.make(
 	}),
 
 	Rpc.make("Providers.accounts", { success: Schema.Array(Model.Account) }),
+	Rpc.make("Providers.disconnect", { payload: { account: Model.AccountId }, error: Conversation.Refused }),
+	Rpc.make("Providers.rename", { payload: { account: Model.AccountId, name: Schema.String }, error: Conversation.Refused }),
+
+	Rpc.make("Usage.limits", { success: Schema.Array(Usage.Limits) }),
+	Rpc.make("Usage.spent", { success: Schema.Array(Usage.Spent) }),
 
 	Rpc.make("Login.watch", { success: Login.Activity, stream: true }),
 	Rpc.make("Login.start", { payload: { target: Login.Target } }),

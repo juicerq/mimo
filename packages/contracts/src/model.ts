@@ -8,8 +8,12 @@ export const PROVIDER_NAMES: Record<Provider, string> = { claude: "Claude", code
 export const Effort = Schema.Literals(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export type Effort = typeof Effort.Type;
 
+export const AccountId = Schema.NonEmptyString;
+export type AccountId = typeof AccountId.Type;
+
 export const Selection = Schema.Struct({
 	provider: Provider,
+	account: AccountId,
 	id: Schema.NonEmptyString,
 	effort: Effort,
 });
@@ -25,6 +29,7 @@ export type Model = typeof schema.Type;
 
 export const Option = Schema.Struct({
 	provider: Provider,
+	account: AccountId,
 	id: Schema.NonEmptyString,
 	name: Schema.String,
 	contextWindow: Schema.Int,
@@ -34,7 +39,7 @@ export const Option = Schema.Struct({
 });
 export type Option = typeof Option.Type;
 
-export const Problem = Schema.Struct({ provider: Provider, message: Schema.String });
+export const Problem = Schema.Struct({ provider: Provider, account: AccountId, message: Schema.String });
 export type Problem = typeof Problem.Type;
 
 export const Catalog = Schema.Struct({
@@ -43,10 +48,21 @@ export const Catalog = Schema.Struct({
 });
 export type Catalog = typeof Catalog.Type;
 
+export const Origin = Schema.Literals(["machine", "found", "added"]);
+export type Origin = typeof Origin.Type;
+
 export const Account = Schema.Struct({
+	id: AccountId,
 	provider: Provider,
+	origin: Origin,
+	folder: Schema.NullOr(Schema.String),
+	label: Schema.NullOr(Schema.String),
 	status: Schema.Literals(["connected", "disconnected", "missing"]),
-	account: Schema.NullOr(Schema.String),
+	email: Schema.NullOr(Schema.String),
 	detail: Schema.NullOr(Schema.String),
 });
 export type Account = typeof Account.Type;
+
+export const ACCOUNT_LABEL_LIMIT = 40;
+
+export const nameOf = (account: Pick<Account, "label" | "email">): string | null => account.label ?? account.email;

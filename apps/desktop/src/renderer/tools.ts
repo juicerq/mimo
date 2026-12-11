@@ -20,6 +20,7 @@ const LABELS = new Map<string, string>([
 	["list_bots", "Viu os outros bots"],
 	["set_purpose", "Atualizou o propósito"],
 	["ask_bot", "Perguntou para outro bot"],
+	["ask_user", "Perguntou a você"],
 	["connect_gmail", "Conectou o Gmail"],
 	["disconnect_gmail", "Desconectou o Gmail"],
 	["list_accounts", "Viu as contas do Gmail"],

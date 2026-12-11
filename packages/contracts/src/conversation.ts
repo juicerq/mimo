@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Bot from "./bot.ts";
 
@@ -18,12 +19,33 @@ export const Approval = Schema.Struct({
 });
 export type Approval = typeof Approval.Type;
 
+export const FieldKind = Schema.Literals(["text", "choice", "secret", "confirm"]);
+export type FieldKind = typeof FieldKind.Type;
+
+export const Field = Schema.Struct({
+	name: Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/u)),
+	label: Schema.NonEmptyString,
+	kind: FieldKind,
+	options: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+});
+export type Field = typeof Field.Type;
+
+export const Form = Schema.Struct({
+	title: Schema.String,
+	fields: Schema.Array(Field),
+});
+export type Form = typeof Form.Type;
+
+export const Answers = Schema.Record(Schema.String, Schema.String);
+export type Answers = typeof Answers.Type;
+
 export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("user"), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({ type: Schema.Literal("external"), from: Schema.String, text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("warning"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
-	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String }),
+	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
 	Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String, toolName: Schema.String, input: Schema.Unknown }),
 	Schema.Struct({ type: Schema.Literal("asked"), id: Schema.String, peer: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("answered"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
@@ -46,6 +68,14 @@ export const Batch = Schema.Struct({
 	events: Schema.Array(Event),
 });
 export type Batch = typeof Batch.Type;
+
+const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "mov"]);
+
+const extensionOf = (name: string): string => name.split(".").at(-1) ?? "";
+
+export const isVideoName = (name: string): boolean => VIDEO_EXTENSIONS.has(extensionOf(name));
+
+export const isPageName = (name: string): boolean => extensionOf(name) === "html";
 
 export const Pasted = Schema.Struct({
 	mimeType: Schema.NonEmptyString,

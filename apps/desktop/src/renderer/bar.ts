@@ -1,5 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
-import { Plus, Trash2, X } from "lucide";
+import { Pin, PinOff, Plus, Trash2, X } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,27 +15,42 @@ import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { watchSidebar } from "./face.ts";
-import { Detail, Theme } from "@mimo/contracts/preferences";
+import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Settings } from "./settings.ts";
+import { UsageDialog } from "./usage.ts";
 import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 
 const AVATAR = 48;
+const PINNED_AVATAR = 40;
 
 const ITEM =
 	"group/item flex w-full flex-wrap items-center gap-3 rounded-lg border border-transparent p-2 text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
 const CONTENT = "flex min-w-0 flex-1 flex-col gap-0";
-const MENU_ITEMS = [{ value: "remove", label: "Apagar bot" }];
+const PIN_LIMIT_PER_ROW = 3;
+const MENU_ROW =
+	"relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+const MENU_ROW_DESTRUCTIVE =
+	"relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-destructive outline-hidden select-none focus:bg-destructive/10 focus:text-destructive data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-destructive/10 data-highlighted:text-destructive dark:focus:bg-destructive/20 dark:data-highlighted:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[svg]:text-destructive";
+const MENU_POPUP =
+	"z-50 max-h-(--available-height) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 transition duration-100 outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0";
+const MENU_VALUES = Schema.Literals(["pin", "unpin", "remove"]);
+const decodeMenuValue = Schema.decodeUnknownOption(MENU_VALUES);
 
 const BarEvents = UiSchema.TaggedEnum({
 	Selected: { botId: Bot.Id },
 	Created: { botId: Bot.Id },
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
+	ChangedWidth: { width: Width },
+	ChangedPinned: { pinned: Schema.Array(Schema.String) },
 });
 
 const BarMessage = UiSchema.TaggedEnum({
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
+	ChangedWidth: { width: Width },
+	PickedPinBot: { botId: Bot.Id },
+	PickedUnpinBot: { botId: Bot.Id },
 	ClickedNewBot: {},
 	UpdatedName: { name: Schema.String },
 	SubmittedName: {},
@@ -159,44 +174,74 @@ const botButton = (h: View, bot: Bot.Listed, selected: boolean) =>
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
-const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null) =>
+const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean) =>
+	h.button
+		.attr("type", "button")
+		.attr("aria-current", selected ? "true" : "false")
+		.attr("title", bot.name)
+		.class(
+			"group/tile flex min-w-0 flex-col items-center gap-1 rounded-lg border border-transparent px-1 pt-2 pb-1.5 text-xs transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
+		)
+		.on("mousedown", ignore, { preventDefault: "always" })
+		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
+		.children(
+			Avatar(h, { name: bot.name, state: bot.state.kind, size: PINNED_AVATAR, look: "sidebar" }),
+			h.span.class("w-full truncate text-center leading-snug font-medium").children(bot.name),
+			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
+		);
+
+const botMenu = (h: View, bot: Bot.Listed, menu: Bot.Id | null, pinned: boolean, trigger: ReturnType<typeof botButton>) =>
 	ContextMenu(h, {
 		key: bot.id,
-		props: { open: menu === bot.id, items: MENU_ITEMS },
+		props: {
+			open: menu === bot.id,
+			items: [{ value: pinned ? "unpin" : "pin", label: pinned ? "Desafixar" : "Fixar" }, { value: "remove", label: "Apagar bot" }],
+		},
 		onEmit: {
 			RequestedOpen: () => BarMessage.RequestedOpenMenu({ botId: bot.id }),
 			RequestedClose: () => BarMessage.RequestedCloseMenu({ botId: bot.id }),
-			Picked: () => BarMessage.PickedRemoveBot({ botId: bot.id, name: bot.name }),
+			Picked: ({ value }) => {
+				const picked = decodeMenuValue(value);
+				if (Option.isNone(picked)) {
+					return ignore();
+				}
+				switch (picked.value) {
+					case "pin":
+						return BarMessage.PickedPinBot({ botId: bot.id });
+					case "unpin":
+						return BarMessage.PickedUnpinBot({ botId: bot.id });
+					case "remove":
+						return BarMessage.PickedRemoveBot({ botId: bot.id, name: bot.name });
+				}
+			},
 			Highlighted: ignore,
 			Settled: ignore,
 		},
 		view: (context) =>
 			h.div.children(
-				context.trigger(h.div.class("select-none").attr("tabindex", "-1")).children(botButton(h, bot, selected)),
-				context
-					.positioner(h.div.class("isolate z-50 outline-none"))
-					.children(
+				context.trigger(h.div.class("select-none").attr("tabindex", "-1")).children(trigger),
+				context.positioner(h.div.class("isolate z-50 outline-none")).children(
+					context.popup(h.div.class(MENU_POPUP)).children(
 						context
-							.popup(
-								h.div.class(
-									"z-50 max-h-(--available-height) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 transition duration-100 outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0",
-								),
-							)
-							.children(
-								context
-									.item({
-										element: h.div
-											.key("remove")
-											.class(
-												"relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-destructive outline-hidden select-none focus:bg-destructive/10 focus:text-destructive data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-destructive/10 data-highlighted:text-destructive dark:focus:bg-destructive/20 dark:data-highlighted:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[svg]:text-destructive",
-											),
-										value: "remove",
-									})
-									.children(Icon(h, Trash2), "Apagar bot"),
-							),
+							.item({ element: h.div.key("pin").class(MENU_ROW), value: pinned ? "unpin" : "pin" })
+							.children(Icon(h, pinned ? PinOff : Pin), pinned ? "Desafixar" : "Fixar"),
+						context
+							.item({ element: h.div.key("remove").class(MENU_ROW_DESTRUCTIVE), value: "remove" })
+							.children(Icon(h, Trash2), "Apagar bot"),
 					),
+				),
 			),
 	});
+
+const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null) =>
+	botMenu(h, bot, menu, false, botButton(h, bot, selected));
+
+const pinnedGrid = (h: View, bots: readonly Bot.Listed[], selected: Bot.Id | null, menu: Bot.Id | null) =>
+	h.ul
+		.attr("aria-label", "Bots fixados")
+		.class("grid gap-1")
+		.style({ gridTemplateColumns: `repeat(${PIN_LIMIT_PER_ROW}, minmax(0, 1fr))` })
+		.children(bots.map((bot) => h.li.key(bot.id).class("min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected)))));
 
 const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, failure: string | null) =>
 	Dialog(h, {
@@ -211,7 +256,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 				dialog.portal(h.div)?.children(
 					dialog.backdrop(
 						h.div.class(
-							"fixed inset-0 isolate z-50 bg-black/40 transition-opacity duration-150 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0",
+							"fixed inset-0 isolate z-50 dialog-backdrop",
 						),
 					),
 					dialog
@@ -248,7 +293,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 export const Bar = Html
 	.component({
 		name: "Bar",
-		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail }),
+		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail, width: Width, pinned: Schema.Array(Schema.String) }),
 		model: Schema.Struct({
 			adding: Schema.Boolean,
 			name: Schema.String,
@@ -277,6 +322,13 @@ export const Bar = Html
 		update: {
 			ChangedTheme: ($, { theme }) => $.emit(BarEvents.ChangedTheme({ theme })),
 			ChangedLevel: ($, { level }) => $.emit(BarEvents.ChangedLevel({ level })),
+			ChangedWidth: ($, { width }) => $.emit(BarEvents.ChangedWidth({ width })),
+			PickedPinBot: ($, { botId }) => {
+				const pinned = $.props.pinned.includes(botId) ? $.props.pinned : [...$.props.pinned, botId];
+				return $.evolve({ menu: null }).emit(BarEvents.ChangedPinned({ pinned }));
+			},
+			PickedUnpinBot: ($, { botId }) =>
+				$.evolve({ menu: null }).emit(BarEvents.ChangedPinned({ pinned: $.props.pinned.filter((id) => id !== botId) })),
 			ClickedNewBot: ($) => $.evolve({ adding: true }),
 			UpdatedName: ($, { name }) => $.evolve({ name, failure: null }),
 			SubmittedName: ($) => {
@@ -327,8 +379,11 @@ export const Bar = Html
 		},
 		view: (h, model) => {
 			const loaded = AsyncResult.value(h.queries.bots);
-			const bots = newestFirst(Option.getOrElse(loaded, () => []));
+			const everyone = newestFirst(Option.getOrElse(loaded, () => []));
+			const pinnedBots = h.props.pinned.flatMap((id) => everyone.filter((bot) => bot.id === id));
+			const bots = everyone.filter((bot) => !h.props.pinned.includes(bot.id));
 			const empty = Option.exists(loaded, (list) => list.length === 0);
+			const selected = h.props.selected;
 			const loadFailure = Option.map(AsyncResult.error(h.queries.bots), (error) => error.message);
 			const draft = model.name.trim();
 
@@ -343,23 +398,27 @@ export const Bar = Html
 					h.div
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")
 						.children(
+							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu),
+							pinnedBots.length > 0 && bots.length > 0 && h.div.class("mx-1 border-t").attr("aria-hidden", "true"),
 							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure),
-							bots.map((bot) => botRow(h, bot, bot.id === h.props.selected, model.menu)),
+							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu)),
 							Option.match(loadFailure, {
 								onNone: () => null,
 								onSome: (message) => h.p.class("p-2 text-xs text-destructive wrap-anywhere").children(message),
 							}),
 						),
 					h.footer
-						.class("flex shrink-0 px-3 pt-2 pb-3")
+						.class("flex shrink-0 gap-1 px-3 pt-2 pb-3")
 						.children(
 							Settings(h, {
-								props: { theme: h.props.theme, level: h.props.level },
+								props: { theme: h.props.theme, level: h.props.level, width: h.props.width },
 								onEmit: {
 									ChangedTheme: ({ theme }) => BarMessage.ChangedTheme({ theme }),
 									ChangedLevel: ({ level }) => BarMessage.ChangedLevel({ level }),
+									ChangedWidth: ({ width }) => BarMessage.ChangedWidth({ width }),
 								},
 							}),
+							UsageDialog(h, { props: {} }),
 						),
 					model.removal !== null && removeDialog(h, model.removal, model.deleting, model.removalFailure),
 				);

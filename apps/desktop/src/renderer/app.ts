@@ -17,10 +17,15 @@ import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
 import { Info } from "./info.ts";
-import { Detail, Theme } from "@mimo/contracts/preferences";
+import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Viewer } from "./viewer.ts";
 
 const OVERLAY = "(width < 60rem)";
+const WIDTH_CLASSES: Record<Width, string> = {
+	comfortable: "",
+	wide: "[--column-width:72rem]",
+	full: "[--column-width:100%]",
+};
 const DARK = "(prefers-color-scheme: dark)";
 
 export const unavailable = (message: string): string => `Não foi possível abrir o Mimo: ${message}`;
@@ -31,6 +36,9 @@ const ShellModel = Schema.Struct({
 	theme: Schema.NullOr(Theme),
 	scheme: Theme,
 	level: Detail,
+	width: Width,
+	pinned: Schema.Array(Schema.String),
+	favorites: Schema.Array(Schema.String),
 	chosen: Schema.NullOr(Schema.String),
 	thread: Schema.NullOr(Thread),
 	docked: Schema.Boolean,
@@ -43,6 +51,9 @@ const ShellMessage = UiSchema.TaggedEnum({
 	SelectedBot: { botId: Bot.Id },
 	ChangedTheme: { theme: Theme },
 	ChangedLevel: { level: Detail },
+	ChangedWidth: { width: Width },
+	ChangedPinned: { pinned: Schema.Array(Schema.String) },
+	ChangedFavorites: { favorites: Schema.Array(Schema.String) },
 	ChangedScheme: { dark: Schema.Boolean },
 	ChangedOverlay: { overlay: Schema.Boolean },
 	OpenedPeer: { fromId: Bot.Id, from: Schema.String, peer: Schema.String },
@@ -58,6 +69,9 @@ const silent = Command.match({ onSuccess: () => Component.noop, onFailure: () =>
 const preferencesOf = (model: ShellModel): Preferences.Preferences => ({
 	...(model.theme === null ? {} : { "mimo:theme": model.theme }),
 	"mimo:detail": model.level,
+	"mimo:width": model.width,
+	"mimo:pinned": model.pinned,
+	"mimo:favorites": model.favorites,
 	...(model.chosen === null ? {} : { "mimo:bot": model.chosen }),
 	"mimo:info": model.docked ? "open" : "closed",
 });
@@ -139,6 +153,9 @@ const Shell = Html.component({
 		theme: $.props.preferences["mimo:theme"] ?? null,
 		scheme: $.props.dark ? "dark" : "light",
 		level: $.props.preferences["mimo:detail"] ?? "brief",
+		width: $.props.preferences["mimo:width"] ?? "comfortable",
+		pinned: $.props.preferences["mimo:pinned"] ?? [],
+		favorites: $.props.preferences["mimo:favorites"] ?? [],
 		chosen: $.props.preferences["mimo:bot"] ?? null,
 		thread: null,
 		docked: $.props.preferences["mimo:info"] === "open",
@@ -156,6 +173,18 @@ const Shell = Html.component({
 		},
 		ChangedLevel: ($, { level }) => {
 			const next = { ...$.model, level };
+			return $.set(next).run(save(next));
+		},
+		ChangedWidth: ($, { width }) => {
+			const next = { ...$.model, width };
+			return $.set(next).run(save(next));
+		},
+		ChangedPinned: ($, { pinned }) => {
+			const next = { ...$.model, pinned };
+			return $.set(next).run(save(next));
+		},
+		ChangedFavorites: ($, { favorites }) => {
+			const next = { ...$.model, favorites };
 			return $.set(next).run(save(next));
 		},
 		ChangedScheme: ($, { dark }) => $.evolve({ scheme: dark ? "dark" : "light" }),
@@ -195,14 +224,16 @@ const Shell = Html.component({
 		const bot = selectedBot(bots, model.chosen);
 		const thread = liveThread(model.thread, bots);
 		const open = model.overlay ? model.overlaid : model.docked;
-		return h.div.class("flex h-screen").children(
+		return h.div.class("flex h-screen", WIDTH_CLASSES[model.width]).children(
 			Bar(h, {
-				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level },
+				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned },
 				onEmit: {
 					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					ChangedTheme: ({ theme }) => ShellMessage.ChangedTheme({ theme }),
 					ChangedLevel: ({ level }) => ShellMessage.ChangedLevel({ level }),
+					ChangedWidth: ({ width }) => ShellMessage.ChangedWidth({ width }),
+					ChangedPinned: ({ pinned }) => ShellMessage.ChangedPinned({ pinned }),
 				},
 			}),
 			h.div.class("flex min-w-0 flex-1 flex-col").children(
@@ -213,8 +244,11 @@ const Shell = Html.component({
 				h.div.class("flex min-h-0 flex-1").children(
 					h.main.class("flex min-w-0 flex-1 flex-col").children(conversationView(h, { bots, bot, thread, level: model.level })),
 					bot !== null && thread === null && Info(h, {
-						props: { botId: bot.id, name: bot.name, open, overlay: model.overlay },
-						onEmit: { Closed: () => ShellMessage.ClosedInfo() },
+						props: { botId: bot.id, name: bot.name, open, overlay: model.overlay, favorites: model.favorites },
+						onEmit: {
+							Closed: () => ShellMessage.ClosedInfo(),
+							ChangedFavorites: ({ favorites }) => ShellMessage.ChangedFavorites({ favorites }),
+						},
 					}),
 				),
 			),
