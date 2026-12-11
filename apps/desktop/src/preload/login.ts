@@ -193,6 +193,16 @@ const fill = (login: Login) => {
 	return true;
 };
 
+ipcRenderer.on("login-ready", ({ ports }) => {
+	const [reply] = ports;
+	if (reply) {
+		const origin = location.origin;
+		const target = prepare(origin, "login");
+		reply.postMessage(trusted(origin) && target?.user && submit({ origin, intent: "login" }, target.form, target.fields) ? origin : null);
+		reply.close();
+	}
+});
+
 ipcRenderer.on("registration", ({ ports }) => {
 	const [reply] = ports;
 	if (reply) {

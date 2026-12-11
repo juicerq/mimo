@@ -125,6 +125,7 @@ export const SiteRpcs = RpcGroup.make(
 	Rpc.make("Sites.list", { payload: ProfileInput, success: Schema.Array(Browser.Site), error: Conversation.Refused }),
 	Rpc.make("Sites.visit", { payload: SiteInput, error: Conversation.Refused }),
 	Rpc.make("Sites.remove", { payload: SiteInput, error: Conversation.Refused }),
+	Rpc.make("Sites.signIn", { payload: { ...SiteInput, request: Schema.String, username: Schema.NonEmptyString, password: Schema.NonEmptyString, remember: Schema.Boolean }, error: Conversation.Refused }),
 	Rpc.make("Sites.save", { payload: { ...LockedSite, credential: Browser.Credential, intent: Browser.Intent, details: Schema.optionalKey(Browser.SignupData) }, error: Conversation.Refused }),
 	Rpc.make("Sites.reveal", { payload: LockedSite, success: Schema.NonEmptyString, error: Conversation.Refused }),
 	Rpc.make("Sites.fill", { payload: { ...LockedSite, authorize: Schema.Boolean }, error: Conversation.Refused }),

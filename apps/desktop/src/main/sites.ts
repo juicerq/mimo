@@ -78,6 +78,18 @@ export const handlers = SiteRpcs.toLayer(Effect.gen(function* () {
 			yield* browser.erase(id, origin).pipe(Effect.mapError(failed));
 			yield* sql`DELETE FROM browser_sites WHERE profileId = ${id} AND origin = ${origin}`.pipe(Effect.orDie);
 		}),
+		"Sites.signIn": Effect.fnUntraced(function* ({ botId, id, origin, request, username, password, remember }) {
+			yield* site(botId, id, origin);
+			const credential = { kind: "manual", username, password } as const;
+			const sealed = remember ? yield* Vault.seal(id, origin, null, credential) : null;
+			const pending = yield* browser.requested(botId, id, origin, request).pipe(Effect.mapError(failed));
+			yield* pending.view.enter(origin, credential, "login").pipe(Effect.mapError(failed));
+			if (sealed !== null) {
+				yield* sql`INSERT INTO browser_sites (profileId, origin, sealed) VALUES (${id}, ${origin}, ${sealed})
+					ON CONFLICT(profileId, origin) DO UPDATE SET sealed = excluded.sealed WHERE sealed IS NULL`.pipe(Effect.orDie);
+			}
+			yield* pending.finish;
+		}),
 		"Sites.save": Effect.fnUntraced(function* ({ botId, id, origin, credential, key, intent, details }) {
 			yield* site(botId, id, origin);
 			if (credential.kind === "generated" && intent !== "signup") {

@@ -215,7 +215,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 
 	const attempts = new Set<string>();
 
-	const exchange = (current: WebContents, channel: "fill-login" | "registration", payload: object) =>
+	const exchange = (current: WebContents, channel: "fill-login" | "registration" | "login-ready", payload: object) =>
 		Effect.callback<unknown, Browser.Failed>((resume) => {
 			const { port1, port2 } = new MessageChannelMain();
 			port1.once("message", ({ data }) => {
@@ -259,6 +259,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 
 	const opened: Browser.View = {
 		locations,
+		loginReady: (origin) => exchange(contents(), "login-ready", {}).pipe(Effect.map((result) => result === origin), Effect.orElseSucceed(() => false)),
 		registration,
 		enter,
 		login: Effect.fnUntraced(function* (origin: string, sealed: string) {

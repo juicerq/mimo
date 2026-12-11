@@ -35,11 +35,14 @@ export type SignupData = typeof SignupData.Type;
 export const Registration = Schema.Struct({ origin: Schema.String, fields: Schema.Array(SignupField) });
 export type Registration = typeof Registration.Type;
 
+export const LoginRequest = Schema.Struct({ request: Schema.String, id: ProfileId, origin: Schema.String, profile: Schema.String });
+export type LoginRequest = typeof LoginRequest.Type;
+
 export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("location"), origin: Schema.String, id: ProfileId, personal: Schema.Boolean }),
 	Schema.Struct({ type: Schema.Literal("page"), url: Schema.String, title: Schema.String, photo: Schema.NullOr(Schema.String), profile: Schema.NullOr(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("showing"), open: Schema.Boolean, editing: Schema.Boolean, registration: Schema.NullOr(Registration) }),
-	Schema.Struct({ type: Schema.Literal("asking"), reason: Schema.NullOr(Schema.String) }),
+	Schema.Struct({ type: Schema.Literal("asking"), login: Schema.NullOr(LoginRequest), reason: Schema.NullOr(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("closed") }),
 ]);
 export type Event = typeof Event.Type;

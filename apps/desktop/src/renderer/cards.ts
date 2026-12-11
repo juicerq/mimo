@@ -1,4 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
+import * as Browser from "@mimo/contracts/browser";
 import * as Conversation from "@mimo/contracts/conversation";
 import * as ToolResults from "@mimo/contracts/tools";
 import * as Effect from "effect/Effect";
@@ -15,7 +16,7 @@ import * as Browsing from "./browsing.ts";
 import * as Feed from "./feed.ts";
 import { Logins, type Runs } from "./logins.ts";
 import * as Tools from "./tools.ts";
-import { buttonClass, cx, Icon } from "./ui.ts";
+import { buttonClass, cx, FIELD, Icon } from "./ui.ts";
 
 const BUBBLES = {
 	you: "ml-auto rounded-br-sm bg-foreground/11 whitespace-pre-wrap dark:bg-foreground/20",
@@ -443,6 +444,63 @@ export const Connect = Html.component({
 	},
 }).pipe(Component.provide(Logins.layer));
 
+const SignInMessage = UiSchema.TaggedEnum({
+	Typed: { field: Schema.Literals(["username", "password"]), value: Schema.String },
+	Toggled: {}, Submit: {}, Sent: {}, Failed: { reason: Schema.String }, Open: {}, Cancel: {},
+});
+
+const SignIn = Html.component({
+	name: "SignInSite",
+	props: Schema.Struct({ botId: Bot.Id, login: Browser.LoginRequest }),
+	model: Schema.Struct({ username: Schema.String, password: Schema.String, remember: Schema.Boolean, submitting: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
+	message: SignInMessage,
+}).make({
+	init: () => ({ username: "", password: "", remember: true, submitting: false, error: null }),
+	update: {
+		Typed: ($, { field, value }) => $.evolve({ [field]: value, error: null }),
+		Toggled: ($) => $.evolve({ remember: !$.model.remember, error: null }),
+		Submit: ($) => {
+			const { username, password, remember } = $.model;
+			const { botId, login: { request, origin, id } } = $.props;
+			if (!username.trim() || !password || $.model.submitting) {
+				return $.model;
+			}
+			return $.evolve({ submitting: true }).run(Api.SignInSite.make({ botId, request, id, origin, username: username.trim(), password, remember }).pipe(Command.match({
+				onSuccess: () => SignInMessage.Sent(),
+				onFailure: (error) => SignInMessage.Failed({ reason: error.message }),
+			})));
+		},
+		Sent: ($) => $.evolve({ password: "", username: "" }),
+		Failed: ($, { reason }) => $.evolve({ submitting: false, error: reason }),
+		Open: ($) => $.run(Api.Present.make({ botId: $.props.botId, open: true }).pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))),
+		Cancel: ($) => $.run(Api.AnswerBrowser.make({ botId: $.props.botId, helped: false }).pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))),
+	},
+	view: (h, model) => {
+		const busy = model.submitting || h.isRunning(Api.AnswerBrowser) || h.isRunning(Api.Present);
+		const input = (field: "username" | "password", label: string) => h.label.class("block space-y-1").children(
+			h.span.class("text-xs font-medium").children(label),
+			h.input.class(FIELD).attrs({ type: field === "password" ? "password" : "text", autocomplete: "off", spellcheck: "false", "aria-label": label })
+				.disabled(busy).value(model[field]).on("input", ({ value }) => SignInMessage.Typed({ field, value })),
+		);
+		return h.form.class("mt-3 space-y-2").on("submit", SignInMessage.Submit()).children(
+			h.p.class("text-xs font-medium").children(h.props.login.origin, " · ", h.props.login.profile),
+			input("username", "E-mail, telefone ou usuário"),
+			input("password", "Senha"),
+			h.label.class("flex cursor-pointer items-center gap-2 text-xs").children(
+				h.input.attr("type", "checkbox").disabled(busy).checked(model.remember).on("change", SignInMessage.Toggled()),
+				"Lembrar acesso para as próximas vezes",
+			),
+			model.remember && h.p.class("text-xs text-muted-foreground").children("Os bots com acesso a este perfil poderão entrar automaticamente."),
+			model.error && h.p.class("text-xs text-destructive").children(model.error),
+			h.div.class("flex flex-wrap items-center justify-end gap-1").children(
+				h.button.attr("type", "button").class(buttonClass("link", "sm", "mr-auto")).disabled(busy).on("click", SignInMessage.Open()).children("Abrir o navegador"),
+				h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(busy).on("click", SignInMessage.Cancel()).children("Cancelar"),
+				h.button.attr("type", "submit").class(buttonClass("default", "sm")).disabled(busy || !model.username.trim() || !model.password).children("Entrar"),
+			),
+		);
+	},
+});
+
 const HandoffMessage = UiSchema.TaggedEnum({ ClickedOpen: {}, ClickedCancel: {} });
 
 export const Handoff = Html.component({
@@ -461,27 +519,31 @@ export const Handoff = Html.component({
 	},
 	view: (h) => {
 		const { result, reason, botId } = h.props;
-		const active = result === null ? Option.getOrNull(Browsing.find(h.queries.browsing, botId)) : null;
-		if (result === null && !active?.asking) {
-			return h.div.class("contents");
-		}
-		const profile = active?.profile ?? null;
-		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
-			h.p.children(active?.asking ?? reason),
-			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
-		);
+		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" });
 		if (result !== null) {
 			const helped = handoffVerdict(result);
 			return card.children(
+				h.p.children(reason),
 				result.failed && h.p.class("mt-2 text-xs text-destructive").children(Tools.truncate(result.text)),
 				helped !== null && Actions(h).children(Outcome(h, helped, "Você fez", "Você cancelou")),
 			);
 		}
-		const showing = active?.showing === true;
+		const active = Option.getOrNull(Browsing.find(h.queries.browsing, botId));
+		if (!active?.asking) {
+			return h.div.class("contents");
+		}
+		if (active.login && !active.showing) {
+			return Bubble(h, "bot").attrs({ role: "group", "aria-label": "Entrar no site" }).children(
+				h.p.children(active.asking),
+				SignIn(h, { key: active.login.request, props: { botId, login: active.login } }),
+			);
+		}
 		return card.children(
+			h.p.children(active.asking),
+			active.profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${active.profile}`),
 			Actions(h).children(
 				h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(h.isRunning(Api.AnswerBrowser)).on("click", HandoffMessage.ClickedCancel()).children("Cancelar"),
-				h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(h.isRunning(Api.Present) || showing).on("click", HandoffMessage.ClickedOpen()).children("Abrir o navegador"),
+				h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(h.isRunning(Api.Present) || active.showing).on("click", HandoffMessage.ClickedOpen()).children("Abrir o navegador"),
 			),
 		);
 	},
