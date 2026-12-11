@@ -677,7 +677,8 @@ interface Viewing {
 	readonly since: Unseen | null;
 }
 
-const quiet = (row: Feed.Row | undefined): boolean => row !== undefined && botBubble(row);
+const quiet = (row: Feed.Row | undefined): boolean =>
+	(row?.kind === "reply" && row.at === null) || (row?.kind === "tool" && row.result === null && !verbose(row));
 
 const briefActivity = (rows: readonly Feed.Row[], preparing: string | null): string | null => {
 	const last = rows.at(-1);
@@ -691,7 +692,7 @@ const briefActivity = (rows: readonly Feed.Row[], preparing: string | null): str
 		return Tools.doing(last.name);
 	}
 	const visible = rows.findLast((row) => !verbose(row));
-	if (quiet(visible) && !(visible?.kind === "reply" && visible.reminderAt !== null)) {
+	if (quiet(visible)) {
 		return null;
 	}
 	return "Pensando";
