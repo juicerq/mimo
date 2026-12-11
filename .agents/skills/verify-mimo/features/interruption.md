@@ -9,6 +9,7 @@ Enviar outra mensagem interrompe o trabalho atual e começa um novo Turno. A pes
 - `replace-repeated` aceita várias mudanças de pedido sem sobrepor execuções.
 - `replace-peer` impede uma resposta atrasada de outro Bot de retomar o pedido anterior.
 - `replace-reopen` preserva as mensagens e a interrupção depois de reabrir.
+- `resume-reopen` continua, ao reabrir, o Turno que o app fechou ou que caiu no meio.
 
 ## How to get to it (user POV)
 
@@ -28,6 +29,9 @@ Preconditions:
 - **Confirmação.** Peça envio para example@example.com, sem aprovar. Quando o card abrir, envie `Não envie. Responda MIMO-CANCELADO.`. O card fica recusado, a resposta chega e nenhum envio é executado.
 - **Outro Bot.** Crie Buko, peça uma consulta com espera e faça Buko executar sleep 45. Envie outro pedido a quem perguntou. Os dois Turnos são interrompidos, a nova resposta chega e a antiga não reaparece.
 - **Reabrir.** Capture, pare a instância e rode `launch --data` com a mesma Casa. As mensagens aparecem uma vez, sem Fila e sem reiniciar o trabalho interrompido.
+- **Retomada ao fechar.** Peça `python3 -c "import time; time.sleep(45); print(\"MIMO-SONO\")"` em primeiro plano e a resposta MIMO-RETOMADA-OK. Quando a chamada aparecer em `messages`, clique `$CONTROL browser click '[aria-label="Fechar o app"]'` e espere o processo sair. `turns` mostra o Turno `interrupted` com `interruptedBy` igual a `shutdown`. Rode `launch --data` com a mesma Casa: `deliveries` ganha `resume:<turno>`, a conversa mostra `Retomou o trabalho depois que o mimo abriu de novo` e `speeches` recebe MIMO-RETOMADA-OK.
+- **Retomada depois de uma queda.** Repita com `kill -9` só no processo principal do Electron (o que tem `--remote-debugging-port` na linha de comando, achado com `pgrep -g` no pid do `pid.txt`). O Turno fica `running`; no `launch --data` ele vira `interrupted` com `shutdown` e volta do mesmo jeito.
+- **Sem Retomada.** Reabrir sem trabalho em aberto não cria Turno, e um Turno parado com `Parar` fica `interrupted` com `user` e não volta.
 
 ## Gotchas
 
@@ -35,3 +39,5 @@ Preconditions:
 - Espere a ação demorada começar antes de interromper; só o estado trabalhando não prova que a tool iniciou.
 - Uma ação já concluída não é desfeita pela interrupção.
 - Nunca aprove envio de e-mail nesta verificação.
+- O `$CONTROL stop` manda o sinal ao grupo inteiro, então o `claude` morre junto com o app e o Turno pode terminar antes de ser cortado. Para provar a Retomada, feche pelo botão ou mate só o processo principal.
+- O Claude recusa `sleep 45` em primeiro plano e roda em segundo plano; o `python3 -c` com `time.sleep` segura o Turno.

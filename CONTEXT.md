@@ -30,9 +30,19 @@ _Evitar_: Sumário, compactação manual
 _Dono_: o pedido ao provedor, `apps/agent/src/passage.ts` (`SUMMARY_PROMPT`) e `apps/agent/src/conversations.ts` (`compact`); a marca, `apps/agent/src/transcript.ts`; na tela, `apps/desktop/src/renderer/transcript.ts`
 
 **Turno**:
-O trabalho iniciado por uma mensagem da pessoa, uma pergunta de outro Bot, uma resposta que chega depois ou um disparo de Rotina. Uma nova mensagem da pessoa interrompe o Turno atual em silêncio e começa outro, sem fila; Falas e ações já concluídas permanecem no Registro. Confirmar de novo o mesmo envio não cria outro Turno nem interrompe o atual. “Você parou” aparece apenas ao usar o botão Parar. Uma Aprovação pendente é recusada ao interromper, e o Turno no provedor é interrompido junto. Fechar o app encerra o trabalho em aberto, sem refazê-lo ao reabrir.
+O trabalho iniciado por uma mensagem da pessoa, uma pergunta de outro Bot, uma resposta que chega depois ou um disparo de Rotina. Uma nova mensagem da pessoa interrompe o Turno atual em silêncio e começa outro, sem fila; Falas e ações já concluídas permanecem no Registro. Confirmar de novo o mesmo envio não cria outro Turno nem interrompe o atual. “Você parou” aparece apenas ao usar o botão Parar. Uma Aprovação pendente é recusada ao interromper, e o Turno no provedor é interrompido junto. Fechar o app, reiniciar para atualizar ou uma queda interrompem o trabalho em aberto, e o Bot o continua na Retomada quando o mimo abre de novo.
 _Evitar_: Rodada, requisição, tarefa em fila
 _Dono_: `apps/agent/src/conversations.ts` (`send`, `cancel`, `submit`, `interrupt`, `run`); estado e entrega aceita, `apps/agent/src/records.ts` (`start`, `finish`, `recover`, `cancel`)
+
+**Retomada**:
+O Turno que o mimo começa sozinho, ao abrir, para cada Bot cujo último Turno ficou pela metade porque o app fechou, reiniciou para atualizar ou caiu. A entrega tem a marca `[retomada]` e pede ao Bot que continue de onde parou a partir do Registro: as ações sem resultado já têm o Selo, e as perguntas a outros Bots que esperavam resposta se perderam. A tela mostra a linha "Retomou o trabalho depois que o mimo abriu de novo". Um Turno parado pela pessoa ou trocado por outra mensagem não volta, nem um Turno de Conversa entre bots, que quem perguntou refaz se ainda precisar. Cada Turno cortado volta uma vez só, pelo identificador `resume:<turno>`; os Turnos presos de antes da Retomada foram encerrados por uma migração e não voltam.
+_Evitar_: Replay, recuperar, refazer
+_Dono_: quem volta, `apps/agent/src/records.ts` (`unfinished`, `recover`, o motivo `shutdown`); o disparo ao abrir, `apps/agent/src/conversations.ts` (`resume`); a marca e o pedido ao Bot, `apps/agent/src/transcript.ts`; na tela, `apps/desktop/src/renderer/transcript.ts`
+
+**Atualização**:
+O mimo instalado é um clone da `main` compilado no lugar (`bun link` dá o comando `mimo`). Com o app aberto, ele procura commits novos na `main` a cada hora, começando 30 segundos depois de abrir, e só quando o clone está na `main`, sem mudanças locais e atrás da `origin`. Quando acha, clona a `main` nova em `<instalação>.next`, roda `bun install` e `bun run build` lá e, só se compilou, mostra o ícone de reiniciar no rodapé da Barra de bots, que entra escrito "Reiniciar" e se recolhe. O clique fecha o app como o fechar comum, troca as pastas (a anterior fica em `<instalação>.prev`) e abre a versão nova com os mesmos argumentos; os Turnos cortados voltam pela Retomada. No `bun run dev` não há Atualização.
+_Evitar_: Auto-update, upgrade, deploy
+_Dono_: `apps/desktop/src/main/updates.ts`; o formato, `packages/contracts/src/update.ts`; na tela, `apps/desktop/src/renderer/update.ts`
 
 **Provedor**:
 Quem executa o modelo de um Bot: o Claude (Anthropic) ou o Codex (OpenAI, pela assinatura do ChatGPT). O mimo não guarda chave de modelo: usa a Conta que a pessoa tem logada. O catálogo de modelos de cada Conta é lido ao vivo do Provedor, e a ordem das mensagens, o prompt e as tools são do mimo.
