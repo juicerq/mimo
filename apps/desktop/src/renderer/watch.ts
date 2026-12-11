@@ -1,5 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
-import type * as Conversation from "@mimo/contracts/conversation";
+import * as Conversation from "@mimo/contracts/conversation";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -47,6 +47,20 @@ export class Watch extends Query.StreamService<Watch>()("mimo/Watch", {
 						return [next, [next]] as const;
 					},
 				),
+			);
+	}));
+}
+
+export class Preparing extends Query.StreamService<Preparing>()("mimo/Preparing", {
+	args: { botId: Bot.Id, askedBy: Schema.NullOr(Bot.Id) },
+	success: Conversation.Preparing,
+}) {
+	static readonly layer = this.toLayer(Effect.gen(function* () {
+		const client = yield* Client;
+		return (args) =>
+			UiRpc.wrapStream(client["Conversation.preparing"](chatOf(args))).pipe(
+				Stream.retry(Schedule.spaced("1 second")),
+				Stream.orDie,
 			);
 	}));
 }

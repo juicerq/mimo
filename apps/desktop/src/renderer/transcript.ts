@@ -2,6 +2,7 @@ import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -23,7 +24,7 @@ import { lasted, Progress } from "./status.ts";
 import * as Tools from "./tools.ts";
 import { cx, Icon } from "./ui.ts";
 import { Frame, Mode } from "./visual.ts";
-import { Watch } from "./watch.ts";
+import { Preparing, Watch } from "./watch.ts";
 import type { IconName } from "@wonder-design/icons";
 
 const CONNECT_GMAIL = "connect_gmail";
@@ -523,9 +524,16 @@ const lastRowOf = (entry: Entry | undefined): Feed.Row | undefined => {
 	return entry.tools.at(-1)?.row;
 };
 
-const doingText = (row: Kind<"tool">): string => {
-	if (row.result !== null) {
+const thinkingText = (preparing: string | null): string => {
+	if (preparing === null) {
 		return "Pensando";
+	}
+	return Tools.doing(preparing);
+};
+
+const doingText = (row: Kind<"tool">, preparing: string | null): string => {
+	if (row.result !== null) {
+		return thinkingText(preparing);
 	}
 	const gist = Tools.oneLine(Tools.gist(row.name, row.input));
 	if (gist === "") {
@@ -534,7 +542,7 @@ const doingText = (row: Kind<"tool">): string => {
 	return `${Tools.doing(row.name)} · ${gist}`;
 };
 
-const workView = (h: Tags, tools: readonly { readonly row: Kind<"tool">; readonly index: number }[], live: { readonly running: boolean; readonly since: number | null }) => {
+const workView = (h: Tags, tools: readonly { readonly row: Kind<"tool">; readonly index: number }[], live: { readonly running: boolean; readonly since: number | null; readonly preparing: string | null }) => {
 	const first = tools[0]?.row;
 	const last = tools.at(-1)?.row;
 	if (first === undefined || last === undefined) {
@@ -542,7 +550,7 @@ const workView = (h: Tags, tools: readonly { readonly row: Kind<"tool">; readonl
 	}
 	const key = `work:${first.id}`;
 	if (live.running) {
-		return Progress(h, { key, props: { text: doingText(last), since: live.since ?? first.at } });
+		return Progress(h, { key, props: { text: doingText(last, live.preparing), since: live.since ?? first.at } });
 	}
 	const end = Math.max(...tools.map(({ row }) => row.settledAt ?? row.at));
 	return h.details
@@ -616,7 +624,7 @@ interface Viewing {
 
 const quiet = (row: Feed.Row | undefined): boolean => row !== undefined && botBubble(row);
 
-const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, viewing: Viewing) => {
+const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, viewing: Viewing, preparing: string | null) => {
 	const busy = feed.turn !== "idle";
 	const scope: Scope = { level: viewing.level, name: viewing.name, botId: viewing.botId, busy, found: viewing.found, beside: viewing.beside, rows };
 	const visible = rows
@@ -628,7 +636,7 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, view
 	const working = feed.turn === "thinking" || feed.turn === "working";
 	const entryView = (h: Tags, entry: Entry, position: number) => {
 		if (entry.kind === "work") {
-			return workView(h, entry.tools, { running: working && position === entries.length - 1, since: feed.startedAt });
+			return workView(h, entry.tools, { running: working && position === entries.length - 1, since: feed.startedAt, preparing });
 		}
 		return rowView(h, entry.row, entry.index, scope, placeOf(entry.row, lastRowOf(entries[position - 1])));
 	};
@@ -656,7 +664,10 @@ export const Transcript = Html.component({
 	message: TranscriptMessage,
 	events: TranscriptEvents,
 	slots: ["dock"],
-	queries: { feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedFeed() } },
+	queries: {
+		feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedFeed() },
+		preparing: { query: Preparing, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }) },
+	},
 }).make({
 	init: () => ({ from: null }),
 	update: {
@@ -691,7 +702,8 @@ export const Transcript = Html.component({
 		const rows = Feed.withFailures(feed.rows, h.props.failures);
 		const empty = rows.length === 0 && feed.turn === "idle";
 		const start = startOf(rows, model.from, h.props.found);
-		const { entries, cut, entryView, thinking } = arrange(feed, rows, start, h.props);
+		const preparing = AsyncResult.getOrElse(h.queries.preparing, () => null)?.toolName ?? null;
+		const { entries, cut, entryView, thinking } = arrange(feed, rows, start, h.props, preparing);
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name),
 			feed.ready &&
@@ -702,9 +714,9 @@ export const Transcript = Html.component({
 					entries.slice(0, cut).map((entry, position) => entryView(h, entry, position)),
 					cut < entries.length && h.div.key("since").class(SINCE).children("Desde que você saiu"),
 					entries.slice(cut).map((entry, offset) => entryView(h, entry, cut + offset)),
-					thinking && Progress(h, { key: `thinking:${feed.startedAt ?? 0}`, props: { text: "Pensando", since: feed.startedAt ?? 0 } }),
+					thinking && Progress(h, { key: `thinking:${feed.startedAt ?? 0}`, props: { text: thinkingText(preparing), since: feed.startedAt ?? 0 } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),
 		);
 	},
-}).pipe(Component.provide(Watch.layer));
+}).pipe(Component.provide(Layer.mergeAll(Watch.layer, Preparing.layer)));

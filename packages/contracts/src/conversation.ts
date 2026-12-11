@@ -85,6 +85,9 @@ export const Batch = Schema.Struct({
 });
 export type Batch = typeof Batch.Type;
 
+export const Preparing = Schema.NullOr(Schema.Struct({ toolName: Schema.String }));
+export type Preparing = typeof Preparing.Type;
+
 const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "mov"]);
 
 const extensionOf = (name: string): string => name.split(".").at(-1) ?? "";
