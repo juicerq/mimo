@@ -471,11 +471,7 @@ export const Handoff = Html.component({
 		}
 		const profile = active?.profile ?? null;
 		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
-			h.p.children("Preciso que você faça uma coisa no navegador."),
-			h.div.class(cx(QUOTE, "flex items-start gap-2.5")).children(
-				Icon(h, "globe", "mt-0.5 size-5 shrink-0 text-muted-foreground"),
-				h.span.class("min-w-0 text-sm").children(active?.asking ?? reason),
-			),
+			h.p.children(active?.asking ?? reason),
 			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
 		);
 		if (result !== null) {

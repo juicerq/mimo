@@ -64,8 +64,8 @@ export type Action =
 	| { readonly action: "create_profile"; readonly profile: string }
 	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
-	| { readonly action: "login" }
-	| { readonly action: "signup" }
+	| { readonly action: "login"; readonly reason: string }
+	| { readonly action: "signup"; readonly reason: string }
 	| { readonly action: "click"; readonly ref: string }
 	| { readonly action: "fill"; readonly ref: string; readonly text: string }
 	| { readonly action: "press"; readonly key: Key }
@@ -297,20 +297,20 @@ const make = Effect.gen(function* () {
 		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
 	});
 
-	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id) {
+	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id, reason: string) {
 		const current = yield* started(botId);
 		const page = current.past.find((event) => event.type === "page");
 		const origin = page && BrowserContract.originOf(page.url);
 		if (!origin?.startsWith("https://")) {
-			return yield* handoff(botId, "Confira o endereço antes de entrar.");
+			return yield* handoff(botId, `Confira o endereço antes de entrar. ${reason}`);
 		}
 		const saved = yield* profiles.login(current.profile.id, origin);
 		if (Option.isNone(saved)) {
-			return yield* handoff(botId, "Entre no site ou salve o login para as próximas vezes.");
+			return yield* handoff(botId, reason);
 		}
 		const sent = yield* current.view.login(origin, saved.value).pipe(Effect.isSuccess);
 		if (!sent) {
-			return yield* handoff(botId, "Confira o formulário e conclua a entrada.");
+			return yield* handoff(botId, reason);
 		}
 		yield* change(botId, (state) => ({ ...state, last: "" }));
 		return { helped: true as const, ...yield* look(botId) };
@@ -346,17 +346,17 @@ const make = Effect.gen(function* () {
 				return yield* look(botId);
 			}
 			case "login":
-				return yield* login(botId);
+				return yield* login(botId, action.reason);
 			case "signup": {
 				const current = yield* started(botId);
 				const registration = yield* current.view.registration;
 				if (!registration) {
-					return yield* handoff(botId, "Confira o cadastro e os campos que o site pede.");
+					return yield* handoff(botId, action.reason);
 				}
 				if (Option.isSome(yield* profiles.login(current.profile.id, registration.origin))) {
 					return yield* new Failed({ reason: "Já existe um login neste perfil. Use outro perfil para uma nova conta." });
 				}
-				return yield* handoff(botId, "Escolha os dados da nova conta e confirme o cadastro.", true);
+				return yield* handoff(botId, action.reason, true);
 			}
 			case "handoff":
 				return yield* handoff(botId, action.reason);

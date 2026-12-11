@@ -186,7 +186,7 @@ const Browse = make("browse", "Use list_profiles para consultar seus perfis e cr
 	text: Schema.optionalKey(described(Schema.String.check(Schema.isMaxLength(20_000)), "Para fill: o texto que entra no campo, no lugar do que estiver lá.")),
 	key: Schema.optionalKey(described(Browser.Key, "Para press: a tecla.")),
 	direction: Schema.optionalKey(described(Browser.Direction, "Para scroll: o lado.")),
-	reason: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Para handoff: o que você precisa que a pessoa faça, em uma frase.")),
+	reason: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Obrigatório em login, signup e handoff: escreva para a pessoa qual site abrir, o que fazer nele e por que isso é necessário na tarefa atual. Não inclua segredos.")),
 });
 
 const ListBots = makeEmpty("list_bots", "Lista os outros bots da pessoa, com o propósito de cada um.");
@@ -427,9 +427,8 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 						return { action: "scroll", direction: yield* need(input.direction, "direction") };
 					case "login":
 					case "signup":
-						return { action: input.action };
 					case "handoff":
-						return { action: "handoff", reason: yield* need(input.reason, "reason") };
+						return { action: input.action, reason: yield* need(input.reason, "reason") };
 					case "close":
 						return { action: "close" };
 					case "look":
