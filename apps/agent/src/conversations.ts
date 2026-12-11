@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Approvals from "./approvals.ts";
+import * as Archive from "./archive.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Facts from "./facts.ts";
@@ -120,6 +121,7 @@ const broken = (error: Records.Failed) => new Conversation.Broken({ reason: erro
 
 const make = Effect.gen(function* () {
 	const records = yield* Records.Service;
+	const archive = yield* Archive.Service;
 	const digest = yield* Digest.Digest;
 	const bots = yield* Bots.Service;
 	const providers = yield* Providers.Service;
@@ -155,11 +157,10 @@ const make = Effect.gen(function* () {
 		}
 	});
 
-	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot, memories: readonly Bot.Memory[]) {
+	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot) {
 		return Prompt.instructions({
 			bot,
 			rules: yield* rules.read,
-			memory: Memory.recalled(memories),
 			home: home.user(),
 			profiles: (yield* profiles.list(bot.id)).map((profile) => profile.name),
 		});
@@ -176,21 +177,24 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		const earlier = Transcript.ordered(window.rows.filter((row) => row.seq < keepFrom.value));
+		const merging = yield* archive.merging(chat.key).pipe(Effect.catchTag("Records.Failed", (error) =>
+			Effect.logWarning("archive.merge_failed").pipe(Effect.annotateLogs({ cause: error.cause }), Effect.as([])),
+		));
 		const text = yield* providers.place(model.account).pipe(
 			Effect.flatMap((place) => providers.get(model.provider).complete({
 				place,
 				model,
-				instructions: Passage.SUMMARY_PROMPT,
-				prompt: Passage.render(window.summary, earlier),
+				...Passage.summaryRequest(merging, window.summary, earlier),
 			})),
 			Effect.filterOrFail((summary) => summary.length > 0, () => "o modelo não devolveu um resumo"),
 			Effect.mapError((error) => typeof error === "string" ? error : error.message),
 		);
-		const summary = `Resumo da conversa anterior, compactada para caber no contexto:\n\n${text}`;
+		const compacted = Passage.summarized(text, merging.length);
+		const summary = `Resumo da conversa anterior, compactada para caber no contexto:\n\n${compacted.summary}`;
 		if (Passage.tokens(summary) >= earlier.reduce((total, item) => total + Transcript.estimateTokens(item), 0)) {
 			return yield* Effect.fail("o resumo ficou maior que a conversa que ele substitui");
 		}
-		yield* records.compact(chat.key, summary, keepFrom.value);
+		yield* records.compact(chat.key, summary, keepFrom.value, compacted.titles);
 		yield* Ref.set(chat.usage, 0);
 		yield* Option.match(Passage.crowded(model.contextWindow, instructions), {
 			onNone: () => Effect.void,
@@ -374,7 +378,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (running) => Fiber.await(running.fiber).pipe(Effect.asVoid) })),
 	);
 
-	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, instructionsHash: string, outcome: Outcome) {
+	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, hashes: Pick<Records.Session, "instructionsHash" | "memoryHash">, outcome: Outcome) {
 		if (Exit.isFailure(outcome.exit)) {
 			const failure = Exit.findErrorOption(outcome.exit);
 			if (Option.isNone(failure)) {
@@ -395,7 +399,7 @@ const make = Effect.gen(function* () {
 			);
 		}
 		if (Option.isSome(outcome.session)) {
-			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, instructionsHash, sessionId: outcome.session.value });
+			yield* records.keepSession(chat.key, { provider: model.provider, account: model.account, modelId: model.id, ...hashes, sessionId: outcome.session.value });
 		}
 		return Option.none<string>();
 	});
@@ -420,6 +424,15 @@ const make = Effect.gen(function* () {
 		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 	});
 
+	const experiencesFor = Effect.fnUntraced(function* (key: string, entry: Transcript.Entry, window: Records.Window, fresh: boolean) {
+		if (Option.isNone(window.summary) || entry.kind !== "user") {
+			return "";
+		}
+		return yield* archive.recall(key, entry.text, fresh).pipe(Effect.catchTag("Records.Failed", (error) =>
+			Effect.logWarning("archive.recall_failed").pipe(Effect.annotateLogs({ cause: error.cause }), Effect.as("")),
+		));
+	});
+
 	const runModel = Effect.fn("Conversations.runModel")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
 		const found = yield* bots.read(chat.chat.botId);
 		if (Option.isNone(found)) {
@@ -436,8 +449,7 @@ const make = Effect.gen(function* () {
 			return Option.some(located.failure.reason);
 		}
 		const place = located.success;
-		const memories = yield* memory.list(bot.id);
-		const instructions = yield* instructionsFor(bot, memories);
+		const instructions = yield* instructionsFor(bot);
 		const currentWindow = yield* records.window(chat.key);
 		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;
 		const active = yield* records.active(chat.key);
@@ -452,6 +464,7 @@ const make = Effect.gen(function* () {
 			const host = yield* origin(chat);
 			return yield* host.approvals.ask({ id: yield* random.uuidV4(), bot: bot.name, toolName, input });
 		});
+		const memories = yield* memory.turn(bot.id, Transcript.entryText(entry), entry.kind === "user" || entry.kind === "routine");
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
 			startedAt: active.value.startedAt,
@@ -480,13 +493,17 @@ const make = Effect.gen(function* () {
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const text = yield* requestText(bot.id, entry, videos);
-		const start = (session: Option.Option<Records.Session>) => {
+		const requestBody = yield* requestText(bot.id, entry, videos);
+		const memoryHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(memories.context));
+		const start = Effect.fnUntraced(function* (session: Option.Option<Records.Session>) {
+			const experiences = yield* experiencesFor(chat.key, entry, window, Option.isNone(session));
+			const recalled = Option.exists(session, (current) => current.memoryHash === memoryHash) ? "" : memories.context;
+			const text = [experiences, recalled, "Pedido atual", requestBody].filter(Boolean).join("\n\n");
 			const context = Option.match(session, {
 				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
 				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), "missed"),
 			});
-			return providers.get(bot.model.provider).turn({
+			const stream = providers.get(bot.model.provider).turn({
 				place,
 				model: bot.model,
 				instructions,
@@ -496,14 +513,15 @@ const make = Effect.gen(function* () {
 				tools,
 				cwd: home.user(),
 			});
-		};
-		let outcome = yield* conversation(start(resumable), chat, turnId, bot.model, turn.original);
+			return yield* conversation(stream, chat, turnId, bot.model, turn.original);
+		});
+		let outcome = yield* start(resumable);
 		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
 		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
-			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model, turn.original);
+			outcome = yield* start(Option.none());
 		}
-		return yield* settle(chat, turnId, bot.model, instructionsHash, outcome);
+		return yield* settle(chat, turnId, bot.model, { instructionsHash, memoryHash }, outcome);
 	}, Effect.scoped);
 
 	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {

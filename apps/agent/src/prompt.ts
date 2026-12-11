@@ -11,7 +11,6 @@ import routines from "./instructions/routines.md" with { type: "text" };
 export interface Parts {
 	readonly bot: Bot.Bot;
 	readonly rules: Option.Option<string>;
-	readonly memory: string;
 	readonly home: string;
 	readonly profiles: readonly string[];
 }
@@ -39,7 +38,7 @@ export function instructions(parts: Parts): string {
 	return [
 		base,
 		parts.bot.model.provider === "codex"
-			? "Para responder em texto, escreva diretamente a resposta final, inclusive quando outro bot perguntar. A pessoa já vê essa resposta enquanto você escreve. Se já tem a informação, responda de imediato sem chamar ferramentas. Reserve send_message para notícias, alertas e anexos. Se uma ferramenta já entregou a resposta final, não a repita."
+			? "Para responder em texto, escreva diretamente a resposta final, inclusive quando outro bot perguntar. A pessoa já vê essa resposta enquanto você escreve. Se já tem a informação e nada a guardar, responda de imediato sem chamar ferramentas. Reserve send_message para notícias, alertas e anexos. Se uma ferramenta já entregou a resposta final, não a repita."
 			: "A pessoa só vê o que você manda com send_message. Encerre com send_message e done: true ou com ask_bot e direct: true. Para um pedido simples, basta um send_message com done: true.",
 		gmail,
 		routines,
@@ -51,6 +50,5 @@ export function instructions(parts: Parts): string {
 		`Seu nome é ${parts.bot.name}.`,
 		`# Seu propósito\n\n${parts.bot.purpose ?? "Ainda vazio."}`,
 		...Option.toArray(parts.rules),
-		parts.memory,
 	].map((part) => part.trim()).join("\n\n");
 }

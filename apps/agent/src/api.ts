@@ -90,14 +90,10 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 			);
 		}),
 
-		"Memory.watch": ({ botId }) => memory.watch(botId),
+		"Memory.watch": ({ botId, query, limit }) => memory.watch(botId, query, limit),
 		"Memory.change": Effect.fn("Api.changeMemory")(function* ({ botId, change }) {
 			yield* found(botId);
-			if (change.kind === "remove") {
-				yield* memory.remove(botId, change.previous).pipe(Effect.mapError(refused));
-				return;
-			}
-			yield* memory.save(botId, change.text, change.previous).pipe(Effect.mapError(refused));
+			yield* memory.change(botId, change).pipe(Effect.mapError(refused));
 		}),
 
 		"Bot.read": ({ botId }) => found(botId),

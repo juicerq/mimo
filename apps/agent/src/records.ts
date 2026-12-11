@@ -50,6 +50,7 @@ export const Session = Schema.Struct({
 	modelId: Schema.String,
 	sessionId: Schema.String,
 	instructionsHash: Schema.NullOr(Schema.String),
+	memoryHash: Schema.NullOr(Schema.String),
 	covered: Schema.Number,
 });
 export type Session = typeof Session.Type;
@@ -118,8 +119,8 @@ export interface Interface {
 	readonly lastTurns: Effect.Effect<ReadonlyMap<Bot.Id, Turn>, Failed>;
 	readonly latest: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly window: (key: string) => Effect.Effect<Window, Failed>;
-	readonly archive: (key: string) => Effect.Effect<readonly Transcript.Item[], Failed>;
-	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
+	readonly archive: (key: string, from: number, before?: number) => Effect.Effect<readonly Transcript.Item[], Failed>;
+	readonly compact: (key: string, summary: string, keepFrom: number, titles: readonly string[]) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
 	readonly sources: Effect.Effect<ReadonlySet<Bot.Id>, Failed>;
@@ -202,11 +203,11 @@ const SpokenRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, convers
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
 const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
-const MediaJson = Schema.fromJsonString(Schema.Array(Schema.String));
-const encodeMedia = Schema.encodeEffect(MediaJson);
+const StringsJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeStrings = Schema.encodeEffect(StringsJson);
 const AlertJson = Schema.NullOr(Schema.fromJsonString(Conversation.Alert));
 const encodeAlert = Schema.encodeEffect(AlertJson);
-const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: MediaJson, files: MediaJson, alert: AlertJson });
+const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: StringsJson, files: StringsJson, alert: AlertJson });
 
 const sameSpeech = (found: typeof SpeechRow.Type, turnId: string, speech: Speech): boolean =>
 	found.turnId === turnId &&
@@ -397,19 +398,17 @@ const make = Effect.gen(function* () {
 		return { summary: Option.none(), rows: rows.slice(start) } satisfies Window;
 	}, failing("window"));
 
-	const archive = Effect.fn("Records.archive")(function* (conversationId: string) {
-		const cut = yield* lastCut(conversationId);
-		if (Option.isSome(cut)) {
-			return Transcript.ordered(yield* rowsFrom(conversationId, 0, cut.value.start));
+	const archive = Effect.fn("Records.archive")(function* (conversationId: string, from: number, before?: number) {
+		if (before !== undefined) {
+			return Transcript.ordered(yield* rowsFrom(conversationId, from, before));
 		}
-		const rows = yield* rowsFrom(conversationId, 0, Number.MAX_SAFE_INTEGER);
-		const items = Transcript.ordered(rows);
+		const items = Transcript.ordered(yield* rowsFrom(conversationId, 0, Number.MAX_SAFE_INTEGER));
 		return items.slice(0, Transcript.summaryStart(items));
 	}, failing("archive"));
 
-	const compact = Effect.fn("Records.compact")(function* (conversationId: string, summary: string, keepFrom: number) {
+	const compact = Effect.fn("Records.compact")(function* (conversationId: string, summary: string, keepFrom: number, titles: readonly string[]) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			yield* sql`INSERT INTO compactions ${sql.insert({ conversationId, start: keepFrom, summary })}`;
+			yield* sql`INSERT INTO compactions ${sql.insert({ conversationId, start: keepFrom, summary, titles: yield* encodeStrings(titles) })}`;
 			yield* sql`DELETE FROM provider_sessions WHERE conversationId = ${conversationId}`;
 			yield* appendRecord({ conversationId, event: { type: "summary", text: summary } });
 		})));
@@ -551,8 +550,8 @@ const make = Effect.gen(function* () {
 				callId: speech.id,
 				text: speech.text,
 				done: speech.done ? 1 : 0,
-				media: yield* encodeMedia(speech.media),
-				files: yield* encodeMedia(speech.files),
+				media: yield* encodeStrings(speech.media),
+				files: yield* encodeStrings(speech.files),
 				alert: yield* encodeAlert(speech.alert ?? null),
 			})}`;
 			if (speech.via !== undefined) {
@@ -705,17 +704,17 @@ const make = Effect.gen(function* () {
 	}, failing("spent"));
 
 	const session = Effect.fn("Records.session")(function* (conversationId: string) {
-		const rows = yield* sql`SELECT provider, account, modelId, sessionId, instructionsHash, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
+		const rows = yield* sql`SELECT provider, account, modelId, sessionId, instructionsHash, memoryHash, covered FROM provider_sessions WHERE conversationId = ${conversationId}`.pipe(Effect.flatMap(decodeSessions));
 		return Option.map(Option.fromNullishOr(rows[0]), (row): Session => ({ ...row, account: row.account ?? row.provider }));
 	}, failing("session"));
 
 	const keepSession = Effect.fn("Records.keepSession")(function* (conversationId: string, kept: Omit<Session, "covered">) {
 		yield* sql`
-			INSERT INTO provider_sessions (conversationId, provider, account, modelId, sessionId, instructionsHash, covered)
-			VALUES (${conversationId}, ${kept.provider}, ${kept.account}, ${kept.modelId}, ${kept.sessionId}, ${kept.instructionsHash},
+			INSERT INTO provider_sessions (conversationId, provider, account, modelId, sessionId, instructionsHash, memoryHash, covered)
+			VALUES (${conversationId}, ${kept.provider}, ${kept.account}, ${kept.modelId}, ${kept.sessionId}, ${kept.instructionsHash}, ${kept.memoryHash},
 				(SELECT coalesce(max(seq), 0) FROM messages WHERE conversationId = ${conversationId}))
 			ON CONFLICT (conversationId) DO UPDATE SET provider = excluded.provider, account = excluded.account,
-				modelId = excluded.modelId, sessionId = excluded.sessionId, instructionsHash = excluded.instructionsHash, covered = excluded.covered`;
+				modelId = excluded.modelId, sessionId = excluded.sessionId, instructionsHash = excluded.instructionsHash, memoryHash = excluded.memoryHash, covered = excluded.covered`;
 	}, failing("keepSession"));
 
 	const dropSession = Effect.fn("Records.dropSession")(function* (conversationId: string) {

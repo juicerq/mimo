@@ -365,6 +365,70 @@ const browserSites = Effect.gen(function* () {
 	)`;
 });
 
+const learning = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE provider_sessions ADD memoryHash text`;
+	yield* sql`ALTER TABLE memories ADD skill text COLLATE NOCASE`;
+	yield* sql`ALTER TABLE memories ADD version integer NOT NULL DEFAULT 0`;
+	yield* sql`ALTER TABLE memories ADD changed integer NOT NULL DEFAULT 0`;
+	yield* sql`CREATE UNIQUE INDEX skill_name ON memories (botId, skill)`;
+	yield* sql`CREATE INDEX memory_recent ON memories (botId, changed, position)`;
+	yield* sql`CREATE TABLE skill_versions (
+		botId text NOT NULL,
+		position integer NOT NULL,
+		version integer NOT NULL,
+		skill text,
+		text text NOT NULL,
+		PRIMARY KEY (botId, position, version),
+		FOREIGN KEY (botId, position) REFERENCES memories(botId, position) ON DELETE CASCADE
+	)`;
+	yield* sql`CREATE VIRTUAL TABLE memory_search USING fts5(skill, text, content='memories', tokenize='unicode61 remove_diacritics 2')`;
+	yield* sql`INSERT INTO memory_search(memory_search) VALUES('rebuild')`;
+	yield* sql`CREATE TRIGGER memory_insert AFTER INSERT ON memories BEGIN
+		INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
+	END`;
+	yield* sql`CREATE TRIGGER memory_delete AFTER DELETE ON memories BEGIN
+		INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
+	END`;
+	yield* sql`CREATE TRIGGER memory_update AFTER UPDATE ON memories BEGIN
+		INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
+		INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
+	END`;
+});
+
+const archive = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE compactions ADD titles text NOT NULL DEFAULT '[]'`;
+	yield* sql`CREATE INDEX compactions_by_chat ON compactions (conversationId, seq)`;
+	yield* sql`CREATE TABLE archive_entries (
+		id integer PRIMARY KEY,
+		conversationId text NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+		messageId integer NOT NULL,
+		spoken integer NOT NULL,
+		kind text NOT NULL,
+		text text NOT NULL,
+		UNIQUE(conversationId, messageId)
+	)`;
+	yield* sql`CREATE VIRTUAL TABLE archive_search USING fts5(text, content='archive_entries', content_rowid='id', tokenize='trigram remove_diacritics 1')`;
+	yield* sql`CREATE TRIGGER archive_insert AFTER INSERT ON archive_entries BEGIN
+		INSERT INTO archive_search(rowid, text) VALUES(new.id, new.text);
+	END`;
+	yield* sql`CREATE TRIGGER archive_delete AFTER DELETE ON archive_entries BEGIN
+		INSERT INTO archive_search(archive_search, rowid, text) VALUES('delete', old.id, old.text);
+	END`;
+	yield* sql`CREATE TABLE experiences (
+		conversationId text NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+		last integer NOT NULL,
+		span integer NOT NULL,
+		title text NOT NULL,
+		firstMessage integer NOT NULL,
+		nextMessage integer NOT NULL,
+		cut integer NOT NULL,
+		start integer NOT NULL,
+		PRIMARY KEY(conversationId, last, span)
+	)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -380,4 +444,6 @@ export const all = {
 	"12_conversation_indexes": conversationIndexes,
 	"13_session_instructions": sessionInstructions,
 	"14_browser_sites": browserSites,
+	"15_learning": learning,
+	"16_archive": archive,
 };

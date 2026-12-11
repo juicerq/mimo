@@ -15,8 +15,11 @@ const LABELS = new Map<string, string>([
 	["webfetch", "Abriu uma página"],
 	["current_time", "Viu as horas"],
 	["save_memory", "Guardou na memória"],
+	["save_skill", "Aprendeu uma habilidade"],
+	["search_memory", "Consultou a memória"],
 	["remove_memory", "Tirou da memória"],
 	["search_history", "Procurou no que já foi dito"],
+	["zoom_history", "Reviu um período da conversa"],
 	["read_history", "Releu o que já foi dito"],
 	["browse", "Usou o navegador"],
 	["list_bots", "Viu os outros bots"],
@@ -66,6 +69,8 @@ const DOING = new Map<string, string>([
 	["ask_bot", "Perguntando para outro bot"],
 	["list_bots", "Procurando quem pode ajudar"],
 	["save_memory", "Guardando na memória"],
+	["save_skill", "Aprendendo uma habilidade"],
+	["search_memory", "Consultando a memória"],
 	["set_reminder", "Marcando o lembrete"],
 	["list_reminders", "Conferindo os lembretes"],
 	["cancel_reminder", "Cancelando o lembrete"],
@@ -74,6 +79,7 @@ const DOING = new Map<string, string>([
 	["create_draft", "Escrevendo um rascunho"],
 	["ask_user", "Esperando sua resposta"],
 	["search_history", "Procurando no que já foi dito"],
+	["zoom_history", "Revendo um período da conversa"],
 	["read_history", "Relendo o que já foi dito"],
 ]);
 

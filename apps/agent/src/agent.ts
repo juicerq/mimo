@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Accounts from "./accounts.ts";
 import * as Actions from "./actions.ts";
 import * as Api from "./api.ts";
+import * as Archive from "./archive.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Claude from "./claude.ts";
@@ -57,7 +58,7 @@ const data = Layer.mergeAll(
 ).pipe(Layer.provideMerge(storage));
 
 const providers = Providers.layer.pipe(
-	Layer.provideMerge(Layer.mergeAll(Claude.layer, Codex.layer)),
+	Layer.provideMerge(Layer.mergeAll(Claude.layer, Codex.layer, Archive.layer)),
 	Layer.provideMerge(data),
 );
 
