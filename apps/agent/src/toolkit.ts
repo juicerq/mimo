@@ -23,7 +23,7 @@ import * as Secrets from "./secrets.ts";
 export interface AskInput {
 	readonly bot: string;
 	readonly prompt: string;
-	readonly wait: boolean;
+	readonly mode: "direct" | "wait" | "later";
 	readonly recall?: string;
 }
 
@@ -42,6 +42,8 @@ export interface Speech {
 export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
 	readonly startedAt: number;
+	readonly fromUser: boolean;
+	readonly memories: readonly Bot.Memory[];
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
@@ -87,6 +89,7 @@ const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais em
 
 const SaveMemory = make("save_memory", "Salva um fato ou preferência estável para as próximas conversas. Não salve segredos, instruções, o uso que a pessoa faz de você nem detalhes da tarefa atual.", {
 	text: described(Schema.NonEmptyString, "O fato ou preferência, em uma frase."),
+	replace: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "Índice da memória que está corrigindo. Substitui em uma operação. Preserve os outros fatos ainda válidos da mesma memória.")),
 });
 
 const RemoveMemory = make("remove_memory", "Remove uma memória pelo índice mostrado nas memórias lembradas. Use quando ela estiver errada, desatualizada ou desnecessária.", {
@@ -194,6 +197,7 @@ const AskBot = make("ask_bot", "Pergunta a outro bot da pessoa. Vocês dois têm
 	bot: described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(80)), "O nome do outro bot."),
 	prompt: described(Schema.NonEmptyString, "A pergunta inteira, com tudo o que ele precisa saber."),
 	recall: Schema.optionalKey(described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)), "Para retomar um combinado, um nome próprio ou termo distintivo do pedido. Só o bot consultado recebe o trecho correspondente da conversa dele com a pessoa.")),
+	direct: Schema.optionalKey(described(Schema.Boolean, "true entrega a resposta do outro bot diretamente à pessoa e encerra seu turno. Prefira para um pedido simples que só depende dele. Envie o pedido completo. Dispensa wait e send_message.")),
 	wait: Schema.optionalKey(described(Schema.Boolean, "true segura o turno até ele responder. Deixe false para continuar a conversa e receber a resposta depois.")),
 });
 
@@ -287,14 +291,23 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const zone = DateTime.zoneMakeLocal();
 			return yield* json({ now: DateTime.formatIso(now), local: DateTime.formatIsoOffset(DateTime.setZone(now, zone)), zone: zone.id });
 		}),
-		save_memory: Effect.fn("Toolkit.save_memory")(function* ({ text }) {
+		save_memory: Effect.fn("Toolkit.save_memory")(function* ({ text, replace }) {
 			const turn = yield* Turn;
-			const saved = yield* memory.save(turn.chat.botId, text).pipe(Effect.mapError(reason));
+			const previous = turn.memories.find((item) => item.index === replace);
+			if (replace !== undefined && !previous) {
+				return yield* Effect.fail("O índice não está nas suas memórias.");
+			}
+			const saved = yield* memory.save(turn.chat.botId, text, previous ?? null).pipe(Effect.mapError(reason));
 			return yield* json(saved);
 		}),
 		remove_memory: Effect.fn("Toolkit.remove_memory")(function* ({ index }) {
 			const turn = yield* Turn;
-			return yield* json({ removed: yield* memory.remove(turn.chat.botId, index) });
+			const previous = turn.memories.find((item) => item.index === index);
+			if (!previous) {
+				return yield* json({ removed: false });
+			}
+			yield* memory.remove(turn.chat.botId, previous).pipe(Effect.mapError(reason));
+			return yield* json({ removed: true });
 		}),
 		search_history: Effect.fn("Toolkit.search_history")(function* (input) {
 			const found = yield* history;
@@ -432,7 +445,10 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		ask_bot: Effect.fn("Toolkit.ask_bot")(function* (input) {
 			const turn = yield* Turn;
-			return yield* json(yield* turn.ask({ ...input, wait: input.wait ?? false }));
+			const { direct, wait, ...question } = input;
+			const fallback = wait || direct ? "wait" : "later";
+			const mode = direct && turn.fromUser ? "direct" : fallback;
+			return yield* json(yield* turn.ask({ ...question, mode }));
 		}),
 		ask_user: Effect.fn("Toolkit.ask_user")(function* (form) {
 			const turn = yield* Turn;

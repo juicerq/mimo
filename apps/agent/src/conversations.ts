@@ -152,11 +152,11 @@ const make = Effect.gen(function* () {
 		}
 	});
 
-	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot) {
+	const instructionsFor = Effect.fn("Conversations.instructionsFor")(function* (bot: Bot.Bot, memories: readonly Bot.Memory[]) {
 		return Prompt.instructions({
 			bot,
 			rules: yield* rules.read,
-			memory: yield* memory.recall(bot.id),
+			memory: Memory.recalled(memories),
 			home: home.user(),
 			profiles: (yield* profiles.list(bot.id)).map((profile) => profile.name),
 		});
@@ -284,14 +284,27 @@ const make = Effect.gen(function* () {
 		yield* Ref.set(peer.host, Option.some(chat));
 		yield* Ref.set(peer.chain, chain);
 		const id = yield* random.uuidV4();
-		const turnId = yield* submit(peer, { id, entry: { kind: "ask", peer: self?.name ?? "outro bot", text: input.prompt, ...input.recall !== undefined && { recall: input.recall } } }).pipe(Effect.mapError((error) => error.message));
+		const entry: Transcript.Entry = {
+			kind: "ask",
+			peer: self?.name ?? "outro bot",
+			text: input.prompt,
+			...input.recall !== undefined && { recall: input.recall },
+			...input.mode === "direct" && { direct: true },
+		};
+		const turnId = yield* submit(peer, { id, entry }).pipe(Effect.mapError((error) => error.message));
 		if (Option.isNone(turnId)) {
 			return yield* Effect.fail("Esta pergunta foi interrompida antes de começar.");
 		}
 		yield* Ref.update(chat.peers, (peers) => [...peers, { peer, turnId: turnId.value }]);
 		const answer = waitFor(peer, id);
-		if (input.wait) {
+		if (input.mode !== "later") {
 			const reply = yield* answer.pipe(Effect.onInterrupt(() => cancelIf(peer, turnId.value, "closed")));
+			if (input.mode === "direct" && reply.trim()) {
+				yield* records.speak(chat.key, sourceTurn.value, {
+					id, text: reply, done: true, via: target.name, media: [], files: [],
+				}).pipe(Effect.mapError((error) => error.message));
+				return { bot: target.name, sent: true, text: reply } satisfies ToolResults.AskReply;
+			}
 			return { bot: target.name, reply } satisfies ToolResults.AskReply;
 		}
 		yield* relay(chat, { answer, id, name: target.name, sourceTurn: sourceTurn.value }).pipe(Effect.forkIn(chat.scope));
@@ -360,7 +373,27 @@ const make = Effect.gen(function* () {
 		return Option.none<string>();
 	});
 
-	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
+	const directoryFor = Effect.fnUntraced(function* (botId: Bot.Id) {
+		const candidates = (yield* bots.list).filter((other) => other.id !== botId && other.purpose !== null);
+		if (!candidates.length) {
+			return [];
+		}
+		const sources = yield* records.sources;
+		return Prompt.directory(candidates.filter((other) => sources.has(other.id)));
+	});
+
+	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[]) {
+		const references = entry.kind === "ask" && (entry.recall !== undefined || entry.direct)
+			? History.recall(yield* records.spoken(botId), entry.recall, entry.text)
+			: [];
+		const directory = entry.kind === "user" ? yield* directoryFor(botId) : [];
+		const direct = entry.kind === "ask" && entry.direct
+			? ["Sua Fala final vai direto para a pessoa. Responda a ela em segunda pessoa, com o resultado pronto e só o necessário. Não mencione o repasse. Se faltar um dado indispensável, pergunte com ask_user."]
+			: [];
+		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+	});
+
+	const runModel = Effect.fn("Conversations.runModel")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
 		const found = yield* bots.read(chat.chat.botId);
 		if (Option.isNone(found)) {
 			return Option.some("Este bot não existe mais.");
@@ -376,7 +409,8 @@ const make = Effect.gen(function* () {
 			return Option.some(located.failure.reason);
 		}
 		const place = located.success;
-		const instructions = yield* instructionsFor(bot);
+		const memories = yield* memory.list(bot.id);
+		const instructions = yield* instructionsFor(bot, memories);
 		yield* compact(chat, turnId, described, instructions);
 		const active = yield* records.active(chat.key);
 		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
@@ -393,6 +427,8 @@ const make = Effect.gen(function* () {
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
 			startedAt: active.value.startedAt,
+			fromUser: entry.kind === "user",
+			memories,
 			speak: ({ text, done, attachments, alert }) => Effect.gen(function* () {
 				const attached = yield* Effect.forEach(attachments, (source) => images.attach(bot.id, source).pipe(Effect.mapError((error) => error.message)));
 				const media = attached.flatMap((item) => item.kind === "media" ? [item.name] : []);
@@ -415,10 +451,7 @@ const make = Effect.gen(function* () {
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const references = entry.kind === "ask" && entry.recall !== undefined
-			? History.recall(yield* records.spoken(bot.id), entry.recall)
-			: [];
-		const text = [...references, Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+		const text = yield* requestText(bot.id, entry, videos);
 		const start = (session: Option.Option<Records.Session>) => {
 			const context = Option.match(session, {
 				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
@@ -443,6 +476,24 @@ const make = Effect.gen(function* () {
 		}
 		return yield* settle(chat, turnId, bot.model, outcome);
 	}, Effect.scoped);
+
+	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
+		if (entry.kind === "user" && !entry.images.length && entry.text.startsWith("@")) {
+			const target = Bot.addressed(yield* bots.list, chat.chat.botId, entry.text);
+			if (target) {
+				yield* records.emit(chat.key, { type: "asked", id: turnId, peer: target.bot, prompt: target.prompt }, turnId);
+				const answer = yield* ask(chat, { ...target, mode: "direct" }).pipe(Effect.result);
+				if (answer._tag === "Failure") {
+					return Option.some(answer.failure);
+				}
+				if ("sent" in answer.success) {
+					return Option.none<string>();
+				}
+				return Option.some(NO_FINAL);
+			}
+		}
+		return yield* runModel(chat, turnId, entry, stopped);
+	});
 
 	const launch = Effect.fn("Conversations.launch")(function* (chat: Chat, turnId: string, entry: Transcript.Entry) {
 		const stopped = yield* Deferred.make<void>();

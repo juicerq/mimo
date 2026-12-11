@@ -12,6 +12,29 @@ export const Name = Schema.Trim.check(
 	Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u, { message: NAME_RULE }),
 );
 
+export const mention = (name: string) => `@${name}, `;
+
+export function addressed<T extends Pick<Bot, "id" | "name">>(bots: readonly T[], current: Id, text: string) {
+	const target = bots.filter((bot) => bot.id !== current && text.toLowerCase().startsWith(mention(bot.name).toLowerCase()));
+	const [bot] = target;
+	if (!bot || target.length !== 1) {
+		return null;
+	}
+	const prompt = text.slice(mention(bot.name).length).trim();
+	if (!prompt || prompt.includes("@")) {
+		return null;
+	}
+	return { bot: bot.name, prompt };
+}
+
+export const MEMORY_LIMIT = 2_000;
+export const Memory = Schema.Struct({ index: Schema.Int, text: Schema.String });
+export type Memory = typeof Memory.Type;
+export const MemoryChange = Schema.Union([
+	Schema.Struct({ kind: Schema.Literal("save"), previous: Schema.NullOr(Memory), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("remove"), previous: Memory }),
+]);
+
 export const Purpose = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4_000));
 
 export const schema = Schema.Struct({

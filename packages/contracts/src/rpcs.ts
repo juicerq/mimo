@@ -23,6 +23,8 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Bots.delete", { payload: BotInput, error: BotErrors }),
 
 	Rpc.make("Bot.read", { payload: BotInput, success: Bot.schema, error: Bot.Missing }),
+	Rpc.make("Memory.watch", { payload: BotInput, success: Schema.Array(Bot.Memory), stream: true }),
+	Rpc.make("Memory.change", { payload: { ...BotInput, change: Bot.MemoryChange }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
 	Rpc.make("Bot.models", { success: Model.Catalog }),
 	Rpc.make("Bot.selectModel", {
 		payload: { ...BotInput, model: Model.Selection },

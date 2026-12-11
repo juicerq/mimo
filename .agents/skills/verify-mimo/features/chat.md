@@ -4,6 +4,7 @@ O usuário escreve no campo `Mensagem`, aperta Enter e vê a resposta chegar aos
 
 ## Sub-features
 
+- `chat-mention` o início `@` oferece outros bots. Uma única menção no formato `@Nome, pedido` sem anexos envia a pergunta direto ao bot escolhido.
 - `chat-send` envia com Enter ou com o botão `Enviar`; `Shift+Enter` quebra a linha.
 - `chat-reply` mostra a resposta em markdown numa bolha do bot, com o rosto do bot ao lado da primeira bolha de cada sequência. Um bloco de código mostra a linguagem, um botão para copiar e o código com cores (`lowlight`, só as linguagens comuns; o resto fica em texto puro).
 - `chat-status` mostra `Pensando`, `Trabalhando` ou `Respondendo`, com o relógio do turno, sempre visível.
@@ -22,6 +23,7 @@ Preconditions:
 
 - Um bot aberto e `$CONTROL state` em `parado`.
 
+- **Menção.** Com Ana e outro bot, abra o outro. Use `$CONTROL browser fill '[aria-label="Mensagem"]' '@An'`, `$CONTROL browser press Tab`, `$CONTROL browser keyboard inserttext 'qual é a capital da Bolívia?'` e `$CONTROL browser press Enter`. Confira `$CONTROL wait 'Ana respondeu' 45`. Abra a linha pelo snapshot e confira a conversa. Repita interrompendo com Parar. Confira os dois cancelamentos em `$CONTROL db "select seq, kind from records order by seq desc limit 12"`.
 - **Enviar.** `$CONTROL send 'responda apenas com MIMO-CHAT-OK'`. O comando imprime `estado: parado` quando o turno termina. `$CONTROL wait 'MIMO-CHAT-OK' 30` confirma a resposta na árvore.
 - **No disco.** `$CONTROL db 'select text from speeches'` mostra `MIMO-CHAT-OK` uma vez; `records` contém seu evento `reply`.
 - **Rótulo do turno.** `$CONTROL send --no-wait 'escreva um texto de 800 palavras sobre rios'` e `$CONTROL wait 'Pensando|Trabalhando|Respondendo' 20`. A árvore também mostra `button "Parar"`.

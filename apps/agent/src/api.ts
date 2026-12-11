@@ -13,6 +13,7 @@ import * as Browser from "./browser.ts";
 import * as Conversations from "./conversations.ts";
 import * as Gmail from "./gmail.ts";
 import * as Logins from "./logins.ts";
+import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
 import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
@@ -25,6 +26,7 @@ const refused = (error: { readonly message: string }) => new Conversation.Refuse
 
 export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const preferences = yield* Preferences.Service;
+	const memory = yield* Memory.Service;
 	const bots = yield* Bots.Service;
 	const conversations = yield* Conversations.Service;
 	const records = yield* Records.Service;
@@ -82,6 +84,16 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 				Effect.andThen(actions.record({ kind: "delete_bot", botId, summary: bot.name }, { result: "ok" })),
 				Effect.ensuring(conversations.release(botId)),
 			);
+		}),
+
+		"Memory.watch": ({ botId }) => memory.watch(botId),
+		"Memory.change": Effect.fn("Api.changeMemory")(function* ({ botId, change }) {
+			yield* found(botId);
+			if (change.kind === "remove") {
+				yield* memory.remove(botId, change.previous).pipe(Effect.mapError(refused));
+				return;
+			}
+			yield* memory.save(botId, change.text, change.previous).pipe(Effect.mapError(refused));
 		}),
 
 		"Bot.read": ({ botId }) => found(botId),

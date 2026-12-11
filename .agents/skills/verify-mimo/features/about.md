@@ -1,10 +1,11 @@
 # Sobre o bot
 
-A barra da direita mostra e muda o bot aberto: Propósito, Modelo e Esforço, mais a data de criação. Cada mudança grava na hora na tabela `bots`.
+A barra da direita mostra e muda o bot aberto: Propósito, Memória, Modelo e Esforço, mais a data de criação. As memórias ficam em `memories` e os demais dados em `bots`.
 
 ## Sub-features
 
 - `about-toggle` o botão `Sobre o bot` abre e fecha a barra; em janela estreita (menos de 960 px) ela vira uma gaveta por cima da conversa, e `Esc` ou um clique fora fecha.
+- `about-memory` permite consultar e editar as memórias do bot aberto.
 - `about-purpose` o campo Propósito grava ao sair dele e mostra sozinho, em até 1 s, o texto que o próprio Bot escreve com `set_purpose`.
 - `about-model` o seletor Modelo tem busca e agrupa por provedor (`Claude` e `OpenAI`, os dois que o mimo usa); o botão fechado mostra o modelo e o provedor.
 - `about-effort` o Esforço lista só os níveis do modelo escolhido, e trava quando há um só.
@@ -19,6 +20,7 @@ A barra da direita mostra e muda o bot aberto: Propósito, Modelo e Esforço, ma
 Preconditions:
 
 - Um bot aberto. A árvore tem `complementary "Sobre <nome>"`; se não tiver, `$CONTROL browser click '[aria-label="Sobre o bot"]'`.
+- **Memória.** Abra `Memória` e `Adicionar memória` pelas referências de `$CONTROL browser snapshot -i`. Use `$CONTROL browser fill '[aria-label="Texto da memória"]' 'Prefiro queijo prato'` e clique em `Salvar`. Confira `$CONTROL db 'select botId, position, text from memories'`. Edite e confira a mesma posição. Peça a preferência pelo chat. Clique em `Remover`, cancele, confira o texto e repita confirmando. A mensagem antiga continua na conversa.
 - Consulte o bot por `$CONTROL db 'select id, name, provider, modelId, effort, purpose from bots'`. `provider` é `claude` ou `codex`.
 - Pelo menos um provedor conectado; para provar a troca entre provedores, os dois. `$CONTROL db 'select provider, entry from model_catalogs'` lista os modelos que cada um devolveu.
 

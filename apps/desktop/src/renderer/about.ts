@@ -14,6 +14,7 @@ import { Slider } from "effect/ui/kit/Slider";
 import { Advanced } from "./advanced.ts";
 import * as Api from "./api.ts";
 import { Mark } from "./marks.ts";
+import { Memories } from "./memories.ts";
 import { Preview } from "./preview.ts";
 import { Button, cx, Field, Icon } from "./ui.ts";
 
@@ -181,7 +182,7 @@ const AdvancedFooter = (h: Html.H<AboutMessage>) =>
 const AboutEvents = UiSchema.TaggedEnum({ ChangedFavorites: { favorites: Schema.Array(Schema.String) } });
 
 const AboutModel = Schema.Struct({
-	page: Schema.Literals(["main", "advanced"]),
+	page: Schema.Literals(["main", "advanced", "memory"]),
 	open: Schema.Boolean,
 	text: Schema.String,
 	rail: Schema.NullOr(Schema.String),
@@ -192,7 +193,8 @@ type AboutModel = typeof AboutModel.Type;
 
 const AboutMessage = UiSchema.TaggedEnum({
 	ClickedAdvanced: {},
-	ClosedAdvanced: {},
+	ClickedMemory: {},
+	BackToAbout: {},
 	RequestedOpenModels: {},
 	RequestedCloseModels: {},
 	UpdatedModelSearch: { text: Schema.String },
@@ -472,8 +474,9 @@ export const About = Html.component({
 }).make({
 	init: () => ({ page: "main", open: false, text: "", rail: null, held: null, failure: null }),
 	update: {
+		ClickedMemory: ($) => $.evolve({ page: "memory", open: false, text: "" }),
 		ClickedAdvanced: ($) => $.evolve({ page: "advanced", open: false, text: "" }),
-		ClosedAdvanced: ($) => $.evolve({ page: "main" }),
+		BackToAbout: ($) => $.evolve({ page: "main" }),
 		RequestedOpenModels: ($) => $.evolve({ open: true, rail: null, text: "" }).run(RefreshModels.make()),
 		RequestedCloseModels: ($) => $.evolve({ open: false, text: "" }),
 		UpdatedModelSearch: ($, { text }) => $.evolve({ text }),
@@ -514,8 +517,11 @@ export const About = Html.component({
 		if (Option.isNone(bot)) {
 			return h.div.class("contents");
 		}
+		if (model.page === "memory") {
+			return Memories(h, { props: { botId: h.props.botId, name: bot.value.name }, onEmit: { Closed: () => AboutMessage.BackToAbout() } });
+		}
 		if (model.page === "advanced") {
-			return Advanced(h, { props: { botId: h.props.botId }, onEmit: { Closed: () => AboutMessage.ClosedAdvanced() } });
+			return Advanced(h, { props: { botId: h.props.botId }, onEmit: { Closed: () => AboutMessage.BackToAbout() } });
 		}
 		const selection = bot.value.model;
 		const options = optionsOf(h.queries.catalog);
@@ -524,6 +530,9 @@ export const About = Html.component({
 			h.div.class("min-h-0 flex-1 overflow-y-auto p-5").children(
 				Preview(h, { props: { botId: h.props.botId } }),
 				Purpose(h, { props: { botId: h.props.botId } }),
+				Button(h, { variant: "outline", class: "mt-3 w-full justify-between" })
+					.on("click", AboutMessage.ClickedMemory())
+					.children("Memória", Icon(h, "chevron-right", "size-4 text-muted-foreground")),
 				Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.getOrElse(h.queries.accounts, () => []), h.props.favorites, AsyncResult.isInitial(h.queries.catalog))),
 				EffortSlider(h, model, selection, effortsOf(options, selection)),
 				Field(h, "Criado").children(h.p.class("text-sm").children(created(bot.value.createdAt))),

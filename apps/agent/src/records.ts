@@ -56,6 +56,7 @@ interface Speech {
 	readonly media: readonly string[];
 	readonly files: readonly string[];
 	readonly alert?: Conversation.Alert;
+	readonly via?: string;
 }
 
 interface Window {
@@ -110,6 +111,7 @@ export interface Interface {
 	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
+	readonly sources: Effect.Effect<ReadonlySet<Bot.Id>, Failed>;
 	readonly spoken: (botId?: Bot.Id) => Effect.Effect<readonly Search.Spoken[], Failed>;
 	readonly watch: (key: string) => Stream.Stream<Conversation.Batch, Failed>;
 	readonly changes: (key: string) => Stream.Stream<void, Failed>;
@@ -209,6 +211,7 @@ const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
 const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
 const decodeSpending = Schema.decodeUnknownEffect(Schema.Array(Spending));
 const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
+const decodeSources = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id })));
 const decodeCuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id, turnId: Schema.String, entry: EntryJson })));
 
 const make = Effect.gen(function* () {
@@ -345,6 +348,19 @@ const make = Effect.gen(function* () {
 		return found;
 	}).pipe(failing("lastMessages"), Effect.withSpan("Records.lastMessages"));
 
+	const sources = Effect.gen(function* () {
+		const rows = yield* sql`
+			SELECT c.botId FROM conversations c
+			WHERE c.askedBy IS NULL AND EXISTS (
+				SELECT 1 FROM records r WHERE r.conversationId = c.id AND r.kind = 'reply' AND r.turnId IS NOT NULL
+				AND (
+					SELECT a.turnId FROM records a WHERE a.conversationId = c.id AND a.kind = 'answered'
+					AND a.seq < r.seq ORDER BY a.seq DESC LIMIT 1
+				) IS NOT r.turnId
+			)`.pipe(Effect.flatMap(decodeSources));
+		return new Set(rows.map((row) => row.botId));
+	}).pipe(failing("sources"), Effect.withSpan("Records.sources"));
+
 	const spoken = Effect.fn("Records.spoken")(function* (botId?: Bot.Id) {
 		const scope = botId === undefined ? sql`c.askedBy IS NULL AND r.kind IN ('user', 'reply', 'external')` : sql`c.id = ${botId} AND c.askedBy IS NULL AND r.kind IN ('user', 'reply')`;
 		const rows = yield* sql`
@@ -435,6 +451,14 @@ const make = Effect.gen(function* () {
 				files: yield* encodeMedia(speech.files),
 				alert: yield* encodeAlert(speech.alert ?? null),
 			})}`;
+			if (speech.via !== undefined) {
+				yield* appendRecord({
+					conversationId,
+					turnId,
+					at,
+					event: { type: "answered", peer: speech.via, text: speech.text, failed: false },
+				});
+			}
 			const said = `${Facts.SPEECH_PREFIX}${speech.id}`;
 			const attachments = [...speech.media, ...speech.files];
 			yield* appendItem(conversationId, {
@@ -590,7 +614,7 @@ const make = Effect.gen(function* () {
 	}, failing("dropSession"));
 
 	return Service.of({
-		open, active, latest, window, archive, compact, lastMessage, lastMessages, spoken, watch, changes, emit, accepted, start,
+		open, active, latest, window, archive, compact, lastMessage, lastMessages, sources, spoken, watch, changes, emit, accepted, start,
 		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });

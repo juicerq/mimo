@@ -9,6 +9,9 @@ export class Bots extends UiRpc.StreamService<Bots>()("mimo/Bots", { ...target, 
 export class CreateBot extends UiRpc.CommandService<CreateBot>()("mimo/CreateBot", { ...target, tag: "Bots.create" }) {}
 export class DeleteBot extends UiRpc.CommandService<DeleteBot>()("mimo/DeleteBot", { ...target, tag: "Bots.delete" }) {}
 
+export class Memories extends UiRpc.StreamService<Memories>()("mimo/Memories", { ...target, tag: "Memory.watch" }) {}
+export class ChangeMemory extends UiRpc.CommandService<ChangeMemory>()("mimo/ChangeMemory", { ...target, tag: "Memory.change" }) {}
+
 export class ReadBot extends UiRpc.QueryService<ReadBot>()("mimo/ReadBot", { ...target, tag: "Bot.read", staleTime: "1 second", refetchInterval: "1 second" }) {}
 export class Models extends UiRpc.QueryService<Models>()("mimo/Models", { ...target, tag: "Bot.models", staleTime: "10 minutes" }) {}
 export class SelectModel extends UiRpc.CommandService<SelectModel>()("mimo/SelectModel", {
@@ -94,7 +97,7 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()("mi
 
 export const layer = Layer.mergeAll(
 	Bots.layer, CreateBot.layer, DeleteBot.layer,
-	ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
+	Memories.layer, ChangeMemory.layer, ReadBot.layer, Models.layer, SelectModel.layer, SetPurpose.layer,
 	Send.layer, Answer.layer, Cancel.layer,
 	Search.layer, Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,

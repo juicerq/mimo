@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -16,7 +17,8 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import * as Api from "./api.ts";
-import { Icon } from "./ui.ts";
+import { Avatar } from "./avatar.ts";
+import { Button, Icon } from "./ui.ts";
 
 export const FocusComposer = Command.make("FocusComposer", {}, () =>
 	Effect.sync(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]')?.focus()).pipe(
@@ -90,6 +92,8 @@ const ComposerEvents = UiSchema.TaggedEnum({ Failed: { message: Schema.String },
 
 const ComposerMessage = UiSchema.TaggedEnum({
 	CompletedRestore: { saved: Saved },
+	Highlighted: { index: Schema.NullOr(Schema.Int) },
+	Mentioned: { name: Schema.String },
 	UpdatedDraft: { text: Schema.String },
 	RequestedSend: {},
 	CompletedNewId: { id: Schema.String },
@@ -230,11 +234,34 @@ const attemptFor = (previous: Attempt | null, submission: Submission, id: string
 	return { id, ...submission };
 };
 
-const pressedKey = ({ key, shift, composing }: Html.KeyPayload) => {
-	if (key !== "Enter" || shift || composing) {
+function matches(bots: readonly Bot.Listed[], botId: Bot.Id | null, draft: string, attached: boolean) {
+	if (botId === null || attached || !draft.startsWith("@")) {
+		return [];
+	}
+	const query = draft.slice(1).toLowerCase();
+	return bots.filter((bot) => bot.id !== botId && bot.name.toLowerCase().startsWith(query)).slice(0, 5);
+}
+
+const pressedKey = (suggestions: readonly Bot.Listed[], index: number) => ({ key, shift, composing }: Html.KeyPayload) => {
+	if (shift || composing) {
 		return;
 	}
-	return ComposerMessage.RequestedSend();
+	const active = suggestions[index];
+	if (active) {
+		if (key === "Escape") {
+			return ComposerMessage.Highlighted({ index: null });
+		}
+		if (key === "ArrowDown" || key === "ArrowUp") {
+			const step = key === "ArrowDown" ? 1 : -1;
+			return ComposerMessage.Highlighted({ index: (index + step + suggestions.length) % suggestions.length });
+		}
+		if (key === "Tab" || key === "Enter") {
+			return ComposerMessage.Mentioned({ name: active.name });
+		}
+	}
+	if (key === "Enter") {
+		return ComposerMessage.RequestedSend();
+	}
 };
 
 const pasted = ({ files }: Html.PastePayload) => {
@@ -275,6 +302,7 @@ export const Composer = Html.component({
 	name: "Composer",
 	props: Schema.Struct({ botId: Schema.NullOr(Bot.Id), name: Schema.String, working: Schema.Boolean }),
 	model: Schema.Struct({
+		highlight: Schema.NullOr(Schema.Int),
 		draft: Schema.String,
 		pictures: Schema.Array(Picture),
 		attempt: Schema.NullOr(Attempt),
@@ -282,9 +310,10 @@ export const Composer = Html.component({
 	}),
 	message: ComposerMessage,
 	events: ComposerEvents,
+	queries: { bots: { query: Api.Bots, args: () => ({}) } },
 }).make({
 	init: ($) => {
-		const initial = $.set({ ...BLANK, sending: null });
+		const initial = $.set({ ...BLANK, sending: null, highlight: 0 });
 		if ($.props.botId === null) {
 			return initial.run(refocus);
 		}
@@ -294,14 +323,20 @@ export const Composer = Html.component({
 		CompletedRestore: ($, { saved }) => {
 			const draft = $.model.draft === "" ? saved.draft : $.model.draft;
 			return $.set({
+				highlight: 0,
 				draft,
 				pictures: $.model.pictures.length === 0 ? saved.pictures : $.model.pictures,
 				attempt: $.model.attempt ?? saved.attempt,
 				sending: $.model.sending,
 			}).run(refocus, HtmlCommand.select(Input, () => Component.noop, { start: draft.length }));
 		},
+		Highlighted: ($, { index }) => $.evolve({ highlight: index }),
+		Mentioned: ($, { name }) => {
+			const draft = Bot.mention(name);
+			return $.evolve({ draft, highlight: null }).run(remember($.props.botId, { kind: "draft", draft }), refocus, HtmlCommand.select(Input, () => Component.noop, { start: draft.length }));
+		},
 		UpdatedDraft: ($, { text }) =>
-			$.evolve({ draft: text }).run(remember($.props.botId, { kind: "draft", draft: text })),
+			$.evolve({ draft: text, highlight: 0 }).run(remember($.props.botId, { kind: "draft", draft: text })),
 		RequestedSend: ($) => {
 			const text = $.model.draft.trim();
 			if ($.model.sending !== null || ($.props.botId === null && $.props.working) || (text === "" && $.model.pictures.length === 0)) {
@@ -388,6 +423,9 @@ export const Composer = Html.component({
 		FailedCancel: ($, { message }) => $.emit(ComposerEvents.Failed({ message })),
 	},
 	view: (h, model) => {
+		const bots = AsyncResult.getOrElse(h.queries.bots, () => []);
+		const suggestions = model.highlight === null ? [] : matches(bots, h.props.botId, model.draft, model.pictures.length > 0);
+		const active = Math.min(model.highlight ?? 0, suggestions.length - 1);
 		const empty = model.draft.trim() === "" && model.pictures.length === 0;
 		const starting = h.props.botId === null && h.props.working;
 		const stopping = h.props.botId !== null && h.props.working && empty;
@@ -397,7 +435,16 @@ export const Composer = Html.component({
 			.dropTarget({ accepts: ["Files"], dropEffect: "copy" })
 			.on("drop", dropped)
 			.children(
-				h.div.attrs({ role: "group", "data-slot": "input-group" }).class(GROUP).children(
+				suggestions.length > 0 && h.div.key("suggestions").class("mb-2 rounded-2xl border bg-popover p-1.5 text-popover-foreground shadow-sm").children(
+					h.p.class("px-2 py-1 text-xs text-muted-foreground").children("Perguntar direto"),
+					suggestions.map((bot, index) =>
+						Button(h, { variant: "ghost", class: `w-full justify-start gap-2 ${index === active ? "bg-muted" : ""}` })
+							.key(bot.id)
+							.on("click", ComposerMessage.Mentioned({ name: bot.name }))
+							.children(Avatar(h, { name: bot.name, state: "idle", size: 20 }), h.span.class("truncate").children(bot.name)),
+					),
+				),
+				h.div.key("composer").attrs({ role: "group", "data-slot": "input-group" }).class(GROUP).children(
 					model.pictures.length > 0 &&
 						h.ul.class(TILES).children(
 							model.pictures.map((picture) =>
@@ -434,7 +481,7 @@ export const Composer = Html.component({
 							.disabled(starting)
 							.value(model.draft)
 							.on("input", ({ value }) => ComposerMessage.UpdatedDraft({ text: value }))
-							.on("keydown", pressedKey, { preventDefault: true })
+							.on("keydown", pressedKey(suggestions, active), { preventDefault: true })
 							.on("paste", pasted, { preventDefault: true }),
 						h.div.attrs({ role: "group", "data-slot": "input-group-addon", "data-align": "inline-end" }).class(ADDON, "pr-1.5").children(
 							stopping
