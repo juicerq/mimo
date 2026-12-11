@@ -22,6 +22,7 @@ class Failed extends Schema.TaggedError<Failed>()("Updates.Failed", {
 	output: Schema.String,
 }) {}
 
+const ENTRY = join(import.meta.dirname, "index.js");
 const ROOT = resolve(import.meta.dirname, "../../../..");
 const NEXT = `${ROOT}.next`;
 const BRANCH = "main";
@@ -100,7 +101,8 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		}
 		yield* SubscriptionRef.set(state, { kind: "restarting" });
 		yield* Effect.sync(() => {
-			spawn("sh", ["-c", SWAP, "mimo-update", String(process.pid), ROOT, NEXT, ...process.argv.slice(2)], { detached: true, stdio: "ignore" }).unref();
+			const args = process.argv.slice(1).filter((arg) => resolve(arg) !== ENTRY);
+			spawn("sh", ["-c", SWAP, "mimo-update", String(process.pid), ROOT, NEXT, ...args], { detached: true, stdio: "ignore" }).unref();
 			app.quit();
 		});
 	}));
