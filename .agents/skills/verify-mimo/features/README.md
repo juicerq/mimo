@@ -41,7 +41,7 @@ Cada arquivo começa com um H1 e um parágrafo com o comportamento visível. Dep
 - [Conversa](./chat.md) cobre envio, resposta, o rótulo do turno, parar, o nível de Detalhe e falha de turno.
 - [Interrupção](./interruption.md) cobre uma nova mensagem durante o trabalho do bot, inclusive com Aprovação pendente.
 - [Sobre o bot](./about.md) cobre a barra lateral: Propósito, Modelo (Claude e OpenAI) e Esforço.
-- [Configurações](./settings.md) cobre Tema e Detalhe.
+- [Configurações](./settings.md) cobre Geral, Contas e Aplicativos.
 - [Tools do agente](./agent-tools.md) cobre as tools do mimo (memória, rotinas, conversas entre bots, Propósito) e as nativas do provedor (web e computador), pedidas na conversa.
 - [Gmail](./gmail.md) cobre leitura, rascunho e a confirmação de envio.
 

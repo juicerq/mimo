@@ -11,13 +11,21 @@ import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Input } from "effect/ui/kit/Input";
+import { Menu } from "effect/ui/kit/Menu";
 import * as Api from "./api.ts";
 import { Logins, Run, type Runs } from "./logins.ts";
-import { Pencil, Plus } from "lucide";
-import { Button, buttonClass, Field, Icon } from "./ui.ts";
+import { Ellipsis, Mail, Plus } from "lucide";
+import { Mark } from "./marks.ts";
+import { Button, buttonClass, Icon } from "./ui.ts";
 
 class RefreshAccounts extends Command.Service<RefreshAccounts>()("mimo/RefreshAccounts", {
-	invalidates: () => [Api.Accounts, Api.Mailboxes, Api.Models],
+	invalidates: () => [Api.Accounts, Api.Models],
+}) {
+	static readonly layer = this.toLayer(() => Effect.void);
+}
+
+class RefreshMailboxes extends Command.Service<RefreshMailboxes>()("mimo/RefreshMailboxes", {
+	invalidates: () => [Api.Mailboxes],
 }) {
 	static readonly layer = this.toLayer(() => Effect.void);
 }
@@ -135,10 +143,10 @@ const MailboxList = Html.component({
 		FailedDisconnect: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) =>
-		h.div.class("mt-2 space-y-1").children(
+		h.div.class("mt-1 space-y-0.5 pl-11").children(
 			h.props.emails.map((email) =>
-				h.div.key(email).class("flex items-center gap-2 rounded-lg bg-muted/50 py-1 pr-1 pl-2.5").children(
-					h.span.class("min-w-0 flex-1 truncate text-xs").children(email),
+				h.div.key(email).class("flex items-center gap-2 py-0.5").children(
+					h.span.class("min-w-0 flex-1 truncate text-sm").children(email),
 					Button(h, { size: "xs", variant: "ghost" })
 						.disabled(h.isRunning(Api.Disconnect))
 						.on("click", MailboxesMessage.ClickedDisconnectButton({ email }))
@@ -148,6 +156,26 @@ const MailboxList = Html.component({
 			model.error !== null && h.p.class("text-xs text-destructive wrap-anywhere").children(model.error),
 		),
 });
+
+const mailboxCount = (count: number): string => {
+	if (count === 0) {
+		return "Nenhuma caixa conectada";
+	}
+	if (count === 1) {
+		return "1 caixa conectada";
+	}
+	return `${count} caixas conectadas`;
+};
+
+const rowAction = (login: Run | null, connected: number): string => {
+	if (login !== null && login.failed !== null) {
+		return "Tentar de novo";
+	}
+	if (connected > 0) {
+		return "Adicionar conta";
+	}
+	return "Entrar";
+};
 
 const RowMessage = UiSchema.TaggedEnum({
 	ClickedStartButton: {},
@@ -161,7 +189,7 @@ type RowMessage = typeof RowMessage.Type;
 
 const Flow = <M>(h: Html.H<M>, target: Login.Target, login: Run, onCancel: M) => {
 	const note = login.notes.at(-1);
-	return h.div.class("mt-2 space-y-2 rounded-lg border p-3").children(
+	return h.div.class("mt-3 space-y-2").children(
 		note !== undefined && h.p.class("text-xs text-muted-foreground").children(note),
 		login.url !== null && login.failed === null && h.div.class("space-y-1.5").children(
 			h.a.attrs({ href: login.url.link, target: "_blank", rel: "noreferrer" })
@@ -218,21 +246,22 @@ const Row = Html.component({
 	view: (h, model) => {
 		const { target, name, status, detail, login, emails } = h.props;
 		const flowing = login !== null && (login.state === "running" || login.failed !== null);
-		return h.div.class("border-b py-3 last:border-b-0").children(
+		return h.div.class("py-2").children(
 			h.div.class("flex items-center gap-3").children(
+				h.div.class(AVATAR).children(Icon(h, Mail, "size-4")),
 				h.div.class("min-w-0 flex-1").children(
 					h.p.class("truncate text-sm").children(name),
 					h.p.class("truncate text-xs text-muted-foreground").children(status),
 					detail !== null && h.p.class("truncate text-xs text-muted-foreground").children(detail),
 				),
-				Button(h, { size: "sm", variant: "outline" })
+				Button(h, emails.length === 0 ? { size: "sm", variant: "secondary" } : { size: "sm", variant: "ghost", class: "text-muted-foreground" })
 					.disabled(login?.state === "running")
 					.on("click", RowMessage.ClickedStartButton())
-					.children(login !== null && login.failed !== null ? "Tentar de novo" : "Entrar"),
+					.children(rowAction(login, emails.length)),
 			),
 			emails.length > 0 && MailboxList(h, { props: { emails } }),
-			login !== null && flowing && Flow(h, target, login, RowMessage.ClickedCancelButton()),
-			model.error !== null && h.p.class("mt-2 text-xs text-destructive wrap-anywhere").children(model.error),
+			login !== null && flowing && h.div.class("ml-11").children(Flow(h, target, login, RowMessage.ClickedCancelButton())),
+			model.error !== null && h.p.class("mt-2 pl-11 text-xs text-destructive wrap-anywhere").children(model.error),
 		);
 	},
 });
@@ -252,12 +281,13 @@ const ProviderMessage = UiSchema.TaggedEnum({
 	FailedStartLogin: { reason: Schema.String },
 	SucceededCancelLogin: {},
 	FailedCancelLogin: {},
-	ClickedDisconnectButton: { account: Schema.String },
+	RequestedOpenMenu: { account: Schema.String },
+	RequestedCloseMenu: {},
+	PickedMenuItem: { account: Schema.String, value: Schema.String },
 	ClickedKeepButton: {},
 	ClickedConfirmDisconnectButton: { account: Schema.String },
 	SucceededDisconnect: {},
 	FailedDisconnect: { reason: Schema.String },
-	ClickedRenameButton: { account: Schema.String, name: Schema.String },
 	UpdatedRenameInput: { text: Schema.String },
 	SubmittedRenameForm: {},
 	PressedEscapeInRename: {},
@@ -273,6 +303,18 @@ const accountLine = (account: Model.Account): string => {
 };
 
 const ignore = (): undefined => {};
+
+const AVATAR = "grid size-8 shrink-0 place-items-center rounded-full bg-foreground/7 text-[0.8rem] font-medium";
+const MENU_POSITIONER = "isolate z-50 m-0 overflow-visible border-0 bg-transparent p-0";
+const MENU_POPUP = "min-w-36 origin-(--transform-origin) rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none";
+const MENU_ITEM = "flex cursor-default items-center rounded-md px-2 py-1.5 outline-none select-none data-highlighted:bg-muted";
+
+const ACCOUNT_MENU = [
+	{ value: "rename", label: "Renomear" },
+	{ value: "disconnect", label: "Desconectar" },
+];
+
+const initialOf = (account: Model.Account): string => (Model.nameOf(account) ?? "?").slice(0, 1).toUpperCase();
 
 const disconnectNote = (account: Model.Account, provider: string): string => {
 	if (account.origin === "added") {
@@ -306,10 +348,11 @@ const ProviderRow = Html.component({
 		error: Schema.NullOr(Schema.String),
 		renaming: Schema.NullOr(Schema.String),
 		draft: Schema.String,
+		menu: Schema.NullOr(Schema.String),
 	}),
 	message: ProviderMessage,
 }).make({
-	init: () => ({ confirming: null, error: null, renaming: null, draft: "" }),
+	init: () => ({ confirming: null, error: null, renaming: null, draft: "", menu: null }),
 	update: {
 		ClickedAddButton: ($) =>
 			$.evolve({ error: null }).run(
@@ -333,7 +376,15 @@ const ProviderRow = Html.component({
 		FailedStartLogin: ($, { reason }) => $.evolve({ error: reason }),
 		SucceededCancelLogin: ($) => $.model,
 		FailedCancelLogin: ($) => $.model,
-		ClickedDisconnectButton: ($, { account }) => $.evolve({ confirming: account, error: null }),
+		RequestedOpenMenu: ($, { account }) => $.evolve({ menu: account }),
+		RequestedCloseMenu: ($) => $.evolve({ menu: null }),
+		PickedMenuItem: ($, { account, value }) => {
+			if (value === "disconnect") {
+				return $.evolve({ menu: null, confirming: account, error: null });
+			}
+			const name = $.props.accounts.find((candidate) => candidate.id === account)?.label ?? "";
+			return $.evolve({ menu: null, renaming: account, draft: name, confirming: null, error: null });
+		},
 		ClickedKeepButton: ($) => $.evolve({ confirming: null }),
 		ClickedConfirmDisconnectButton: ($, { account }) =>
 			$.evolve({ confirming: null, error: null }).run(
@@ -346,7 +397,6 @@ const ProviderRow = Html.component({
 			),
 		SucceededDisconnect: ($) => $.model,
 		FailedDisconnect: ($, { reason }) => $.evolve({ error: reason }),
-		ClickedRenameButton: ($, { account, name }) => $.evolve({ renaming: account, draft: name, confirming: null, error: null }),
 		UpdatedRenameInput: ($, { text }) => $.evolve({ draft: text }),
 		SubmittedRenameForm: ($) => {
 			const account = $.model.renaming;
@@ -370,18 +420,21 @@ const ProviderRow = Html.component({
 		const { target, accounts, login } = h.props;
 		const flowing = login !== null && (login.state === "running" || login.failed !== null);
 		const name = Model.PROVIDER_NAMES[target];
-		return h.div.class("rounded-xl border").children(
-			h.div.class("flex items-center gap-3 px-3 py-2.5").children(
-				h.p.class("min-w-0 flex-1 truncate text-sm font-medium").children(name),
-				Button(h, { size: "sm", variant: "outline" })
+		return h.div.class("space-y-1").children(
+			h.div.class("flex items-center gap-3").children(
+				h.div.class("flex min-w-0 flex-1 items-center gap-3").children(
+					h.div.class("grid size-8 shrink-0 place-items-center").children(Mark(h, target, "size-5")),
+					h.p.class("min-w-0 truncate text-sm font-medium").children(name),
+				),
+				Button(h, accounts.length === 0 ? { size: "sm", variant: "secondary" } : { size: "sm", variant: "ghost", class: "text-muted-foreground" })
 					.attr("aria-label", `Adicionar conta ${name}`)
 					.disabled(login?.state === "running")
 					.on("click", ProviderMessage.ClickedAddButton())
 					.children(Icon(h, Plus), login !== null && login.failed !== null ? "Tentar de novo" : "Adicionar conta"),
 			),
-			accounts.length === 0 && h.p.class("border-t px-3 py-2.5 text-xs text-muted-foreground").children("Nenhuma conta conectada."),
+			accounts.length === 0 && h.p.class("py-2 pl-11 text-xs text-muted-foreground").children("Nenhuma conta conectada."),
 			accounts.map((account) =>
-				h.div.key(account.id).class("border-t px-3 py-2.5").children(
+				h.div.key(account.id).class("py-2").children(
 					model.renaming === account.id
 						? h.form.class("flex items-center gap-1.5").on("submit", ProviderMessage.SubmittedRenameForm()).children(
 							Input(h, {
@@ -397,41 +450,57 @@ const ProviderRow = Html.component({
 									spellcheck: "false",
 								})
 								.onMount(FocusInput())
-								.on("keydown", ({ key }) => key === "Escape" ? ProviderMessage.PressedEscapeInRename() : ignore()),
+								.on("keydown", ({ key }) => key === "Escape" ? ProviderMessage.PressedEscapeInRename() : ignore(), { preventDefault: true }),
 							Button(h, { size: "xs" }).attr("type", "submit").children("Salvar"),
 							Button(h, { size: "xs", variant: "ghost" }).attr("type", "button").on("click", ProviderMessage.PressedEscapeInRename()).children("Cancelar"),
 						)
 						: h.div.class("flex items-center gap-3").children(
+							h.div.class(AVATAR).children(initialOf(account)),
 							h.div.class("min-w-0 flex-1").children(
 								h.p.class("truncate text-sm").children(accountLine(account)),
 								h.p.class("truncate text-xs text-muted-foreground").children(
 									account.label !== null && account.email !== null ? `${account.email} · ${originLine(account)}` : originLine(account),
 								),
 							),
-							Button(h, { size: "icon-xs", variant: "ghost" })
-								.attr("aria-label", `Renomear ${accountLine(account)}`)
-								.on("click", ProviderMessage.ClickedRenameButton({ account: account.id, name: account.label ?? "" }))
-								.children(Icon(h, Pencil)),
 							model.confirming === account.id
 								? h.div.class("flex items-center gap-1").children(
 									Button(h, { size: "xs", variant: "ghost" }).on("click", ProviderMessage.ClickedKeepButton()).children("Manter"),
 									Button(h, { size: "xs", variant: "destructive" })
+										.disabled(h.isRunning(Api.DisconnectAccount))
 										.on("click", ProviderMessage.ClickedConfirmDisconnectButton({ account: account.id }))
 										.children("Desconectar"),
 								)
-								: Button(h, { size: "xs", variant: "ghost" })
-									.attr("aria-label", `Desconectar ${accountLine(account)}`)
-									.disabled(h.isRunning(Api.DisconnectAccount))
-									.on("click", ProviderMessage.ClickedDisconnectButton({ account: account.id }))
-									.children("Desconectar"),
+								: Menu(h, {
+									props: { open: model.menu === account.id, items: ACCOUNT_MENU, modal: false, side: "bottom", align: "end", sideOffset: 4 },
+									onEmit: {
+										RequestedOpen: () => ProviderMessage.RequestedOpenMenu({ account: account.id }),
+										RequestedClose: () => ProviderMessage.RequestedCloseMenu(),
+										Picked: ({ value }) => ProviderMessage.PickedMenuItem({ account: account.id, value }),
+										Highlighted: ignore,
+										RequestedQuery: ignore,
+										Settled: ignore,
+									},
+									view: (menu) =>
+										h.div.class("contents").children(
+											menu.trigger({ element: Button(h, { size: "icon-xs", variant: "ghost" }).attr("aria-label", `Opções de ${accountLine(account)}`) })
+												.children(Icon(h, Ellipsis)),
+											menu.positioner(h.div.class(MENU_POSITIONER)).children(
+												menu.popup(h.div.class(MENU_POPUP)).children(
+													ACCOUNT_MENU.map((entry) =>
+														menu.item({ element: h.div.class(entry.value === "disconnect" ? `${MENU_ITEM} text-destructive` : MENU_ITEM), value: entry.value }).children(entry.label),
+													),
+												),
+											),
+										),
+								}),
 						),
-					model.confirming === account.id && h.p.class("mt-1.5 text-xs text-muted-foreground").children(
+					model.confirming === account.id && h.p.class("mt-1.5 pl-11 text-xs text-muted-foreground").children(
 						disconnectNote(account, name),
 					),
 				),
 			),
-			login !== null && flowing && h.div.class("border-t p-3").children(Flow(h, target, login, ProviderMessage.ClickedCancelButton())),
-			model.error !== null && h.p.class("border-t px-3 py-2.5 text-xs text-destructive wrap-anywhere").children(model.error),
+			login !== null && flowing && h.div.class("ml-11 rounded-lg bg-muted/40 px-3 pb-3").children(Flow(h, target, login, ProviderMessage.ClickedCancelButton())),
+			model.error !== null && h.p.class("py-2 pl-11 text-xs text-destructive wrap-anywhere").children(model.error),
 		);
 	},
 });
@@ -447,7 +516,6 @@ export const Accounts = Html.component({
 			onChange: (result) => AccountsMessage.SettledLogins({ key: settledKey(AsyncResult.getOrElse(result, (): Runs => ({}))) }),
 		},
 		accounts: { query: Api.Accounts, args: () => ({}) },
-		mailboxes: { query: Api.Mailboxes, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ settled: "" }),
@@ -462,36 +530,62 @@ export const Accounts = Html.component({
 	view: (h) => {
 		const runs = AsyncResult.getOrElse(h.queries.logins, (): Runs => ({}));
 		const accounts = AsyncResult.getOrElse(h.queries.accounts, () => []);
-		const emails = AsyncResult.getOrElse(h.queries.mailboxes, () => []);
-		const gmail = Login.TARGETS.find((target) => target.id === "gmail");
-		return h.div.children(
-			Field(h, "Modelos").children(
-				h.div.class("space-y-3").children(
-					Model.Provider.literals.map((provider) =>
-						ProviderRow(h, {
-							key: provider,
-							props: {
-								target: provider,
-								accounts: accounts.filter((account) => account.provider === provider && (account.origin === "added" || account.status !== "disconnected")),
-								login: runs[provider] ?? null,
-							},
-						}),
-					),
-				),
-			),
-			gmail !== undefined && Field(h, "Apps").children(
-				Row(h, {
-					key: gmail.id,
+		return h.div.class("space-y-6").children(
+			Model.Provider.literals.map((provider) =>
+				ProviderRow(h, {
+					key: provider,
 					props: {
-						target: gmail.id,
-						name: gmail.name,
-						status: `${emails.length} conta(s) · ${gmail.how}`,
-						detail: null,
-						login: runs[gmail.id] ?? null,
-						emails,
+						target: provider,
+						accounts: accounts.filter((account) => account.provider === provider && (account.origin === "added" || account.status !== "disconnected")),
+						login: runs[provider] ?? null,
 					},
 				}),
 			),
 		);
 	},
 }).pipe(Component.provide(Layer.mergeAll(Logins.layer, RefreshAccounts.layer)));
+
+export const Apps = Html.component({
+	name: "Apps",
+	model: Schema.Struct({ settled: Schema.String }),
+	message: AccountsMessage,
+	queries: {
+		logins: {
+			query: Logins,
+			args: () => ({}),
+			onChange: (result) => AccountsMessage.SettledLogins({ key: settledKey(AsyncResult.getOrElse(result, (): Runs => ({}))) }),
+		},
+		mailboxes: { query: Api.Mailboxes, args: () => ({}) },
+	},
+}).make({
+	init: () => ({ settled: "" }),
+	update: {
+		SettledLogins: ($, { key }) => {
+			if (key === "" || key === $.model.settled) {
+				return $.model;
+			}
+			return $.evolve({ settled: key }).run(RefreshMailboxes.make());
+		},
+	},
+	view: (h) => {
+		const runs = AsyncResult.getOrElse(h.queries.logins, (): Runs => ({}));
+		const emails = AsyncResult.getOrElse(h.queries.mailboxes, () => []);
+		const gmail = Login.TARGETS.find((target) => target.id === "gmail");
+		if (gmail === undefined) {
+			return h.div;
+		}
+		return h.div.children(
+			Row(h, {
+				key: gmail.id,
+				props: {
+					target: gmail.id,
+					name: gmail.name,
+					status: mailboxCount(emails.length),
+					detail: null,
+					login: runs[gmail.id] ?? null,
+					emails,
+				},
+			}),
+		);
+	},
+}).pipe(Component.provide(Layer.mergeAll(Logins.layer, RefreshMailboxes.layer)));

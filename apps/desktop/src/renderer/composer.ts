@@ -23,7 +23,7 @@ const FORM = "column pt-2 pb-5 short:pb-2.5";
 const TILES = "flex flex-wrap gap-2 px-3 pt-3";
 const TILE = "relative grid size-16 place-items-center overflow-hidden rounded-xl border border-border bg-muted text-muted-foreground";
 const REMOVE = "-right-1.5 -top-1.5 absolute z-10 grid size-5 place-items-center rounded-full bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80";
-const GROUP = "group/input-group relative flex w-full min-w-0 flex-col rounded-3xl border border-input bg-card shadow-md transition-colors outline-none has-[[data-slot=input-group-control]:focus-visible]:border-ring";
+const GROUP = "group/input-group relative flex w-full min-w-0 flex-col rounded-3xl bg-muted transition-shadow outline-none has-[[data-slot=input-group-control]:focus-visible]:ring-2 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/40";
 const ROW = "flex w-full items-end";
 const TEXTAREA = "flex field-sizing-content w-full flex-1 resize-none rounded-none border-0 bg-transparent px-2.5 py-3 text-sm shadow-none ring-0 transition-colors outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-44 min-h-0";
 const ADDON = "flex h-auto cursor-text items-center justify-center gap-2 py-1.5 text-sm font-medium text-muted-foreground select-none [&>svg:not([class*='size-'])]:size-4";

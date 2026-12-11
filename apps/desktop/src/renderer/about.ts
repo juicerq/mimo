@@ -59,7 +59,7 @@ const STAR = "mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounde
 const EMPTY = "px-2 py-6 text-center text-sm text-muted-foreground";
 const SEARCH_ID = "model-search";
 
-const TEXTAREA = "flex field-sizing-content max-h-64 min-h-24 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
+const TEXTAREA = "flex field-sizing-content max-h-64 min-h-24 w-full rounded-lg bg-muted px-3 py-2.5 text-sm transition-shadow outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:ring-2 aria-invalid:ring-destructive/40";
 
 const keyOf = (model: Pick<Model.Selection, "account" | "id">): string => `${model.account}|${model.id}`;
 
@@ -310,7 +310,7 @@ const ModelPicker = (
 		view: (popover) =>
 			h.div.class("contents").children(
 				popover.trigger({
-					element: Button(h, { variant: "outline", class: "h-auto! w-full justify-between! py-1.5 font-normal! [&_svg:not([class*='size-'])]:size-4" }).attr("aria-label", "Modelo"),
+					element: Button(h, { variant: "secondary", class: "h-auto! w-full justify-between! px-3! py-2 font-normal! [&_svg:not([class*='size-'])]:size-4" }).attr("aria-label", "Modelo"),
 				}).children(
 					h.span.class("flex min-w-0 items-center gap-2").children(
 						Mark(h, selection.provider, "size-4 shrink-0"),

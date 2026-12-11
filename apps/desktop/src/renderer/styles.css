@@ -159,6 +159,12 @@
 	--success: oklch(0.627 0.194 149.214);
 	--warning: oklch(0.666 0.179 58.318);
 	--scrim: oklch(0 0 0 / 20%);
+	--token-keyword: oklch(0.5 0.2 305);
+	--token-string: oklch(0.48 0.14 150);
+	--token-function: oklch(0.5 0.15 245);
+	--token-number: oklch(0.55 0.15 55);
+	--token-type: oklch(0.5 0.1 195);
+	--token-comment: oklch(0.58 0 0);
 }
 
 .dark {
@@ -191,6 +197,12 @@
 	--success: oklch(0.723 0.219 149.579);
 	--warning: oklch(0.769 0.188 70.08);
 	--scrim: oklch(0 0 0 / 50%);
+	--token-keyword: oklch(0.78 0.13 305);
+	--token-string: oklch(0.82 0.12 150);
+	--token-function: oklch(0.8 0.1 240);
+	--token-number: oklch(0.82 0.12 70);
+	--token-type: oklch(0.82 0.09 195);
+	--token-comment: oklch(0.62 0 0);
 }
 
 @layer base {
@@ -337,12 +349,12 @@
 		}
 
 		& :not(pre) > code {
-			@apply rounded-full bg-background px-1.5 py-px;
+			@apply rounded-md bg-background px-1.5 py-px;
 			font-size: 0.875em;
 		}
 
 		& pre {
-			@apply overflow-x-auto rounded-xl border border-border-strong bg-background px-3.5 py-3 text-xs leading-relaxed wrap-normal;
+			@apply overflow-x-auto px-3.5 pb-3 text-xs leading-relaxed wrap-normal;
 		}
 
 		& table {
@@ -350,7 +362,7 @@
 		}
 
 		& :is(th, td) {
-			@apply border-b border-border-strong py-1.5 pr-5 text-left;
+			@apply border-b border-border py-1.5 pr-5 text-left;
 		}
 
 		& th {
@@ -359,6 +371,43 @@
 
 		& blockquote {
 			@apply border-l-2 border-border-strong pl-3.5 text-muted-foreground;
+		}
+
+		& :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag, .hljs-meta .hljs-keyword) {
+			color: var(--token-keyword);
+		}
+
+		& :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-variable) {
+			color: var(--token-string);
+		}
+
+		& :is(.hljs-title.function_, .hljs-function .hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+			color: var(--token-function);
+		}
+
+		& :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+			color: var(--token-number);
+		}
+
+		& :is(.hljs-built_in, .hljs-type, .hljs-title.class_, .hljs-class .hljs-title, .hljs-attr, .hljs-attribute, .hljs-name) {
+			color: var(--token-type);
+		}
+
+		& :is(.hljs-comment, .hljs-quote, .hljs-meta) {
+			color: var(--token-comment);
+			font-style: italic;
+		}
+
+		& .hljs-deletion {
+			@apply text-destructive;
+		}
+
+		& .hljs-emphasis {
+			font-style: italic;
+		}
+
+		& .hljs-strong {
+			font-weight: 600;
 		}
 
 		& a {

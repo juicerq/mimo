@@ -1,4 +1,6 @@
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 const LABELS = new Map<string, string>([
 	["bash", "Rodou um comando"],
@@ -76,6 +78,22 @@ export const fields = (input: unknown, whole = false): readonly (readonly [strin
 	}
 	return Object.entries(input).map(([key, value]) => [key, whole ? valueText(value) : truncate(valueText(value))]);
 };
+
+const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
+
+const OUTPUT_FIELDS = 8;
+
+export const outputFields = (text: string): readonly (readonly [string, string])[] | null =>
+	Option.match(decodeObject(text), {
+		onNone: () => null,
+		onSome: (value) => {
+			const rows = fields(value);
+			if (rows.length === 0 || rows.length > OUTPUT_FIELDS) {
+				return null;
+			}
+			return rows;
+		},
+	});
 
 export const long = (input: unknown): boolean => fields(input, true).some(([, value]) => value.length > DETAIL_CHARACTERS);
 

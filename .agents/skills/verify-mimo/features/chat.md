@@ -5,10 +5,10 @@ O usuário escreve no campo `Mensagem`, aperta Enter e vê a resposta chegar aos
 ## Sub-features
 
 - `chat-send` envia com Enter ou com o botão `Enviar`; `Shift+Enter` quebra a linha.
-- `chat-reply` mostra a resposta em markdown numa bolha do bot.
-- `chat-status` mostra `Pensando`, `Trabalhando` ou `Respondendo`, com o relógio do turno.
+- `chat-reply` mostra a resposta em markdown numa bolha do bot, com o rosto do bot ao lado da primeira bolha de cada sequência. Um bloco de código mostra a linguagem, um botão para copiar e o código com cores (`lowlight`, só as linguagens comuns; o resto fica em texto puro).
+- `chat-status` mostra `Pensando`, `Trabalhando` ou `Respondendo`, com o relógio do turno, sempre visível.
 - `chat-stop` para o turno pelo botão `Parar`; a conversa ganha `Você parou`.
-- `chat-tools` mostra a linha de cada tool com o nome em `code`, só com o Detalhe em `Completo`.
+- `chat-tools` mostra a linha de cada tool, só com o Detalhe em `Completo`. Cada linha é recolhível: fechada traz o verbo e o alvo (`Rodou um comando · sleep 12`), aberta traz os campos da chamada e o resultado; a ferramenta em curso gira.
 - `chat-context` mantém o contexto entre turnos.
 - `chat-error` mostra a falha do turno na conversa, sem derrubar o app; o bot fica `falhou`.
 

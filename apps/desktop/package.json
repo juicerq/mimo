@@ -16,7 +16,10 @@
 		"@mimo/contracts": "workspace:*",
 		"blobatar": "2.7.0",
 		"effect": "4.2.1",
-		"lucide": "1.47.0"
+		"highlight.js": "11.12.0",
+		"lowlight": "3.3.0",
+		"lucide": "1.47.0",
+		"miautar": "0.2.0"
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "4.3.3",

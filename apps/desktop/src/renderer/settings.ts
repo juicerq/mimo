@@ -1,20 +1,20 @@
-import { KeyRound, Settings as SettingsIcon, SlidersHorizontal } from "lucide";
+import { KeyRound, LayoutGrid, Settings as SettingsIcon, SlidersHorizontal } from "lucide";
 import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { makeToggleGroup } from "effect/ui/kit/ToggleGroup";
-import { Accounts } from "./accounts.ts";
+import { Accounts, Apps } from "./accounts.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { DETAIL_NAMES, THEME_NAMES, WIDTH_NAMES } from "./preferences.ts";
 import { Panel, type Pane as PaneEntry } from "./panel.ts";
-import { Field } from "./ui.ts";
 
-const Pane = Schema.Literals(["app", "accounts"]);
+const Pane = Schema.Literals(["general", "accounts", "apps"]);
 type Pane = typeof Pane.Type;
 
 const PANES: readonly PaneEntry<Pane>[] = [
-	{ id: "app", name: "Aplicativo", icon: SlidersHorizontal },
+	{ id: "general", name: "Geral", icon: SlidersHorizontal },
 	{ id: "accounts", name: "Contas", icon: KeyRound },
+	{ id: "apps", name: "Aplicativos", icon: LayoutGrid },
 ];
 
 const SettingsMessage = UiSchema.TaggedEnum({
@@ -35,21 +35,26 @@ const ThemeGroup = makeToggleGroup({ value: Theme });
 const LevelGroup = makeToggleGroup({ value: Detail });
 const WidthGroup = makeToggleGroup({ value: Width });
 
-const TOGGLES = "flex w-full flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5";
-const TOGGLE = "inline-flex h-7 min-w-7 flex-1 shrink-0 items-center justify-center gap-1 rounded-md bg-transparent px-2.5 text-[0.8rem] font-medium whitespace-nowrap text-muted-foreground transition-all outline-none hover:bg-transparent hover:text-foreground focus:z-10 focus-visible:z-10 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+const TOGGLES = "inline-flex shrink-0 flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5";
+const TOGGLE = "inline-flex h-7 min-w-18 shrink-0 items-center justify-center gap-1 rounded-md bg-transparent px-3 text-[0.8rem] font-medium whitespace-nowrap text-muted-foreground transition-all outline-none hover:bg-transparent hover:text-foreground focus:z-10 focus-visible:z-10 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
 
 type Group<V extends string> = ReturnType<typeof makeToggleGroup<V>>;
 
 const Setting = <V extends string>(h: Html.H<SettingsMessage>, options: {
 	readonly key: string;
 	readonly label: string;
+	readonly hint: string;
 	readonly group: Group<V>;
 	readonly value: V;
 	readonly items: readonly V[];
 	readonly names: Readonly<Record<V, string>>;
 	readonly onToggle: (value: readonly V[]) => SettingsMessage;
 }) =>
-	Field(h, options.label).children(
+	h.div.class("flex items-center justify-between gap-6 py-3").children(
+		h.div.class("min-w-0").children(
+			h.p.class("text-sm font-medium").children(options.label),
+			h.p.class("text-xs text-muted-foreground").children(options.hint),
+		),
 		options.group(h, {
 			key: options.key,
 			props: { value: [options.value], items: options.items.map((value) => ({ value })) },
@@ -63,13 +68,14 @@ const Setting = <V extends string>(h: Html.H<SettingsMessage>, options: {
 
 const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly theme: Theme; readonly level: Detail; readonly width: Width }) => {
 	switch (pane) {
-		case "app":
+		case "general":
 			return {
-				title: "Aplicativo",
+				title: "Geral",
 				body: [
 					Setting(h, {
 						key: "theme",
 						label: "Tema",
+						hint: "Cores da janela e da conversa.",
 						group: ThemeGroup,
 						value: preferences.theme,
 						items: Theme.literals,
@@ -79,6 +85,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 					Setting(h, {
 						key: "level",
 						label: "Detalhe",
+						hint: "Completo mostra também cada ferramenta que o bot usa.",
 						group: LevelGroup,
 						value: preferences.level,
 						items: Detail.literals,
@@ -88,6 +95,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 					Setting(h, {
 						key: "width",
 						label: "Largura do chat",
+						hint: "Quanto da janela a conversa ocupa.",
 						group: WidthGroup,
 						value: preferences.width,
 						items: Width.literals,
@@ -98,6 +106,8 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 			};
 		case "accounts":
 			return { title: "Contas", body: [Accounts(h, {})] };
+		case "apps":
+			return { title: "Aplicativos", body: [Apps(h, {})] };
 	}
 };
 
@@ -108,7 +118,7 @@ export const Settings = Html.component({
 	message: SettingsMessage,
 	events: SettingsEvents,
 }).make({
-	init: () => ({ open: false, tip: false, pane: "app" }),
+	init: () => ({ open: false, tip: false, pane: "general" }),
 	update: {
 		RequestedOpenSettingsDialog: ($) => $.evolve({ open: true, tip: false }),
 		RequestedCloseSettingsDialog: ($) => $.evolve({ open: false }),

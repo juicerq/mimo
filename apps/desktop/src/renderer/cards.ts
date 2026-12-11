@@ -19,14 +19,15 @@ import * as Tools from "./tools.ts";
 import { buttonClass, cx, Icon } from "./ui.ts";
 
 const BUBBLES = {
-	you: "ml-auto rounded-br-none bg-primary whitespace-pre-wrap text-primary-foreground",
-	bot: "rounded-bl-none bg-muted",
+	you: "ml-auto rounded-br-sm bg-foreground/11 whitespace-pre-wrap dark:bg-foreground/20",
+	bot: "rounded-bl-sm bg-muted",
 };
-const QUOTE = "mt-3 rounded-r-md border-l-2 border-foreground/25 bg-black/15 px-3 py-2";
+const QUOTE = "mt-3 rounded-xl bg-background/60 p-3";
+const CHIP = "h-8 rounded-lg px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
 const LINK = "h-auto! p-0! text-xs!";
 const GMAIL_SCOPE = "ler, rascunhar e enviar e-mail em seu nome";
 const INPUT =
-	"h-7 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
+	"h-8 w-full min-w-0 rounded-lg bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50";
 const EMAIL_LABELS = new Map([
 	["account", "De"],
 	["to", "Para"],
@@ -35,15 +36,17 @@ const EMAIL_LABELS = new Map([
 	["threadId", "Thread"],
 ]);
 
-export const Bubble = <M>(h: Html.H<M>, from: keyof typeof BUBBLES, options: { readonly flush?: boolean } = {}) =>
-	h.div.class("w-fit max-w-[min(85%,65ch)] rounded-2xl px-4 py-2.5 wrap-anywhere", options.flush !== true && "mt-5", BUBBLES[from]);
+export const Bubble = <M>(h: Html.H<M>, from: keyof typeof BUBBLES, options: { readonly flush?: boolean; readonly joined?: boolean } = {}) =>
+	h.div.class("w-fit max-w-[min(85%,65ch)] rounded-2xl px-4 py-2.5 wrap-anywhere", options.flush !== true && (options.joined === true ? "mt-1.5" : "mt-5"), BUBBLES[from]);
 
-export const Fields = <M>(h: Html.H<M>, rows: readonly (readonly [string, string])[], options: { readonly labels?: ReadonlyMap<string, string>; readonly class?: string } = {}) => {
+const KEYS = "grid-cols-[max-content_minmax(0,1fr)]";
+
+export const Fields = <M>(h: Html.H<M>, rows: readonly (readonly [string, string])[], options: { readonly labels?: ReadonlyMap<string, string>; readonly class?: string; readonly keys?: string } = {}) => {
 	if (rows.length === 0) {
 		return null;
 	}
 	return h.dl
-		.class("grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-xs leading-relaxed", options.class)
+		.class("grid gap-x-3 gap-y-0.5 font-mono text-xs leading-relaxed", options.keys ?? KEYS, options.class)
 		.children(
 			rows.flatMap(([key, value]) => [
 				h.dt.key(`${key}:key`).class("text-muted-foreground").children(options.labels?.get(key) ?? key),
@@ -161,7 +164,7 @@ const choiceButton = (h: InquiryHtml, name: string, value: string, label: string
 	h.button
 		.key(`${name}:${value}`)
 		.attrs({ type: "button", role: "radio", "aria-checked": selected ? "true" : "false" })
-		.class(buttonClass(selected ? "default" : "outline", "sm"))
+		.class(cx(CHIP, selected ? "bg-primary text-primary-foreground" : "bg-background text-foreground hover:bg-background/60"))
 		.on("click", InquiryMessage.ChangedField({ name, value }))
 		.children(label);
 
@@ -201,14 +204,15 @@ export const Inquiry = Html.component({
 		const complete = form.fields.every((field) => (model.values[field.name] ?? "").trim() !== "");
 		return Bubble(h, "bot").attrs({ role: "group", "aria-label": "Pergunta do bot" }).children(
 			h.p.children(approval.bot === name ? form.title : [h.strong.children(approval.bot), ": ", form.title]),
-			h.div.class(cx(QUOTE, "flex flex-col gap-3")).children(
-				form.fields.map((field) =>
-					h.div.key(field.name).class("flex flex-col gap-1.5").children(
-						h.span.class("text-xs text-muted-foreground").children(field.label),
-						fieldControl(h, field, model.values[field.name] ?? ""),
+			outcome === null &&
+				h.div.class(cx(QUOTE, "flex flex-col gap-3")).children(
+					form.fields.map((field) =>
+						h.div.key(field.name).class("flex flex-col gap-1.5").children(
+							h.span.class("text-xs text-muted-foreground").children(field.label),
+							fieldControl(h, field, model.values[field.name] ?? ""),
+						),
 					),
 				),
-			),
 			h.div.class("mt-3 flex justify-end pl-3").children(
 				outcome === null
 					? h.div.class("flex gap-2").children(

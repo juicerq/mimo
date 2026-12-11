@@ -95,7 +95,7 @@ _Evitar_: Resposta livre, texto do modelo, streaming
 _Dono_: a tool, `apps/agent/src/toolkit.ts` (`SendMessage`); aceitação e Registro, `apps/agent/src/records.ts` (`speak`, `lastMessage`); a Fala final sem a tool, `apps/agent/src/conversations.ts` (`settle`); como falar, `apps/agent/src/instructions/base.md`
 
 **Detalhe**:
-Tudo que aparece na conversa e não é a entrega da pessoa nem a Fala do Bot: a tool e o disparo de uma Rotina. A pessoa escolhe quanto ver em Configurações: Breve mostra uma linha por item e Completo acrescenta a chamada da tool e o conteúdo. O card do Gmail e o card do Navegador aparecem nos dois níveis, porque pedem uma resposta dela.
+Tudo que aparece na conversa e não é a entrega da pessoa nem a Fala do Bot: a tool e o disparo de uma Rotina. A pessoa escolhe quanto ver em Configurações: Breve mostra uma linha por item e Completo acrescenta a chamada da tool e o conteúdo, cada uma numa linha que abre e fecha. O card do Gmail e o card do Navegador aparecem nos dois níveis, porque pedem uma resposta dela.
 _Evitar_: Tool view, log, verbosidade
 _Dono_: `apps/desktop/src/renderer/transcript.ts` (`verbose`, o filtro por nível); o nome de cada tool na tela, `apps/desktop/src/renderer/tools.ts`; a preferência, `apps/desktop/src/renderer/preferences.ts` (`Detail`)
 
@@ -155,7 +155,7 @@ _Evitar_: Sidebar, drawer, detalhes
 _Dono_: `apps/desktop/src/renderer/info.ts` (abrir e fechar); o conteúdo, `apps/desktop/src/renderer/about.ts`; o que lembra, a preferência `mimo:info` em `packages/contracts/src/preferences.ts`
 
 **Configurações**:
-A janela da engrenagem, com Aplicativo (tema, Detalhe e a largura do chat: confortável, larga ou total) e Contas (entrar no Claude e na OpenAI, adicionar outra Conta de cada um sem tirar a atual, ver as Contas encontradas na máquina, dar um nome a cada Conta, desconectar qualquer Conta, e entrar no Gmail). É administração: o que vale para o app todo, não para um Bot. Tem o tamanho do diálogo do t3code (até 80 rem por 60 rem) e borra o app atrás; o Uso usa o mesmo esqueleto.
+A janela da engrenagem, com Geral (tema, Detalhe e a largura do chat: confortável, larga ou total), Contas (entrar no Claude e na OpenAI, adicionar outra Conta de cada um sem tirar a atual, ver as Contas encontradas na máquina, dar um nome a cada Conta e desconectar qualquer Conta) e Aplicativos (entrar no Gmail e desconectar as caixas). É administração: o que vale para o app todo, não para um Bot. Tem o tamanho do diálogo do t3code (até 80 rem por 60 rem) e borra o app atrás; o Uso usa o mesmo esqueleto.
 _Evitar_: Preferências, opções, painel
 _Dono_: `apps/desktop/src/renderer/settings.ts`; o esqueleto dos dois diálogos, `apps/desktop/src/renderer/panel.ts`; as contas, `apps/desktop/src/renderer/accounts.ts`; os logins, `apps/agent/src/logins.ts` e `apps/desktop/src/renderer/logins.ts`; a largura, a preferência `mimo:width` em `packages/contracts/src/preferences.ts`
 

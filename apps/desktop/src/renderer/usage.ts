@@ -105,18 +105,20 @@ const windowRow = <M>(h: Html.H<M>, window: Usage.Window, now: number) => {
 };
 
 const limitsCard = <M>(h: Html.H<M>, entry: Usage.Limits, now: number) =>
-	h.section.key(entry.account).class("flex flex-col gap-4 rounded-xl border p-4").children(
-		h.header.class("flex items-center gap-2.5").children(
-			Mark(h, entry.provider, "size-5 shrink-0"),
+	h.section.key(entry.account).class("flex flex-col gap-4").children(
+		h.header.class("flex items-center gap-3").children(
+			h.div.class("grid size-8 shrink-0 place-items-center").children(Mark(h, entry.provider, "size-5")),
 			h.div.class("min-w-0 flex-1").children(
 				h.p.class("text-sm font-medium").children(PROVIDER_NAMES[entry.provider]),
 				h.p.class("truncate text-xs text-muted-foreground").children([entry.label, entry.email].filter((part) => part !== null).join(" · ") || entry.account),
 			),
-			entry.plan !== null && h.span.class("rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground capitalize").children(entry.plan),
+			entry.plan !== null && h.span.class("rounded-full bg-foreground/7 px-2.5 py-0.5 text-xs text-muted-foreground capitalize").children(entry.plan),
 		),
-		entry.windows.map((window) => windowRow(h, window, now)),
-		entry.windows.length === 0 &&
-			h.p.class("text-xs text-muted-foreground").children(entry.problem ?? "Este plano não informa limites."),
+		h.div.class("flex flex-col gap-4 pl-11").children(
+			entry.windows.map((window) => windowRow(h, window, now)),
+			entry.windows.length === 0 &&
+				h.p.class("text-xs text-muted-foreground").children(entry.problem ?? "Este plano não informa limites."),
+		),
 	);
 
 const limitsPane = <M>(h: Html.H<M>, result: AsyncResult.AsyncResult<readonly Usage.Limits[], unknown>, now: number) => {
@@ -127,7 +129,7 @@ const limitsPane = <M>(h: Html.H<M>, result: AsyncResult.AsyncResult<readonly Us
 	if (entries.length === 0) {
 		return h.p.class("py-6 text-sm text-muted-foreground").children("Nenhuma conta conectada. Conecte uma em Configurações, Contas.");
 	}
-	return h.div.class("flex flex-col gap-3").children(
+	return h.div.class("flex flex-col gap-8").children(
 		h.p.class("text-sm text-muted-foreground").children("O quanto de cada plano já foi usado, direto do provedor. Os bots gastam do mesmo plano que você."),
 		entries.map((entry) => limitsCard(h, entry, now)),
 	);
@@ -161,7 +163,7 @@ const botsPane = <M>(h: Html.H<M>, result: AsyncResult.AsyncResult<readonly Usag
 	const tokens = rows.reduce((sum, row) => sum + total(row), 0);
 	return h.div.children(
 		h.p.class("text-sm text-muted-foreground").children(`Últimos ${Usage.DAYS} dias: ${COUNT.format(tokens)} tokens em ${turns} ${turns === 1 ? "turno" : "turnos"}. O cache de contexto não entra na conta.`),
-		h.ul.class("mt-2 divide-y").children(rows.map((row) => botRow(h, row, biggest, now))),
+		h.ul.class("mt-2").children(rows.map((row) => botRow(h, row, biggest, now))),
 	);
 };
 

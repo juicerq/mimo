@@ -12,9 +12,9 @@ const TIP_POPUP = "relative z-50 inline-flex w-fit max-w-xs origin-(--transform-
 const TIP_ARROW = "z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=top]:-bottom-2.5";
 const BACKDROP = "fixed inset-0 isolate z-50 dialog-backdrop";
 const POPUP = "fixed inset-4 z-50 m-auto flex max-h-[60rem] max-w-[80rem] gap-0 overflow-hidden rounded-2xl border bg-background text-sm text-foreground shadow-2xl/40 outline-none sm:inset-6 lg:inset-10";
-const NAV = "flex w-52 shrink-0 flex-col gap-0.5 border-r p-3 surface-sidebar";
-const NAV_ITEM = "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-muted-foreground hover:surface-sidebar-hover aria-[current=true]:text-foreground aria-[current=true]:surface-sidebar-active";
-const TITLE = "pt-5 pb-4 text-xl leading-snug font-semibold";
+const NAV = "flex w-52 shrink-0 flex-col gap-1.5 border-r p-3 surface-sidebar";
+const NAV_ITEM = "flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground hover:surface-sidebar-hover aria-[current=true]:text-foreground aria-[current=true]:surface-sidebar-active";
+const TITLE = "pt-4 pb-6 text-xl leading-snug font-semibold";
 
 export interface Pane<Id extends string> {
 	readonly id: Id;
@@ -22,7 +22,7 @@ export interface Pane<Id extends string> {
 	readonly icon: IconNode;
 }
 
-interface Options<M, Id extends string, R> {
+interface Options<M, Id extends string, Body> {
 	readonly open: boolean;
 	readonly tip: boolean;
 	readonly label: string;
@@ -30,7 +30,7 @@ interface Options<M, Id extends string, R> {
 	readonly panes: readonly Pane<Id>[];
 	readonly pane: Id;
 	readonly title: string;
-	readonly body: View.Input<M, R>;
+	readonly body: Body;
 	readonly on: {
 		readonly open: M;
 		readonly close: M;
@@ -40,7 +40,7 @@ interface Options<M, Id extends string, R> {
 	};
 }
 
-export const Panel = <M, Id extends string, R>(h: Html.H<M>, options: Options<M, Id, R>) =>
+export const Panel = <M, Id extends string, Body extends View.Input<M, unknown>>(h: Html.H<M>, options: Options<M, Id, Body>) =>
 	Dialog(h, {
 		props: { open: options.open },
 		onEmit: {
@@ -85,7 +85,7 @@ export const Panel = <M, Id extends string, R>(h: Html.H<M>, options: Options<M,
 								options.body,
 							),
 						),
-						dialog.close(Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-2 right-2" })).children(
+						dialog.close(Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-4 right-4" })).children(
 							Icon(h, X),
 							h.span.class("sr-only").children("Close"),
 						),

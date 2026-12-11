@@ -12,7 +12,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
 import type { IconNode } from "lucide";
-import { CircleX, Clock, MessageSquare, RotateCcw, Send, Square, TriangleAlert, Wrench } from "lucide";
+import { ChevronRight, CircleX, Clock, LoaderCircle, MessageSquare, RotateCcw, Send, Square, TriangleAlert, Wrench } from "lucide";
 import { Avatar } from "./avatar.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
@@ -33,6 +33,9 @@ const DOCK =
 	"sticky bottom-0 order-first shrink-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-10 before:bg-linear-to-t before:from-background";
 const LABEL = "shrink-0";
 const GIST = "truncate before:mr-1.5 before:content-['·']";
+const TOOL_KEYS = "grid-cols-[8rem_minmax(0,1fr)]";
+const FACE = 28;
+const LANE = "pl-9";
 const TONES = {
 	warn: { line: null, icon: "text-warning" },
 	err: { line: "text-destructive", icon: null },
@@ -110,49 +113,89 @@ const eventLine = <R>(h: Tags, options: LineOptions<R>) => {
 
 const eventBody = <R>(h: Tags, ...children: readonly View.Input<Message, R>[]) => h.div.class("mx-auto mt-2 max-w-xl text-left wrap-anywhere").children(...children);
 
-const toolView = (h: Tags, row: Kind<"tool">) => {
-	const label = Tools.label(row.name);
-	const failed = row.result?.failed === true;
-	const text = row.result?.text ?? "";
-	return eventLine(h, {
-		tone: failed ? "err" : null,
-		icon: Wrench,
-		head: [
-			label === null ? h.code.class(LABEL).children(row.name) : h.span.class(LABEL).children(label),
-			h.span.class(GIST).children(failed ? "não deu certo" : Tools.gist(row.name, row.input)),
-		],
-		peer: null,
-		body: eventBody(
-			h,
-			Fields(h, Tools.fields(row.input)),
-			text.trim() !== "" &&
-				h.pre
-					.class(
-						"mt-2 max-h-60 overflow-auto rounded-xl border bg-subtle px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap",
-						failed ? "text-destructive" : "text-foreground",
-					)
-					.children(Tools.truncate(text)),
-		),
-	});
+const toolIcon = (row: Kind<"tool">, busy: boolean): IconNode => {
+	if (row.result?.failed === true) {
+		return CircleX;
+	}
+	if (row.result === null && busy) {
+		return LoaderCircle;
+	}
+	return Wrench;
 };
 
-const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id) => {
-	if (row.images.length === 0 && row.from === null) {
-		return Bubble(h, "you").children(row.text);
+const toolOutput = (h: Tags, text: string, failed: boolean) => {
+	if (text.trim() === "") {
+		return null;
 	}
-	return h.div.class("mt-5 flex flex-col items-end gap-1.5").children(
+	const parsed = Tools.outputFields(text);
+	if (parsed !== null) {
+		return Fields(h, parsed, { keys: TOOL_KEYS });
+	}
+	return h.pre
+		.class(
+			"max-h-60 overflow-auto rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap",
+			failed ? "text-destructive" : "text-foreground",
+		)
+		.children(Tools.truncate(text));
+};
+
+const toolView = (h: Tags, row: Kind<"tool">, busy: boolean) => {
+	const label = Tools.label(row.name);
+	const failed = row.result?.failed === true;
+	const running = row.result === null && busy;
+	return h.details
+		.attr("data-event", "")
+		.class("group/tool mt-3 text-xs text-muted-foreground [[data-event]+&]:mt-1", LANE)
+		.children(
+			h.summary
+				.class(
+					cx(
+						"flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 select-none hover:text-foreground focus-visible:outline-2 [&::-webkit-details-marker]:hidden",
+						failed && "text-destructive hover:text-destructive",
+					),
+				)
+				.children(
+					Icon(h, toolIcon(row, busy), cx("h-lh w-3.5 shrink-0", running && "animate-spin")),
+					label === null ? h.code.class(LABEL).children(row.name) : h.span.class(LABEL).children(label),
+					h.span.class(GIST).children(failed ? "não deu certo" : Tools.gist(row.name, row.input)),
+					Icon(h, ChevronRight, "size-3.5 shrink-0 opacity-50 transition-transform group-open/tool:rotate-90"),
+				),
+			h.div.class("mt-1.5 ml-5 flex max-w-xl flex-col gap-2 wrap-anywhere").children(
+				Fields(h, Tools.fields(row.input), { keys: TOOL_KEYS }),
+				toolOutput(h, row.result?.text ?? "", failed),
+			),
+		);
+};
+
+const spacing = (joined: boolean): string => (joined ? "mt-1.5" : "mt-5");
+
+const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id, joined: boolean) => {
+	if (row.images.length === 0 && row.from === null) {
+		return Bubble(h, "you", { joined }).children(row.text);
+	}
+	return h.div.class("flex flex-col items-end gap-1.5", spacing(joined)).children(
 		row.from !== null && h.span.class("text-xs text-muted-foreground").children("Agente externo: ", h.strong.class("font-medium text-foreground").children(row.from)),
 		Media(h, botId, row.images, "you"),
 		row.text !== "" && Bubble(h, "you", { flush: true }).children(row.text),
 	);
 };
 
-const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id) => {
-	const bubble = row.text !== "" && Bubble(h, "bot", { flush: row.media.length > 0 }).class("markdown").children(Prose(h, row.text));
+const lane = <R>(h: Tags, options: { readonly name: string; readonly face: boolean }, content: View.Input<Message, R>) =>
+	h.div.class("flex items-end gap-2").children(
+		options.face ? Avatar(h, { name: options.name, state: "idle", size: FACE }) : h.span.class("w-7 shrink-0"),
+		h.div.class("min-w-0 flex-1").children(content),
+	);
+
+const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, name: string) => {
+	const bubble = row.text !== "" && Bubble(h, "bot", { flush: row.media.length > 0, joined: place.joined }).class("markdown").children(Prose(h, row.text));
 	if (row.media.length === 0) {
-		return h.div.children(bubble);
+		return lane(h, { name, face: place.face }, bubble);
 	}
-	return h.div.class("mt-5 flex flex-col items-start gap-1.5").children(bubble, Media(h, botId, row.media, "bot"));
+	return lane(
+		h,
+		{ name, face: place.face },
+		h.div.class("flex flex-col items-start gap-1.5", spacing(place.joined)).children(bubble, Media(h, botId, row.media, "bot")),
+	);
 };
 
 const summaryView = (h: Tags, row: Kind<"summary">) =>
@@ -214,16 +257,16 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 	}
 };
 
-const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id) => {
+const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: Bot.Id, joined: boolean, face: boolean, name: string, busy: boolean) => {
 	switch (row.kind) {
 		case "you":
-			return youView(h, row, botId).key(String(index));
+			return youView(h, row, botId, joined).key(String(index));
 		case "reply":
-			return replyView(h, row, botId).key(String(index));
+			return replyView(h, row, botId, { joined, face }, name).key(String(index));
 		case "summary":
 			return summaryView(h, row).key(String(index));
 		case "tool":
-			return toolView(h, row).key(String(index));
+			return toolView(h, row, busy).key(String(index));
 		case "approval":
 			return h.div.key(String(index));
 		case "routine":
@@ -241,25 +284,44 @@ interface Scope {
 	readonly level: Detail;
 	readonly name: string;
 	readonly botId: Bot.Id;
+	readonly busy: boolean;
 }
 
-const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope) => {
+interface Place {
+	readonly joined: boolean;
+	readonly face: boolean;
+}
+
+const botBubble = (row: Feed.Row): boolean => row.kind === "reply" || row.kind === "approval" || (row.kind === "tool" && (row.name === CONNECT_GMAIL || handoffReason(row) !== null));
+
+const placeOf = (row: Feed.Row, before: Feed.Row | undefined): Place => {
+	if (before === undefined) {
+		return { joined: false, face: botBubble(row) };
+	}
+	if (botBubble(row)) {
+		return { joined: botBubble(before), face: !botBubble(before) };
+	}
+	return { joined: before.kind === row.kind, face: false };
+};
+
+const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Place) => {
 	const key = String(index);
+	const bubble = { name: scope.name, face: place.face };
 	if (row.kind === "approval") {
 		const form = Option.filter(decodeForm(row.approval.input), () => row.approval.toolName === ASK_USER);
 		if (Option.isSome(form)) {
-			return Inquiry(h, { key, props: { botId: scope.botId, name: scope.name, approval: row.approval, form: form.value, outcome: row.outcome } });
+			return lane(h, bubble, Inquiry(h, { props: { botId: scope.botId, name: scope.name, approval: row.approval, form: form.value, outcome: row.outcome } })).key(key);
 		}
-		return Approval(h, { key, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } });
+		return lane(h, bubble, Approval(h, { props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } })).key(key);
 	}
 	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
-		return Connect(h, { key, props: { result: row.result } });
+		return lane(h, bubble, Connect(h, { props: { result: row.result } })).key(key);
 	}
 	const reason = handoffReason(row);
 	if (reason !== null && row.kind === "tool") {
-		return Handoff(h, { key, props: { botId: scope.botId, reason, result: row.result } });
+		return lane(h, bubble, Handoff(h, { props: { botId: scope.botId, reason, result: row.result } })).key(key);
 	}
-	return h.lazy(plainRow, row, index, scope.level, scope.botId);
+	return h.lazy(plainRow, row, index, scope.level, scope.botId, place.joined, place.face, scope.name, scope.busy);
 };
 
 const emptyView = (h: Tags, name: string) =>
@@ -308,7 +370,11 @@ export const Transcript = Html.component({
 		const empty = rows.length === 0 && feed.turn === "idle";
 		const start = model.from ?? Feed.pageStart(rows, rows.length);
 		const label = turnLabel(feed.turn);
-		const scope: Scope = { level, name, botId };
+		const scope: Scope = { level, name, botId, busy: feed.turn !== "idle" };
+		const visible = rows
+			.slice(start)
+			.map((row, offset) => ({ row, index: start + offset }))
+			.filter(({ row }) => level === "full" || !verbose(row));
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name),
 			feed.ready &&
@@ -316,11 +382,7 @@ export const Transcript = Html.component({
 				h.div.class("column shrink-0 grow pt-2 pb-11").children(
 					start > 0 &&
 						h.div.key(`earlier:${start}`).onMount(WatchEarlier().pipe(Mount.map(() => TranscriptMessage.ReachedEarlier()))),
-					rows
-						.slice(start)
-						.map((row, offset) => ({ row, index: start + offset }))
-						.filter(({ row }) => level === "full" || !verbose(row))
-						.map(({ row, index }) => rowView(h, row, index, scope)),
+					visible.map(({ row, index }, position) => rowView(h, row, index, scope, placeOf(row, visible[position - 1]?.row))),
 					label !== null && Working(h, { props: { name, label } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),
