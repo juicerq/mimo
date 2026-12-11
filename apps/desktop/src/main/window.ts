@@ -19,6 +19,7 @@ const open = () => {
 		minHeight: 400,
 		frame: false,
 		title: "mimo",
+		icon: join(import.meta.dirname, "../../resources/icon.png"),
 		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
 		webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs") },
 	});
