@@ -112,6 +112,7 @@ export interface Interface {
 	readonly cancel: (key: string, reason: Conversation.Interruption) => Effect.Effect<void, Failed>;
 	readonly finish: (key: string, turnId: string, failure: Option.Option<string>) => Effect.Effect<void, Failed>;
 	readonly recover: (key: string) => Effect.Effect<void, Failed>;
+	readonly unfinished: Effect.Effect<readonly Bot.Id[], Failed>;
 	readonly spend: (key: string, turnId: string, spend: Spend) => Effect.Effect<void, Failed>;
 	readonly spent: (since: number) => Effect.Effect<readonly Spending[], Failed>;
 	readonly answerFor: (key: string, id: string) => Effect.Effect<Option.Option<Outcome>, Failed>;
@@ -173,6 +174,7 @@ const decodeDeliveries = Schema.decodeUnknownEffect(Schema.Array(DeliveryRow));
 const decodeSpeeches = Schema.decodeUnknownEffect(Schema.Array(SpeechRow));
 const decodeSpending = Schema.decodeUnknownEffect(Schema.Array(Spending));
 const decodeSeqs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ seq: Schema.Number })));
+const decodeBotIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ botId: Bot.Id })));
 
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
@@ -443,7 +445,7 @@ const make = Effect.gen(function* () {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
 			const running = yield* turnOf(conversationId, true);
 			if (Option.isSome(running)) {
-				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${running.value.interruptedBy ?? "closed"} WHERE id = ${running.value.id}`;
+				yield* sql`UPDATE turns SET status = 'interrupted', interruptedBy = ${running.value.interruptedBy ?? "shutdown"} WHERE id = ${running.value.id}`;
 			}
 			const approvals = yield* sql`SELECT seq, event FROM records WHERE conversationId = ${conversationId} AND kind IN ('approval', 'approval-resolved') ORDER BY seq`.pipe(Effect.flatMap(decodeRecords));
 			const events = approvals.flatMap((row) => Option.toArray(decodeEvent(row.event)));
@@ -460,10 +462,21 @@ const make = Effect.gen(function* () {
 				yield* appendRecord({ conversationId, event: { type: "approval-resolved", id, outcome: "denied" } });
 			}
 			if (Option.isSome(running)) {
-				yield* appendRecord({ conversationId, turnId: running.value.id, event: { type: "turn-cancelled", reason: running.value.interruptedBy ?? "closed" } });
+				yield* appendRecord({ conversationId, turnId: running.value.id, event: { type: "turn-cancelled", reason: running.value.interruptedBy ?? "shutdown" } });
 			}
 		})));
 	}, failing("recover"));
+
+	const unfinished = Effect.gen(function* () {
+		const rows = yield* sql`
+			SELECT c.botId AS botId FROM conversations c
+			JOIN turns t ON t.seq = (SELECT max(seq) FROM turns WHERE conversationId = c.id)
+			WHERE c.askedBy IS NULL AND (
+				(t.status IN ('running', 'stopping') AND (t.interruptedBy IS NULL OR t.interruptedBy = 'shutdown'))
+				OR (t.status = 'interrupted' AND t.interruptedBy = 'shutdown')
+			)`.pipe(Effect.flatMap(decodeBotIds));
+		return rows.map((row) => row.botId);
+	}).pipe(failing("unfinished"), Effect.withSpan("Records.unfinished"));
 
 	const answerFor = Effect.fn("Records.answerFor")(function* (conversationId: string, id: string) {
 		const turns = yield* sql`SELECT t.* FROM deliveries d JOIN turns t ON t.id = d.turnId WHERE d.conversationId = ${conversationId} AND d.id = ${id}`.pipe(Effect.flatMap(decodeTurns));
@@ -507,7 +520,7 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		open, active, latest, window, archive, compact, lastMessage, lastMessages, watch, changes, emit, accepted, start,
-		speak, assistant, result, seal, cancel, finish, recover, spend, spent, answerFor, session, keepSession, dropSession,
+		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });
 

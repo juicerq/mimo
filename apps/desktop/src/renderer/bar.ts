@@ -17,6 +17,7 @@ import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { watchSidebar } from "./face.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Settings } from "./settings.ts";
+import { UpdateButton } from "./update.ts";
 import { UsageDialog } from "./usage.ts";
 import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 
@@ -407,6 +408,7 @@ export const Bar = Html
 								onSome: (message) => h.p.class("p-2 text-xs text-destructive wrap-anywhere").children(message),
 							}),
 						),
+					UpdateButton(h, {}),
 					h.footer
 						.class("flex shrink-0 gap-1 px-3 pt-2 pb-3")
 						.children(

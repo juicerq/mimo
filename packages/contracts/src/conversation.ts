@@ -8,7 +8,7 @@ export const Chat = Schema.Struct({
 });
 export type Chat = typeof Chat.Type;
 
-export const Interruption = Schema.Literals(["user", "message", "closed"]);
+export const Interruption = Schema.Literals(["user", "message", "closed", "shutdown"]);
 export type Interruption = typeof Interruption.Type;
 
 export const Approval = Schema.Struct({
@@ -45,6 +45,7 @@ export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("warning"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
+	Schema.Struct({ type: Schema.Literal("resumed") }),
 	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String, media: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
 	Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String, toolName: Schema.String, input: Schema.Unknown }),
 	Schema.Struct({ type: Schema.Literal("asked"), id: Schema.String, peer: Schema.String, prompt: Schema.String }),
