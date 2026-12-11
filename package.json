@@ -13,7 +13,7 @@
 		"dev": "bun run --filter @mimo/desktop dev",
 		"build": "bun run --filter @mimo/desktop build",
 		"start": "apps/desktop/bin/mimo",
-		"check": "juicerq-check",
+		"check": "juicerq-check && bun checks/repo.ts && bun run build && bun checks/smoke.ts",
 		"check:fix": "juicerq-check --fix",
 		"typecheck": "effect-tsgo tsc --noEmit"
 	},
