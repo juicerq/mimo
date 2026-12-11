@@ -42,7 +42,6 @@ const SearchEvents = UiSchema.TaggedEnum({
 
 const RECENT = 6;
 const MINUTE = 60_000;
-const SHORTCUT = /Mac/u.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
 
 const TRIGGER =
 	"no-drag flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-input/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -250,7 +249,6 @@ export const SearchDialog = Html.component({
 						.children(
 							Icon(h, SearchIcon, "size-3.5 shrink-0"),
 							h.span.class("flex-1 truncate text-left").children("Buscar"),
-							h.kbd.class(KBD).children(SHORTCUT),
 						),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class(BACKDROP).on("click", SearchMessage.RequestedCloseSearch())),

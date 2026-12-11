@@ -177,20 +177,19 @@ const botButton = (h: View, bot: Bot.Listed, selected: boolean) =>
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
-const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, alone: boolean) =>
+const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean) =>
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
 		.attr("title", bot.name)
 		.class(
-			"group/tile flex w-full min-w-0 rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
-			alone ? "items-center gap-3 p-2 text-left" : "flex-col items-center gap-2 px-3 pt-4 pb-3",
+			"group/tile flex w-full min-w-0 flex-col items-center gap-2 px-3 pt-4 pb-3 rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
 		)
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
 		.children(
 			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
-			h.span.class(alone ? "min-w-0 flex-1 truncate leading-snug font-medium" : "w-full truncate text-center leading-snug font-medium").children(bot.name),
+			h.span.class("w-full truncate text-center leading-snug font-medium").children(bot.name),
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
@@ -244,8 +243,8 @@ const pinnedGrid = (h: View, bots: readonly Bot.Listed[], selected: Bot.Id | nul
 	h.ul
 		.attr("aria-label", "Bots fixados")
 		.class("grid gap-2")
-		.style({ gridTemplateColumns: `repeat(${Math.min(PIN_LIMIT_PER_ROW, bots.length)}, minmax(0, 1fr))` })
-		.children(bots.map((bot) => h.li.key(bot.id).class("min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected, bots.length === 1)))));
+		.style({ gridTemplateColumns: `repeat(${PIN_LIMIT_PER_ROW}, minmax(0, 1fr))` })
+		.children(bots.map((bot) => h.li.key(bot.id).class(bots.length === 1 ? "col-span-2 w-[calc(50%-0.25rem)] min-w-0 justify-self-center" : "min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected)))));
 
 const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, failure: string | null) =>
 	Dialog(h, {

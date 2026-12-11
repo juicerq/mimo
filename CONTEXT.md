@@ -105,7 +105,7 @@ _Evitar_: Tool view, log, verbosidade
 _Dono_: `apps/desktop/src/renderer/transcript.ts` (`verbose`, o filtro por nível); o nome de cada tool na tela, `apps/desktop/src/renderer/tools.ts`; a preferência, `apps/desktop/src/renderer/preferences.ts` (`Detail`)
 
 **Barra de bots**:
-A coluna da esquerda, sempre visível, com todos os Bots e a marca do estado de cada um: trabalhando, esperando a pessoa (Aprovação ou Pergunta), falhou, parado. Também é por onde se troca de Bot. Cada Bot mostra um rosto e a última mensagem, e o mais recente fica no topo. O clique direito num Bot abre Fixar e Apagar: os Bots fixados saem da lista e ficam no alto, só com o rosto e o nome, dois por linha (um fixado sozinho ocupa a linha inteira), separados da lista por uma linha. Os fixados ficam na preferência `mimo:pinned`.
+A coluna da esquerda, sempre visível, com todos os Bots e a marca do estado de cada um: trabalhando, esperando a pessoa (Aprovação ou Pergunta), falhou, parado. Também é por onde se troca de Bot. Cada Bot mostra um rosto e a última mensagem, e o mais recente fica no topo. O clique direito num Bot abre Fixar e Apagar: os Bots fixados saem da lista e ficam no alto, só com o rosto e o nome, dois por linha (um fixado sozinho fica centralizado), separados da lista por uma linha. Os fixados ficam na preferência `mimo:pinned`.
 _Evitar_: sidebar, lista de bots, rail
 _Dono_: `apps/desktop/src/renderer/bar.ts` e o rosto em `apps/desktop/src/renderer/avatar.ts` (desenhado por `apps/desktop/src/renderer/face.ts`); a lista com o estado e a última mensagem, `apps/agent/src/api.ts` (`Bots.watch`); o estado de cada Bot, `apps/agent/src/conversations.ts` (`state`); a última mensagem, `apps/agent/src/records.ts` (`lastMessages`)
 
