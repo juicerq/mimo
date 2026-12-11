@@ -106,7 +106,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 
 		"Search.run": Effect.fn("Api.search")(function* ({ query }) {
 			const all = yield* bots.list;
-			const rows = yield* records.spoken;
+			const rows = yield* records.spoken();
 			return Search.run({ bots: all.map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose })), rows, query });
 		}, Effect.orDie),
 

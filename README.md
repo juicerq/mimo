@@ -22,7 +22,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 
 ## Destaques
 
-- **O propósito se escreve sozinho.** Você cria o Bot só com um nome. Quando ele vê um padrão nos seus pedidos, escreve o Propósito, e você edita em Sobre o bot.
+- **O propósito se escreve sozinho.** Mande a primeira mensagem para criar o Bot. Se deixar o nome em branco, ele se chama Mimo. Quando ele vê um padrão nos seus pedidos, escreve o Propósito, e você edita em Sobre o bot.
 - **A conversa nunca recomeça.** O Registro só cresce. Quando passa de 80% do modelo, a parte antiga vira um Resumo e continua pesquisável pelo Bot.
 - **O Registro é seu, não do modelo.** O mimo guarda a conversa e conta ela de novo para o modelo que você escolher, então dá para trocar do Claude para o ChatGPT no meio da conversa sem perder o fio.
 - **Sem chave de API.** Os Bots usam a assinatura do Claude e a do ChatGPT que você já tem logadas nas CLIs `claude` e `codex`.
@@ -37,6 +37,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 | Navegador | Abre páginas, clica e preenche. Quando o site pede senha ou captcha, ele te passa o Navegador e espera |
 | Pesquisa web | Usa a busca do próprio Claude ou do ChatGPT, sem chave nem serviço à parte |
 | Gmail | Lê os não lidos, escreve Rascunhos e responde. Enviar pede Aprovação |
+| Lembretes | Peça “me lembra daqui a um minuto de pôr a frigideira de molho”. A mensagem aparece uma vez na conversa. Se o app estiver fechado na hora, chega ao reabrir |
 | Rotinas | Roda um pedido a cada tantos minutos enquanto o app está aberto |
 | Memória | Guarda fatos e preferências que valem depois de um Resumo |
 | Anexos | Você cola uma imagem ou um vídeo no campo de mensagem e ele vai junto com o texto. O Bot responde com imagens, vídeos e páginas HTML, que aparecem na conversa |
@@ -45,7 +46,7 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 
 ## Bots conversam entre si
 
-Qualquer Bot pergunta a outro pelo nome com `ask_bot`. Quem perguntou continua com você, e a resposta chega depois num Turno novo. Os Bots leem o Propósito dos outros para saber a quem perguntar.
+Qualquer Bot pergunta a outro pelo nome com `ask_bot`. Quem perguntou continua com você, e a resposta chega depois num Turno novo. Os Bots leem o Propósito dos outros para saber a quem perguntar. Quem responde pode conferir o que combinou com você na própria conversa, inclusive nas últimas mensagens.
 
 A linha "Perguntou para" no meio da conversa abre a Conversa entre bots. Você lê e não escreve.
 
@@ -55,7 +56,7 @@ A corrente de perguntas para em três Bots, e um Bot que já está nela não pod
 
 ## Instalar
 
-Precisa do [Bun](https://bun.sh) e de pelo menos uma assinatura já logada na máquina: o Claude Code (`claude`) ou o Codex (`codex`, com a conta do ChatGPT). O mimo não pede chave de API para os modelos: ele usa a conta que a CLI já tem.
+Você precisa do [Bun](https://bun.sh) e de uma conta do Claude ou do ChatGPT. O mimo aproveita a conta do Claude Code (`claude`) ou do Codex (`codex`) nesta máquina. Se nenhuma estiver conectada, escolha o provedor na primeira tela para entrar.
 
 ```sh
 git clone https://github.com/juicerq/mimo

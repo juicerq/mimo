@@ -110,7 +110,7 @@ export interface Interface {
 	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
-	readonly spoken: Effect.Effect<readonly Search.Spoken[], Failed>;
+	readonly spoken: (botId?: Bot.Id) => Effect.Effect<readonly Search.Spoken[], Failed>;
 	readonly watch: (key: string) => Stream.Stream<Conversation.Batch, Failed>;
 	readonly changes: (key: string) => Stream.Stream<void, Failed>;
 	readonly emit: (key: string, event: Conversation.Event, turnId?: string) => Effect.Effect<void, Failed>;
@@ -126,7 +126,7 @@ export interface Interface {
 	readonly unfinished: Effect.Effect<readonly Cut[], Failed>;
 	readonly spend: (key: string, turnId: string, spend: Spend) => Effect.Effect<void, Failed>;
 	readonly spent: (since: number) => Effect.Effect<readonly Spending[], Failed>;
-	readonly answerFor: (key: string, id: string) => Effect.Effect<Option.Option<Outcome>, Failed>;
+	readonly answerFor: (chat: Conversation.Chat, id: string) => Effect.Effect<Option.Option<Outcome>, Failed>;
 	readonly session: (key: string) => Effect.Effect<Option.Option<Session>, Failed>;
 	readonly keepSession: (key: string, session: Session) => Effect.Effect<void, Failed>;
 	readonly dropSession: (key: string) => Effect.Effect<void, Failed>;
@@ -345,14 +345,15 @@ const make = Effect.gen(function* () {
 		return found;
 	}).pipe(failing("lastMessages"), Effect.withSpan("Records.lastMessages"));
 
-	const spoken = Effect.gen(function* () {
+	const spoken = Effect.fn("Records.spoken")(function* (botId?: Bot.Id) {
+		const scope = botId === undefined ? sql`c.askedBy IS NULL AND r.kind IN ('user', 'reply', 'external')` : sql`c.id = ${botId} AND c.askedBy IS NULL AND r.kind IN ('user', 'reply')`;
 		const rows = yield* sql`
 			SELECT r.seq, r.at, r.conversationId, r.event FROM records r
 			JOIN conversations c ON c.id = r.conversationId
-			WHERE c.askedBy IS NULL AND r.kind IN ('user', 'reply', 'external')
+			WHERE ${scope}
 			ORDER BY r.seq DESC`.pipe(Effect.flatMap(decodeSpoken));
 		return rows.flatMap((row) => Option.toArray(Option.map(decodeEvent(row.event), (event): Search.Spoken => ({ botId: row.conversationId, seq: row.seq, at: row.at, event }))));
-	}).pipe(failing("spoken"), Effect.withSpan("Records.spoken"));
+	}, failing("spoken"));
 
 	const changes = (conversationId: string) => reactivity.stream([`records:${conversationId}`], Effect.void).pipe(Stream.mapError((cause) => new Failed({ operation: "changes", cause })));
 
@@ -545,10 +546,12 @@ const make = Effect.gen(function* () {
 					OR (t.status = 'interrupted' AND t.interruptedBy = 'shutdown')
 				)`.pipe(Effect.flatMap(decodeCuts), failing("unfinished"), Effect.withSpan("Records.unfinished"));
 
-	const answerFor = Effect.fn("Records.answerFor")(function* (conversationId: string, id: string) {
+	const answerFor = Effect.fn("Records.answerFor")(function* (chat: Conversation.Chat, id: string) {
+		const conversationId = key(chat);
 		const turns = yield* sql`SELECT t.* FROM deliveries d JOIN turns t ON t.id = d.turnId WHERE d.conversationId = ${conversationId} AND d.id = ${id}`.pipe(Effect.flatMap(decodeTurns));
 		const turn = turns[0];
-		if (!turn || turn.status === "running" || turn.status === "stopping") {
+		const answered = chat.askedBy !== undefined && turn?.finalSpeech != null;
+		if (!turn || (turn.status === "running" && !answered) || turn.status === "stopping") {
 			return Option.none<Outcome>();
 		}
 		const replies = yield* sql`SELECT seq, at, event FROM records WHERE turnId = ${turn.id} AND kind = 'reply' ORDER BY seq DESC LIMIT 1`.pipe(Effect.flatMap(decodeRecords));

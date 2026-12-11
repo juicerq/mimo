@@ -104,7 +104,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 				],
 			};
 		case "accounts":
-			return { title: "Contas", body: [Accounts(h, {})] };
+			return { title: "Contas", body: [Accounts(h, { props: { welcome: false } })] };
 		case "apps":
 			return { title: "Aplicativos", body: [Apps(h, {})] };
 	}

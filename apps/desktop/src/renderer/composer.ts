@@ -18,6 +18,12 @@ import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import * as Api from "./api.ts";
 import { Icon } from "./ui.ts";
 
+export const FocusComposer = Command.make("FocusComposer", {}, () =>
+	Effect.sync(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]')?.focus()).pipe(
+		Effect.as(Component.noop),
+	),
+);
+
 const FORM = "column pt-2 pb-5 short:pb-2.5";
 const TILES = "flex flex-wrap gap-2 px-3 pt-3";
 const TILE = "relative grid size-16 place-items-center overflow-hidden rounded-xl border border-border bg-muted text-muted-foreground";
@@ -36,8 +42,8 @@ type Picture = typeof Picture.Type;
 const Submission = Schema.Struct({ text: Schema.String, images: Schema.Array(Conversation.Pasted) });
 type Submission = typeof Submission.Type;
 
-const Attempt = Schema.Struct({ id: Schema.String, ...Submission.fields });
-type Attempt = typeof Attempt.Type;
+export const Attempt = Schema.Struct({ id: Schema.String, ...Submission.fields });
+export type Attempt = typeof Attempt.Type;
 
 const Saved = Schema.Struct({
 	draft: Schema.String,
@@ -80,7 +86,7 @@ class Unreadable extends Schema.TaggedError<Unreadable>()("Composer.Unreadable",
 	}
 }
 
-const ComposerEvents = UiSchema.TaggedEnum({ Failed: { message: Schema.String } });
+const ComposerEvents = UiSchema.TaggedEnum({ Failed: { message: Schema.String }, First: { attempt: Attempt } });
 
 const ComposerMessage = UiSchema.TaggedEnum({
 	CompletedRestore: { saved: Saved },
@@ -123,8 +129,11 @@ const Restore = Command.make("Composer.Restore", { args: { botId: Bot.Id } }, ({
 	}),
 );
 
-const Remember = Command.make("Composer.Remember", { args: { botId: Bot.Id, change: Change } }, ({ botId, change }) =>
+const Remember = Command.make("Composer.Remember", { args: { botId: Schema.NullOr(Bot.Id), change: Change } }, ({ botId, change }) =>
 	Effect.gen(function* () {
+		if (botId === null) {
+			return Component.noop;
+		}
 		const memory = yield* Memory;
 		yield* Ref.update(memory, (all) => HashMap.set(all, botId, merge(Option.getOrElse(HashMap.get(all, botId), () => BLANK), change)));
 		return Component.noop;
@@ -258,13 +267,13 @@ const tileOf = <M>(h: Html.H<M>, picture: Picture) => {
 	);
 };
 
-const remember = (botId: Bot.Id, change: Change) => Remember.make({ botId, change });
+const remember = (botId: Bot.Id | null, change: Change) => Remember.make({ botId, change });
 
 const refocus = HtmlCommand.focus(Input, () => Component.noop);
 
 export const Composer = Html.component({
 	name: "Composer",
-	props: Schema.Struct({ botId: Bot.Id, name: Schema.String, working: Schema.Boolean }),
+	props: Schema.Struct({ botId: Schema.NullOr(Bot.Id), name: Schema.String, working: Schema.Boolean }),
 	model: Schema.Struct({
 		draft: Schema.String,
 		pictures: Schema.Array(Picture),
@@ -274,7 +283,13 @@ export const Composer = Html.component({
 	message: ComposerMessage,
 	events: ComposerEvents,
 }).make({
-	init: ($) => $.set({ ...BLANK, sending: null }).run(Restore.make({ botId: $.props.botId })),
+	init: ($) => {
+		const initial = $.set({ ...BLANK, sending: null });
+		if ($.props.botId === null) {
+			return initial.run(refocus);
+		}
+		return initial.run(Restore.make({ botId: $.props.botId }));
+	},
 	update: {
 		CompletedRestore: ($, { saved }) => {
 			const draft = $.model.draft === "" ? saved.draft : $.model.draft;
@@ -289,10 +304,13 @@ export const Composer = Html.component({
 			$.evolve({ draft: text }).run(remember($.props.botId, { kind: "draft", draft: text })),
 		RequestedSend: ($) => {
 			const text = $.model.draft.trim();
-			if ($.model.sending !== null || (text === "" && $.model.pictures.length === 0)) {
+			if ($.model.sending !== null || ($.props.botId === null && $.props.working) || (text === "" && $.model.pictures.length === 0)) {
 				return $.model;
 			}
 			const images = $.model.pictures.map(({ mimeType, data }) => ({ mimeType, data }));
+			if ($.props.botId === null) {
+				return $.evolve({ sending: { text, images } }).run(NewId.make());
+			}
 			return $.evolve({ draft: "", pictures: [], sending: { text, images } }).run(
 				NewId.make(),
 				remember($.props.botId, { kind: "draft", draft: "" }),
@@ -305,6 +323,9 @@ export const Composer = Html.component({
 				return $.model;
 			}
 			const attempt = attemptFor($.model.attempt, $.model.sending, id);
+			if ($.props.botId === null) {
+				return $.evolve({ attempt, sending: null }).emit(ComposerEvents.First({ attempt }));
+			}
 			return $.evolve({ attempt }).run(
 				remember($.props.botId, { kind: "attempt", attempt }),
 				Api.Send.make({ botId: $.props.botId, id: attempt.id, text: attempt.text, images: attempt.images }).pipe(
@@ -350,23 +371,28 @@ export const Composer = Html.component({
 			const kept = $.model.pictures.filter((picture) => picture.id !== id);
 			return $.evolve({ pictures: kept }).run(remember($.props.botId, { kind: "pictures", pictures: kept }));
 		},
-		ClickedStop: ($) =>
-			$.run(
+		ClickedStop: ($) => {
+			if ($.props.botId === null) {
+				return $.model;
+			}
+			return $.run(
 				Api.Cancel.make({ botId: $.props.botId }).pipe(
 					Command.match({
 						onSuccess: () => ComposerMessage.SucceededCancel(),
 						onFailure: (error) => ComposerMessage.FailedCancel({ message: error.message }),
 					}),
 				),
-			),
+			);
+		},
 		SucceededCancel: ($) => $.model,
 		FailedCancel: ($, { message }) => $.emit(ComposerEvents.Failed({ message })),
 	},
 	view: (h, model) => {
 		const empty = model.draft.trim() === "" && model.pictures.length === 0;
-		const stopping = h.props.working && empty;
+		const starting = h.props.botId === null && h.props.working;
+		const stopping = h.props.botId !== null && h.props.working && empty;
 		return h.form
-			.class(FORM)
+			.class(h.props.botId === null ? "w-full" : FORM)
 			.on("submit", ComposerMessage.RequestedSend())
 			.dropTarget({ accepts: ["Files"], dropEffect: "copy" })
 			.on("drop", dropped)
@@ -392,6 +418,7 @@ export const Composer = Html.component({
 							h.button
 								.attrs({ type: "button", "aria-label": "Anexar imagem ou vídeo", title: "Anexar imagem ou vídeo" })
 								.class(ATTACH)
+								.disabled(starting)
 								.on("click", ComposerMessage.ClickedAttach())
 								.children(Icon(h, "paperclip")),
 						),
@@ -400,10 +427,11 @@ export const Composer = Html.component({
 							.attrs({
 								rows: "1",
 								"aria-label": "Mensagem",
-								placeholder: `Mensagem para ${h.props.name}`,
+								placeholder: h.props.botId === null ? "Escreva sua primeira mensagem…" : `Mensagem para ${h.props.name}`,
 								"data-slot": "input-group-control",
 							})
 							.class(TEXTAREA)
+							.disabled(starting)
 							.value(model.draft)
 							.on("input", ({ value }) => ComposerMessage.UpdatedDraft({ text: value }))
 							.on("keydown", pressedKey, { preventDefault: true })
@@ -419,12 +447,12 @@ export const Composer = Html.component({
 										.attrs({
 											type: "submit",
 											"aria-label": "Enviar",
-											"aria-disabled": `${empty || model.sending !== null}`,
+											"aria-disabled": `${empty || starting || model.sending !== null}`,
 											"data-slot": "button",
 											"data-size": "icon-sm",
 										})
 										.class(SEND)
-										.children(Icon(h, "arrow-up")),
+										.children(starting ? Icon(h, "loader", "size-4 animate-spin") : Icon(h, "arrow-up")),
 						),
 					),
 				),

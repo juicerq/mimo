@@ -13,7 +13,7 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlHead from "effect/ui/html/HtmlHead";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Api from "./api.ts";
-import { Avatar } from "./avatar.ts";
+import { Welcome } from "./welcome.ts";
 import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
@@ -42,6 +42,7 @@ const ShellModel = Schema.Struct({
 	width: Width,
 	pinned: Schema.Array(Schema.String),
 	favorites: Schema.Array(Schema.String),
+	starting: Schema.Boolean,
 	chosen: Schema.NullOr(Schema.String),
 	thread: Schema.NullOr(Thread),
 	docked: Schema.Boolean,
@@ -57,6 +58,7 @@ const ShellModel = Schema.Struct({
 type ShellModel = typeof ShellModel.Type;
 
 const ShellMessage = UiSchema.TaggedEnum({
+	Starting: {},
 	SelectedBot: { botId: Bot.Id },
 	FoundMessage: { botId: Bot.Id, seq: Schema.Number },
 	ChangedTheme: { theme: Theme },
@@ -122,17 +124,6 @@ const liveThread = (thread: Thread | null, bots: readonly Bot.Listed[] | null): 
 	return null;
 };
 
-const emptyView = (h: Html.H<ShellMessage>) =>
-	h.div
-		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center p-6 text-center text-balance")
-		.children(
-			h.div.class("flex max-w-sm flex-col items-center gap-2").children(
-				h.div.class("mb-2").children(Avatar(h, { name: "mimo", state: "idle", size: 80, look: "pointer" })),
-				h.div.attrs({ role: "heading", "aria-level": "2" }).class("text-lg font-semibold tracking-tight").children("Crie seu primeiro bot"),
-				h.div.class("text-sm/relaxed text-muted-foreground").children("Dê um nome a ele na barra ao lado, como Finanças ou Casa. Cada bot cuida de um assunto e lembra o que você contar."),
-			),
-		);
-
 const conversationView = (
 	h: Html.H<ShellMessage>,
 	options: {
@@ -193,8 +184,10 @@ const conversationView = (
 			},
 		});
 	}
-	if (bots?.length === 0) {
-		return emptyView(h);
+	if (bots !== null) {
+		return Welcome(h, {
+			onEmit: { Starting: () => ShellMessage.Starting(), Opened: ({ botId }) => ShellMessage.SelectedBot({ botId }) },
+		});
 	}
 	return null;
 };
@@ -217,6 +210,7 @@ const Shell = Html.component({
 		width: $.props.preferences["mimo:width"] ?? "comfortable",
 		pinned: $.props.preferences["mimo:pinned"] ?? [],
 		favorites: $.props.preferences["mimo:favorites"] ?? [],
+		starting: false,
 		chosen: $.props.preferences["mimo:bot"] ?? null,
 		thread: null,
 		docked: $.props.preferences["mimo:info"] === "open",
@@ -230,8 +224,9 @@ const Shell = Html.component({
 		full: null,
 	}),
 	update: {
+		Starting: ($) => $.evolve({ starting: true }),
 		SelectedBot: ($, { botId }) => {
-			const next = { ...$.model, chosen: botId, thread: null, found: null };
+			const next = { ...$.model, starting: false, chosen: botId, thread: null, found: null };
 			return $.set(next).run(save(next));
 		},
 		FoundMessage: ($, { botId, seq }) => {
@@ -315,7 +310,7 @@ const Shell = Html.component({
 	},
 	view: (h, model) => {
 		const bots = AsyncResult.getOrElse(h.queries.bots, () => null);
-		const bot = selectedBot(bots, model.chosen);
+		const bot = model.starting ? null : selectedBot(bots, model.chosen);
 		const thread = liveThread(model.thread, bots);
 		const beside = model.beside !== null && bot !== null && thread === null && model.beside.botId === bot.id ? model.beside : null;
 		const open = beside === null && (model.overlay ? model.overlaid : model.docked);

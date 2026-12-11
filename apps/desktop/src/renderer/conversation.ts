@@ -182,7 +182,7 @@ export const Conversation = Html.component({
 						askedBy === null
 							? Composer(h, {
 								props: { botId, name, working: feed.turn !== "idle" },
-								onEmit: { Failed: ({ message }) => ConversationMessage.FailedComposer({ message }) },
+								onEmit: { First: () => {}, Failed: ({ message }) => ConversationMessage.FailedComposer({ message }) },
 							})
 							: h.p.class("column pt-2 pb-5 text-center text-xs text-muted-foreground short:pb-2.5").children(note ?? ""),
 				},

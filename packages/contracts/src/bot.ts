@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Model from "./model.ts";
 
-const NAME_RULE = "Use um nome de 1 a 80 caracteres visíveis.";
+export const NAME_RULE = "Use um nome de 1 a 80 caracteres visíveis.";
 
 export const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("Bot.Id"));
 export type Id = typeof Id.Type;

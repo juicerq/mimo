@@ -272,6 +272,8 @@ const partsView = (h: Tags, row: Kind<"reply">) => {
 	];
 };
 
+const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
 const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, name: string, beside: string | null) => {
 	const pages = [...new Set(row.media.filter(Conversation.isPageName))];
 	const pictures = [...new Set(row.media.filter((item) => !Conversation.isPageName(item)))];
@@ -279,6 +281,9 @@ const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, nam
 		h,
 		{ name, face: place.face },
 		h.div.class("flex flex-col items-start gap-1.5", spacing(place.joined)).children(
+			row.reminderAt !== null && h.div.class("flex items-center gap-1.5 pl-1 text-xs text-muted-foreground").children(
+				Icon(h, "recent", "size-3.5"), `Lembrete das ${HOURS.format(row.reminderAt)}`,
+			),
 			partsView(h, row),
 			Media(h, botId, pictures, "bot"),
 			pages.map((page) =>
@@ -301,8 +306,6 @@ const summaryView = (h: Tags, row: Kind<"summary">) =>
 		h.p.class("mt-2 whitespace-pre-wrap text-muted-foreground").children(row.text),
 	);
 
-const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
-
 const routineView = (h: Tags, row: Kind<"routine">, level: Detail) => {
 	const head = h.span.children("Rotina ", h.strong.children(row.name), ` · ${HOURS.format(row.at)}`);
 	if (level !== "full") {
@@ -319,22 +322,22 @@ const routineView = (h: Tags, row: Kind<"routine">, level: Detail) => {
 		);
 };
 
-const askedView = (h: Tags, row: Kind<"asked">) =>
+const askedView = (h: Tags, row: Kind<"asked">, level: Detail) =>
 	eventLine(h, {
 		tone: null,
 		icon: "send",
-		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), h.span.class(GIST).children(Tools.oneLine(row.prompt))],
+		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), level === "full" && h.span.class(GIST).children(Tools.oneLine(row.prompt))],
 		peer: row.peer,
 		body: null,
 	});
 
-const answeredView = (h: Tags, row: Kind<"answered">) =>
+const answeredView = (h: Tags, row: Kind<"answered">, level: Detail) =>
 	eventLine(h, {
 		tone: row.failed ? "err" : null,
 		icon: row.failed ? "circle-cross" : "chat",
 		head: [
 			h.span.class(LABEL).children(h.strong.children(row.peer), row.failed ? " não conseguiu" : " respondeu"),
-			h.span.class(GIST).children(Tools.oneLine(row.text)),
+			level === "full" && h.span.class(GIST).children(Tools.oneLine(row.text)),
 		],
 		peer: row.peer,
 		body: null,
@@ -347,9 +350,9 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 		case "resumed":
 			return eventLine(h, { tone: null, icon: "reset", head: [h.span.children("Retomou o trabalho depois que o mimo abriu de novo")], peer: null, body: null });
 		case "asked":
-			return askedView(h, row);
+			return askedView(h, row, level);
 		case "answered":
-			return answeredView(h, row);
+			return answeredView(h, row, level);
 		case "warning":
 			return eventLine(h, { tone: "warn", icon: "warning", head: [h.span.children(row.text)], peer: null, body: null });
 		case "error":
@@ -619,6 +622,33 @@ interface Viewing {
 
 const quiet = (row: Feed.Row | undefined): boolean => row !== undefined && botBubble(row);
 
+const briefActivity = (rows: readonly Feed.Row[], preparing: string | null): string | null => {
+	const last = rows.at(-1);
+	if (preparing !== null) {
+		return Tools.doing(preparing);
+	}
+	if (last?.kind === "asked") {
+		return `Esperando ${last.peer}`;
+	}
+	if (last?.kind === "tool" && last.result === null && verbose(last)) {
+		return Tools.doing(last.name);
+	}
+	const visible = rows.findLast((row) => !verbose(row));
+	if (quiet(visible) && !(visible?.kind === "reply" && visible.reminderAt !== null)) {
+		return null;
+	}
+	return "Pensando";
+};
+
+const typing = (h: Tags, name: string, text: string) =>
+	h.div.attr("role", "status").class("mt-4 flex items-center gap-2 text-xs text-muted-foreground").children(
+		Avatar(h, { name, state: "working", size: FACE }),
+		h.span.class("flex h-8 items-center gap-1 rounded-2xl rounded-bl-md bg-muted px-3.5").attr("aria-hidden", "true").children(
+			[0, 1, 2].map((index) => h.span.key(String(index)).class("size-1.5 animate-twinkle rounded-full bg-muted-foreground").style({ animationDuration: "1.2s", animationDelay: `${index * 160}ms` })),
+		),
+		h.span.class("min-w-0 truncate").children(text),
+	);
+
 const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, viewing: Viewing, preparing: string | null) => {
 	const busy = feed.turn !== "idle";
 	const scope: Scope = { level: viewing.level, name: viewing.name, botId: viewing.botId, busy, found: viewing.found, beside: viewing.beside, rows };
@@ -639,6 +669,7 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, view
 		entries,
 		cut: fresh === -1 ? entries.length : fresh,
 		entryView,
+		activity: viewing.level === "brief" && working ? briefActivity(rows, preparing) : null,
 		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work" && (preparing !== null || !quiet(lastRowOf(entries.at(-1)))),
 	};
 };
@@ -698,7 +729,7 @@ export const Transcript = Html.component({
 		const empty = rows.length === 0 && feed.turn === "idle";
 		const start = startOf(rows, model.from, h.props.found);
 		const preparing = AsyncResult.getOrElse(h.queries.preparing, () => null)?.toolName ?? null;
-		const { entries, cut, entryView, thinking } = arrange(feed, rows, start, h.props, preparing);
+		const { entries, cut, entryView, thinking, activity } = arrange(feed, rows, start, h.props, preparing);
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name),
 			feed.ready &&
@@ -709,6 +740,7 @@ export const Transcript = Html.component({
 					entries.slice(0, cut).map((entry, position) => entryView(h, entry, position)),
 					cut < entries.length && h.div.key("since").class(SINCE).children("Desde que você saiu"),
 					entries.slice(cut).map((entry, offset) => entryView(h, entry, cut + offset)),
+					activity !== null && typing(h, name, activity).key("activity"),
 					thinking && Progress(h, { key: `thinking:${feed.startedAt ?? 0}`, props: { text: thinkingText(preparing), since: feed.startedAt ?? 0 } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),

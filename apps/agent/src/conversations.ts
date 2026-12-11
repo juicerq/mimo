@@ -21,6 +21,7 @@ import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Facts from "./facts.ts";
 import * as Gateway from "./gateway.ts";
+import * as History from "./history.ts";
 import * as Home from "./home.ts";
 import * as Images from "./images.ts";
 import * as Memory from "./memory.ts";
@@ -283,7 +284,7 @@ const make = Effect.gen(function* () {
 		yield* Ref.set(peer.host, Option.some(chat));
 		yield* Ref.set(peer.chain, chain);
 		const id = yield* random.uuidV4();
-		const turnId = yield* submit(peer, { id, entry: { kind: "ask", peer: self?.name ?? "outro bot", text: input.prompt } }).pipe(Effect.mapError((error) => error.message));
+		const turnId = yield* submit(peer, { id, entry: { kind: "ask", peer: self?.name ?? "outro bot", text: input.prompt, ...input.recall !== undefined && { recall: input.recall } } }).pipe(Effect.mapError((error) => error.message));
 		if (Option.isNone(turnId)) {
 			return yield* Effect.fail("Esta pergunta foi interrompida antes de começar.");
 		}
@@ -314,7 +315,7 @@ const make = Effect.gen(function* () {
 	});
 
 	const settled = (chat: Chat, id: string) => records.changes(chat.key).pipe(
-		Stream.mapEffect(() => records.answerFor(chat.key, id)),
+		Stream.mapEffect(() => records.answerFor(chat.chat, id)),
 		Stream.filter(Option.isSome),
 		Stream.runHead,
 		Effect.map(Option.flatten),
@@ -377,7 +378,8 @@ const make = Effect.gen(function* () {
 		const place = located.success;
 		const instructions = yield* instructionsFor(bot);
 		yield* compact(chat, turnId, described, instructions);
-		if (Option.isNone(yield* records.active(chat.key)) || (yield* Deferred.isDone(stopped))) {
+		const active = yield* records.active(chat.key);
+		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
 		}
 		const request = (toolName: string, input: unknown) => Effect.gen(function* () {
@@ -390,6 +392,7 @@ const make = Effect.gen(function* () {
 		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
+			startedAt: active.value.startedAt,
 			speak: ({ text, done, attachments, alert }) => Effect.gen(function* () {
 				const attached = yield* Effect.forEach(attachments, (source) => images.attach(bot.id, source).pipe(Effect.mapError((error) => error.message)));
 				const media = attached.flatMap((item) => item.kind === "media" ? [item.name] : []);
@@ -412,7 +415,10 @@ const make = Effect.gen(function* () {
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const text = [Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+		const references = entry.kind === "ask" && entry.recall !== undefined
+			? History.recall(yield* records.spoken(bot.id), entry.recall)
+			: [];
+		const text = [...references, Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 		const start = (session: Option.Option<Records.Session>) => {
 			const context = Option.match(session, {
 				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),

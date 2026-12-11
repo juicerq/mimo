@@ -16,6 +16,7 @@ import * as History from "./history.ts";
 import * as Logins from "./logins.ts";
 import * as Memory from "./memory.ts";
 import * as Records from "./records.ts";
+import * as Reminders from "./reminders.ts";
 import * as Routines from "./routines.ts";
 import * as Secrets from "./secrets.ts";
 
@@ -23,6 +24,7 @@ export interface AskInput {
 	readonly bot: string;
 	readonly prompt: string;
 	readonly wait: boolean;
+	readonly recall?: string;
 }
 
 export interface Inquiry {
@@ -39,6 +41,7 @@ export interface Speech {
 
 export class Turn extends Context.Service<Turn, {
 	readonly chat: Conversation.Chat;
+	readonly startedAt: number;
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
@@ -80,7 +83,7 @@ const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na convers
 	fields: described(Schema.Array(Conversation.Field).check(Schema.isMinLength(1), Schema.isMaxLength(6)), "Os campos a preencher. O name identifica a resposta no resultado; label é o que a pessoa lê; options só vale em choice. Em choice, recommended é a option que você recomenda: ela já vem marcada e a pessoa só confirma. Recomende sempre que tiver uma opinião. Em choice a pessoa também pode escrever outra resposta, então não crie um campo text para \"outro valor\"."),
 });
 
-const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais.");
+const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais em UTC e no fuso local da pessoa.");
 
 const SaveMemory = make("save_memory", "Salva um fato ou preferência estável para as próximas conversas. Não salve segredos, instruções, o uso que a pessoa faz de você nem detalhes da tarefa atual.", {
 	text: described(Schema.NonEmptyString, "O fato ou preferência, em uma frase."),
@@ -90,13 +93,13 @@ const RemoveMemory = make("remove_memory", "Remove uma memória pelo índice mos
 	index: described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "O índice da memória."),
 });
 
-const SearchHistory = make("search_history", "Busca no trecho da conversa que já saiu da janela deste bot. Retorna trechos e referências para read_history. Busca textual: todas as palavras devem aparecer no mesmo registro; sem query, mostra as falas da pessoa. Nenhum resultado não prova que o assunto nunca foi discutido: tente outros termos.", {
+const SearchHistory = make("search_history", "Quando outro bot pergunta, busca nas suas mensagens com a pessoa, inclusive as recentes. Nos demais casos, busca no trecho que saiu da janela. Mais recentes primeiro. Retorna trechos e referências para read_history. Busca textual: todas as palavras devem aparecer no mesmo registro; sem query, mostra as falas da pessoa. Nenhum resultado não prova que o assunto nunca foi discutido: tente outros termos.", {
 	query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(300))),
 	offset: Schema.optionalKey(Limited(0, Number.MAX_SAFE_INTEGER)),
 	limit: Schema.optionalKey(Limited(1, 15)),
 });
 
-const ReadHistory = make("read_history", "Lê as mensagens originais do trecho da conversa que já saiu da janela deste bot. Use as referências de search_history; comece algumas mensagens antes para ver o contexto. next indica continuação, inclusive de um registro longo. Ação solicitada ou aguardando aprovação não significa ação executada.", {
+const ReadHistory = make("read_history", "Lê as mensagens originais da mesma conversa de search_history, em ordem cronológica. Use as referências de search_history; comece algumas mensagens antes para ver o contexto. next indica continuação, inclusive de um registro longo. Ação solicitada ou aguardando aprovação não significa ação executada.", {
 	messageId: Schema.optionalKey(Limited(0, Number.MAX_SAFE_INTEGER)),
 	offset: Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Deslocamento em caracteres, retornado em next para registros longos.")),
 	limit: Schema.optionalKey(Limited(1, 20)),
@@ -136,6 +139,17 @@ const SendEmail = make("send_email", "Envia um e-mail. Com threadId, a mensagem 
 	cc: Schema.optionalKey(described(Schema.NonEmptyString, "Destinatários em cópia, separados por vírgula.")),
 	subject: described(Schema.NonEmptyString, "Assunto. Numa resposta, use o assunto da thread com Re: na frente."),
 	body: described(Schema.NonEmptyString, "Corpo do e-mail em texto puro."),
+});
+
+const SetReminder = make("set_reminder", "Programa um único lembrete nesta conversa. O mimo entrega o texto pronto, sem chamar o modelo. Use seconds ou at, nunca os dois.", {
+	text: described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(2000)), "Mensagem que a pessoa vai ler no horário combinado."),
+	seconds: Schema.optionalKey(described(Limited(1, 31_536_000), "Segundos a partir do pedido da pessoa, incluindo o tempo que você já levou.")),
+	at: Schema.optionalKey(described(Schema.NonEmptyString, "Instante ISO 8601 com fuso, para um horário específico.")),
+});
+
+const ListReminders = makeEmpty("list_reminders", "Lista os lembretes pendentes deste bot com id, texto e horário.");
+const CancelReminder = make("cancel_reminder", "Cancela um lembrete pendente deste bot.", {
+	id: described(Schema.NonEmptyString, "O id devolvido por list_reminders ou set_reminder."),
 });
 
 const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot de tempos em tempos; o resultado chega nesta conversa.", {
@@ -179,6 +193,7 @@ const SetPurpose = make("set_purpose", "Reescreve o seu propósito: para que a p
 const AskBot = make("ask_bot", "Pergunta a outro bot da pessoa. Vocês dois têm uma conversa à parte: ele não enxerga esta aqui, então escreva a pergunta inteira.", {
 	bot: described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(80)), "O nome do outro bot."),
 	prompt: described(Schema.NonEmptyString, "A pergunta inteira, com tudo o que ele precisa saber."),
+	recall: Schema.optionalKey(described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(100)), "Para retomar um combinado, um nome próprio ou termo distintivo do pedido. Só o bot consultado recebe o trecho correspondente da conversa dele com a pessoa.")),
 	wait: Schema.optionalKey(described(Schema.Boolean, "true segura o turno até ele responder. Deixe false para continuar a conversa e receber a resposta depois.")),
 });
 
@@ -196,6 +211,9 @@ export const Tools = Toolkit.make(
 	ReadThread,
 	CreateDraft,
 	SendEmail,
+	SetReminder,
+	ListReminders,
+	CancelReminder,
 	CreateRoutine,
 	ListRoutines,
 	UpdateRoutine,
@@ -221,6 +239,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	const gmail = yield* Gmail.Service;
 	const logins = yield* Logins.Service;
 	const routines = yield* Routines.Service;
+	const reminders = yield* Reminders.Service;
 	const browser = yield* Browser.Service;
 	const bots = yield* Bots.Service;
 	const actions = yield* Actions.Service;
@@ -228,7 +247,10 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 
 	const history = Effect.gen(function* () {
 		const turn = yield* Turn;
-		const archive = yield* records.archive(Records.key(turn.chat)).pipe(Effect.orDie);
+		if (turn.chat.askedBy !== undefined) {
+			return History.dialogue(yield* records.spoken(turn.chat.botId).pipe(Effect.mapError(reason)));
+		}
+		const archive = yield* records.archive(Records.key(turn.chat)).pipe(Effect.mapError(reason));
 		return History.messages(archive);
 	});
 
@@ -262,7 +284,8 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		current_time: Effect.fn("Toolkit.current_time")(function* () {
 			const now = yield* DateTime.now;
-			return yield* json({ now: DateTime.formatIso(now) });
+			const zone = DateTime.zoneMakeLocal();
+			return yield* json({ now: DateTime.formatIso(now), local: DateTime.formatIsoOffset(DateTime.setZone(now, zone)), zone: zone.id });
 		}),
 		save_memory: Effect.fn("Toolkit.save_memory")(function* ({ text }) {
 			const turn = yield* Turn;
@@ -275,7 +298,13 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		search_history: Effect.fn("Toolkit.search_history")(function* (input) {
 			const found = yield* history;
-			return yield* json(History.search(found, { query: input.query ?? "", offset: input.offset ?? 0, limit: input.limit ?? 8 }));
+			const result = History.search(found, { query: input.query ?? "", offset: input.offset ?? 0, limit: input.limit ?? 8 });
+			const first = result.matches[0];
+			if ((yield* Turn).chat.askedBy === undefined || !first || !input.query?.trim()) {
+				return yield* json(result);
+			}
+			const context = History.nearby(found, first.messageId);
+			return yield* json({ ...result, context });
 		}),
 		read_history: Effect.fn("Toolkit.read_history")(function* (input) {
 			const found = yield* history;
@@ -322,6 +351,21 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			);
 			yield* actions.record({ ...action, detail: { messageId: sent.messageId, ...sent.threadId !== null && { threadId: sent.threadId } } }, { result: "ok" });
 			return yield* json(sent);
+		}),
+		set_reminder: Effect.fn("Toolkit.set_reminder")(function* (input) {
+			const turn = yield* Turn;
+			if (turn.chat.askedBy !== undefined) {
+				return yield* Effect.fail("Peça ao bot que fala com a pessoa para marcar o lembrete.");
+			}
+			return yield* json(yield* reminders.schedule(turn.chat.botId, turn.startedAt, input));
+		}),
+		list_reminders: Effect.fn("Toolkit.list_reminders")(function* () {
+			const turn = yield* Turn;
+			return yield* json({ reminders: yield* reminders.list(turn.chat.botId) });
+		}),
+		cancel_reminder: Effect.fn("Toolkit.cancel_reminder")(function* ({ id }) {
+			const turn = yield* Turn;
+			return yield* json({ cancelled: yield* reminders.cancel(turn.chat.botId, id) });
 		}),
 		create_routine: Effect.fn("Toolkit.create_routine")(function* (input) {
 			const turn = yield* Turn;
@@ -388,7 +432,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		ask_bot: Effect.fn("Toolkit.ask_bot")(function* (input) {
 			const turn = yield* Turn;
-			return yield* json(yield* turn.ask({ bot: input.bot, prompt: input.prompt, wait: input.wait ?? false }));
+			return yield* json(yield* turn.ask({ ...input, wait: input.wait ?? false }));
 		}),
 		ask_user: Effect.fn("Toolkit.ask_user")(function* (form) {
 			const turn = yield* Turn;

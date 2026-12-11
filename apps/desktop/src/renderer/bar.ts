@@ -14,6 +14,7 @@ import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
+import { FocusComposer } from "./composer.ts";
 import { SearchDialog } from "./search.ts";
 import { Settings } from "./settings.ts";
 import { UpdateButton } from "./update.ts";
@@ -80,12 +81,6 @@ const FocusDraft = Mount.make("FocusDraft", {}, (input: HTMLInputElement) =>
 	Effect.sync(() => input.focus()).pipe(Effect.as(Component.noop)),
 );
 
-const FocusComposer = Command.make("FocusComposer", {}, () =>
-	Effect.sync(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Mensagem"]')?.focus()).pipe(
-		Effect.as(Component.noop),
-	),
-);
-
 const ignore = (): undefined => {};
 
 const plain = (text: string): string =>
@@ -114,7 +109,7 @@ const stamp = (bot: Bot.Listed): number => {
 
 const newestFirst = (bots: readonly Bot.Listed[]): readonly Bot.Listed[] => bots.toSorted((left, right) => stamp(right) - stamp(left));
 
-const draftRow = (h: View, draft: string, empty: boolean, name: string, error: string | null, creating: boolean) =>
+const draftRow = (h: View, draft: string, name: string, error: string | null, creating: boolean) =>
 	h.form
 		.class(ITEM, "surface-sidebar-active")
 		.on("submit", BarMessage.SubmittedName())
@@ -137,13 +132,13 @@ const draftRow = (h: View, draft: string, empty: boolean, name: string, error: s
 					.onMount(FocusDraft())
 					.on("input", ({ value }) => BarMessage.UpdatedName({ name: value }))
 					.on("keydown", ({ key }) => {
-						if (key === "Escape" && !empty) {
+						if (key === "Escape") {
 							return BarMessage.PressedEscapeInName();
 						}
 						return ignore();
 					})
 					.on("blur", () => {
-						if (draft === "" && !empty) {
+						if (draft === "") {
 							return BarMessage.BlurredName();
 						}
 						return ignore();
@@ -384,17 +379,18 @@ export const Bar = Html
 			const everyone = newestFirst(Option.getOrElse(loaded, () => []));
 			const pinnedBots = h.props.pinned.flatMap((id) => everyone.filter((bot) => bot.id === id));
 			const bots = everyone.filter((bot) => !h.props.pinned.includes(bot.id));
-			const empty = Option.exists(loaded, (list) => list.length === 0);
-			const rail = h.props.rail && !model.adding && !empty;
+			const empty = h.props.selected === null && !AsyncResult.isFailure(h.queries.bots);
+			const rail = h.props.rail && !model.adding;
 			const selected = h.props.selected;
 			const loadFailure = Option.map(AsyncResult.error(h.queries.bots), (error) => error.message);
 			const draft = model.name.trim();
+			const width = rail ? "w-18" : "w-66";
 
 			return h.aside
 				.attr("aria-label", "Bots")
-				.class("flex shrink-0 flex-col border-r surface-sidebar", rail ? "w-18" : "w-66")
+				.class(empty ? "absolute bottom-0 left-0 z-10" : `flex shrink-0 flex-col border-r surface-sidebar ${width}`)
 				.children(
-					h.header
+					!empty && h.header
 						.class("drag flex shrink-0 items-center gap-1", rail ? "flex-col pt-3 pb-1" : "h-bar justify-end px-3")
 						.children(
 							SearchDialog(h, {
@@ -406,12 +402,12 @@ export const Bar = Html
 							}),
 							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, "plus")),
 						),
-					h.div
+					!empty && h.div
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")
 						.children(
 							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu, rail),
 							pinnedBots.length > 0 && bots.length > 0 && h.div.class("mx-1 border-t").attr("aria-hidden", "true"),
-							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure, model.creating),
+							model.adding && draftRow(h, draft, model.name, model.failure, model.creating),
 							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu, rail)),
 							Option.match(loadFailure, {
 								onNone: () => null,
@@ -429,7 +425,7 @@ export const Bar = Html
 									ChangedWidth: ({ width }) => BarMessage.ChangedWidth({ width }),
 								},
 							}),
-							UsageDialog(h, { props: {} }),
+							!empty && UsageDialog(h, { props: {} }),
 							UpdateButton(h, { props: { compact: rail } }),
 						),
 					model.removal !== null && removeDialog(h, model.removal, model.deleting, model.removalFailure),

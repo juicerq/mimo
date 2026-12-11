@@ -364,10 +364,23 @@ const subLine = <M>(h: Html.H<M>, account: Model.Account) => {
 	return h.p.class("truncate text-xs text-muted-foreground").children(email, email !== null && origin !== null && " · ", origin);
 };
 
+const welcomeLogin = (h: Html.H<typeof ProviderMessage.Type>, target: Model.Provider, login: Run | null, error: string | null) => {
+	const title = target === "codex" ? "ChatGPT" : Model.PROVIDER_NAMES[target];
+	return h.div.class("space-y-2").children(
+		Button(h, { variant: "outline", class: "h-12 w-full gap-3 rounded-xl" })
+			.disabled(login?.state === "running" || login?.state === "asked")
+			.on("click", ProviderMessage.ClickedAddButton())
+			.children(Mark(h, target, "size-5"), `Entrar com ${title}`),
+		login !== null && (login.state === "running" || login.failed !== null) && Flow(h, target, login, ProviderMessage.ClickedCancelButton()),
+		error !== null && h.p.attr("role", "alert").class("text-sm text-destructive").children(error),
+	);
+};
+
 const ProviderRow = Html.component({
 	name: "AccountProvider",
 	props: Schema.Struct({
 		target: Model.Provider,
+		welcome: Schema.Boolean,
 		accounts: Schema.Array(Model.Account),
 		login: Schema.NullOr(Run),
 	}),
@@ -448,6 +461,9 @@ const ProviderRow = Html.component({
 		const { target, accounts, login } = h.props;
 		const flowing = login !== null && (login.state === "running" || login.failed !== null);
 		const name = Model.PROVIDER_NAMES[target];
+		if (h.props.welcome) {
+			return welcomeLogin(h, target, login, model.error);
+		}
 		return h.div.class("space-y-1").children(
 			h.div.class("flex items-center gap-3").children(
 				h.div.class("flex min-w-0 flex-1 items-center gap-3").children(
@@ -533,6 +549,7 @@ const ProviderRow = Html.component({
 
 export const Accounts = Html.component({
 	name: "Accounts",
+	props: Schema.Struct({ welcome: Schema.Boolean }),
 	model: Schema.Struct({ settled: Schema.String }),
 	message: AccountsMessage,
 	queries: {
@@ -556,12 +573,13 @@ export const Accounts = Html.component({
 	view: (h) => {
 		const runs = AsyncResult.getOrElse(h.queries.logins, (): Runs => ({}));
 		const accounts = AsyncResult.getOrElse(h.queries.accounts, () => []);
-		return h.div.class("space-y-6").children(
+		return h.div.class(h.props.welcome ? "space-y-3" : "space-y-6").children(
 			Model.Provider.literals.map((provider) =>
 				ProviderRow(h, {
 					key: provider,
 					props: {
 						target: provider,
+						welcome: h.props.welcome,
 						accounts: accounts.filter((account) => account.provider === provider && (account.origin === "added" || account.status !== "disconnected")),
 						login: runs[provider] ?? null,
 					},

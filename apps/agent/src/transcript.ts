@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 export const Entry = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("user"), text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({ kind: Schema.Literal("external"), from: Schema.String, text: Schema.String, images: Schema.Array(Schema.String) }),
-	Schema.Struct({ kind: Schema.Literal("ask"), peer: Schema.String, text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("ask"), peer: Schema.String, text: Schema.String, recall: Schema.optionalKey(Schema.String) }),
 	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),

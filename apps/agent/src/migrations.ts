@@ -332,6 +332,17 @@ const speechFiles = Effect.gen(function* () {
 	yield* sql`ALTER TABLE speeches ADD alert text`;
 });
 
+const reminders = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE reminders (
+		id text PRIMARY KEY NOT NULL,
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		text text NOT NULL,
+		due integer NOT NULL
+	)`;
+	yield* sql`CREATE INDEX reminders_due ON reminders (due)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -343,4 +354,5 @@ export const all = {
 	"8_settled_turns": settledTurns,
 	"9_browser_profiles": browserProfiles,
 	"10_speech_files": speechFiles,
+	"11_reminders": reminders,
 };

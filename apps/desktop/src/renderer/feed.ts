@@ -15,6 +15,7 @@ export const Row = Schema.Union([
 		media: Schema.Array(Schema.String),
 		files: Schema.Array(Schema.String),
 		alert: Schema.NullOr(Conversation.Alert),
+		reminderAt: Schema.NullOr(Schema.Number),
 	}),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("routine"), seq: Schema.Number, at: Schema.Number, name: Schema.String, prompt: Schema.String }),
@@ -110,7 +111,7 @@ const EDITS: Edits = {
 	resumed: adds(() => ({ kind: "resumed" })),
 	reply: adds((event, { seq }) =>
 		event.text || event.media.length > 0 || event.files.length > 0
-			? { kind: "reply", seq, text: event.text, media: event.media, files: event.files, alert: event.alert ?? null }
+			? { kind: "reply", seq, text: event.text, media: event.media, files: event.files, alert: event.alert ?? null, reminderAt: event.reminderAt ?? null }
 			: null),
 	tool: adds((event, { seq, at }) => ({ kind: "tool", seq, id: event.id, name: bareName(event.toolName), input: event.input, result: null, at, settledAt: null })),
 	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),

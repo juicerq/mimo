@@ -23,6 +23,7 @@ import * as Preferences from "./preferences.ts";
 import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
+import * as Reminders from "./reminders.ts";
 import * as Routines from "./routines.ts";
 import * as Rules from "./rules.ts";
 import * as Secrets from "./secrets.ts";
@@ -60,7 +61,7 @@ const providers = Providers.layer.pipe(
 );
 
 const services = Browser.layer.pipe(
-	Layer.provideMerge(Logins.layer),
+	Layer.provideMerge(Layer.mergeAll(Logins.layer, Reminders.layer)),
 	Layer.provideMerge(providers),
 );
 

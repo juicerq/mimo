@@ -72,7 +72,7 @@ export const Head = Html.component({
 			);
 		}
 		return h.header.class("drag flex h-bar shrink-0 items-center gap-3 border-b pr-3 pl-5").children(
-			h.h2.class(TITLE).children(bot?.name ?? "", bot !== null && h.span.class("sr-only").children(`, ${STATE_LABELS[bot.state.kind]}`)),
+			h.h2.class(TITLE).children(bot?.name ?? "mimo", bot !== null && h.span.class("sr-only").children(`, ${STATE_LABELS[bot.state.kind]}`)),
 			bot !== null && IconButton(h, { label: "Sobre o bot" })
 				.attr("aria-pressed", info ? "true" : "false")
 				.on("click", HeadMessage.ClickedInfoButton())
