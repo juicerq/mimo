@@ -48,9 +48,9 @@ const STARS = [
 
 const PICKER = "relative flex h-86 w-90 max-w-(--available-width) flex-row overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
 const RAIL = "flex w-11 shrink-0 flex-col gap-1 overflow-y-auto bg-muted/30 p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
-const BADGE = "absolute z-10 grid h-[10px] min-w-[10px] place-items-center rounded-full bg-muted px-[2.5px] text-[6px] leading-none font-semibold tracking-tight text-foreground/70 ring-1 ring-popover";
+const BADGE = "absolute z-10 grid h-[11px] min-w-[11px] place-items-center rounded-full bg-muted px-[3px] text-[7px] leading-none font-semibold tracking-tight text-foreground/70 ring-1 ring-popover";
 const RAIL_BADGE = "right-0 bottom-0";
-const ROW_BADGE = "-right-[10px] -bottom-[4px]";
+const ROW_BADGE = "-right-[11px] -bottom-[5px]";
 const RAIL_BUTTON = "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background";
 const PANE = "flex min-h-0 min-w-0 flex-1 flex-col border-l border-border/70 bg-muted/40";
 const SEARCH = "m-1.5 mb-0 flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input/30 bg-input/30 px-2 text-muted-foreground transition-colors focus-within:border-ring/60";
@@ -255,7 +255,7 @@ const railButton = (h: Html.H<AboutMessage>, options: {
 		.class(RAIL_BUTTON)
 		.on("click", AboutMessage.ClickedRail({ rail: options.rail }))
 		.children(
-			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-3.5"),
+			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-4"),
 			options.badge !== undefined && h.span.class(cx(BADGE, RAIL_BADGE)).children(options.badge),
 			options.pressed && h.span.class("pointer-events-none absolute top-1/2 -right-1 h-5 w-0.75 -translate-y-1/2 rounded-full bg-primary").attr("aria-hidden", "true"),
 		);
@@ -284,8 +284,8 @@ const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boole
 			.class(ROW_PICK)
 			.on("click", AboutMessage.PickedModel({ key: keyOf(option) }))
 			.children(
-				h.span.class("relative isolate mr-[11px] size-3.5 shrink-0").children(
-					Mark(h, option.provider, "size-3.5"),
+				h.span.class("relative isolate mr-[12px] size-4 shrink-0").children(
+					Mark(h, option.provider, "size-4"),
 					owner !== null && h.span.class(cx(BADGE, ROW_BADGE)).children(Model.badgeOf(owner)),
 				),
 				h.span.class("min-w-0 flex-1 truncate leading-snug").children(option.name),
