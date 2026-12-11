@@ -243,14 +243,18 @@ const toolView = (h: Tags, row: Kind<"tool">, busy: boolean) => {
 
 const spacing = (joined: boolean): string => (joined ? "mt-1.5" : "mt-5");
 
+const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+const messageTime = (at: number | null) => at === null ? {} : { "data-hour": HOURS.format(at) };
+
 const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id, joined: boolean) => {
 	if (row.images.length === 0 && row.from === null) {
-		return Bubble(h, "you", { joined }).children(row.text);
+		return Bubble(h, "you", { joined }).attrs(messageTime(row.at)).children(row.text);
 	}
 	return h.div.class("flex flex-col items-end gap-1.5", spacing(joined)).children(
 		row.from !== null && h.span.class("text-xs text-muted-foreground").children("Agente externo: ", h.strong.class("font-medium text-foreground").children(row.from)),
 		Media(h, botId, row.images, "you"),
-		row.text !== "" && Bubble(h, "you", { flush: true }).children(row.text),
+		row.text !== "" && Bubble(h, "you", { flush: true }).attrs(messageTime(row.at)).children(row.text),
 	);
 };
 
@@ -279,17 +283,15 @@ const partsView = (h: Tags, row: Kind<"reply">) => {
 	const trailing = parts.at(-1)?.table !== false && row.files.length > 0;
 	return [
 		...parts.map((part, index) =>
-			Bubble(h, "bot", { flush: true, wide: wide || part.table })
+			Bubble(h, "bot", { flush: true, wide: wide || part.table }).attrs(messageTime(row.at))
 				.key(`part:${index}`)
 				.children(
 					h.div.class("markdown").children(Prose(h, part)),
 					index === parts.length - 1 && !part.table && filesView(h, row, true),
 				)),
-		trailing && Bubble(h, "bot", { flush: true }).key("files").children(filesView(h, row, false)),
+		trailing && Bubble(h, "bot", { flush: true }).attrs(messageTime(row.at)).key("files").children(filesView(h, row, false)),
 	];
 };
-
-const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
 const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, name: string, beside: string | null) => {
 	const pages = [...new Set(row.media.filter(Conversation.isPageName))];

@@ -438,3 +438,25 @@
 		}
 	}
 }
+
+[data-hour] {
+	position: relative;
+	max-width: min(85%, 65ch, 100% - 3rem);
+
+	&.max-w-full {
+		max-width: calc(100% - 3rem);
+	}
+
+	&::after {
+		content: attr(data-hour);
+		@apply pointer-events-none absolute bottom-2.5 left-full ml-2.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums opacity-0 motion-safe:transition-opacity;
+	}
+
+	&.ml-auto::after {
+		@apply right-full left-auto mr-2.5 ml-0;
+	}
+
+	&:hover::after {
+		opacity: 1;
+	}
+}
