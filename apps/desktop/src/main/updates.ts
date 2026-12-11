@@ -38,8 +38,12 @@ type State =
 	| { readonly kind: "unavailable" }
 	| { readonly kind: "current" }
 	| { readonly kind: "checking" }
+	| { readonly kind: "latest" }
+	| { readonly kind: "failed" }
 	| { readonly kind: "ready"; readonly from: string; readonly to: string; readonly commits: number }
 	| { readonly kind: "restarting" };
+
+type Outcome = "unavailable" | "latest" | "ready" | "failed";
 
 const decodeCount = Schema.decodeUnknownEffect(Schema.NumberFromString.check(Schema.isInt()));
 
@@ -56,6 +60,10 @@ const shown = (state: State): Update.Update => {
 			return { kind: "current" };
 		case "checking":
 			return { kind: "checking" };
+		case "latest":
+			return { kind: "latest" };
+		case "failed":
+			return { kind: "failed" };
 		case "ready":
 			return { kind: "ready", commits: state.commits };
 		case "restarting":
@@ -95,20 +103,21 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		return (yield* git(root, "rev-parse", "--abbrev-ref", "HEAD")) === BRANCH && (yield* git(root, "status", "--porcelain", "--untracked-files=no")) === "";
 	});
 
-	const prepare = (root: string, next: string) => Effect.gen(function* () {
+	const prepare = (root: string, next: string): Effect.Effect<Outcome> => Effect.gen(function* () {
 		if (!(yield* installed(root))) {
-			return yield* SubscriptionRef.set(state, { kind: "unavailable" });
+			yield* SubscriptionRef.set(state, { kind: "unavailable" });
+			return "unavailable" as const;
 		}
 		yield* git(root, "fetch", "--quiet", "origin", BRANCH);
 		const head = yield* git(root, "rev-parse", "HEAD");
 		const target = yield* git(root, "rev-parse", UPSTREAM);
 		const current = yield* SubscriptionRef.get(state);
 		if (current.kind === "ready" && current.from === head && current.to === target) {
-			return;
+			return "ready" as const;
 		}
 		yield* SubscriptionRef.update(state, (now): State => now.kind === "checking" ? now : { kind: "current" });
 		if (head === target || (yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
-			return;
+			return "latest" as const;
 		}
 		yield* fs.remove(next, { recursive: true, force: true });
 		yield* fs.makeDirectory(next, { recursive: true });
@@ -126,18 +135,30 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		);
 		yield* SubscriptionRef.set(state, { kind: "ready", from: head, to: target, commits });
 		yield* Effect.logInfo("update.ready").pipe(Effect.annotateLogs({ from: head, to: target, commits }));
+		return "ready" as const;
 	}).pipe(
 		lock.withPermits(1),
-		Effect.catch((error) => Effect.logWarning("update.prepare_failed", error)),
+		Effect.catch((error) => Effect.logWarning("update.prepare_failed", error).pipe(Effect.as("failed" as const))),
 	);
+
+	const settle = (kind: "latest" | "failed") => Effect.gen(function* () {
+		yield* SubscriptionRef.set(state, { kind });
+		yield* Effect.sleep("4 seconds").pipe(
+			Effect.andThen(SubscriptionRef.update(state, (now): State => now.kind === kind ? { kind: "current" } : now)),
+			Effect.forkDetach,
+		);
+	});
 
 	const check = (root: string, next: string) => Effect.gen(function* () {
 		const current = yield* SubscriptionRef.get(state);
-		if (current.kind !== "current") {
+		if (current.kind !== "current" && current.kind !== "latest" && current.kind !== "failed") {
 			return;
 		}
 		yield* SubscriptionRef.set(state, { kind: "checking" });
-		yield* prepare(root, next);
+		const outcome = yield* prepare(root, next);
+		if (outcome === "latest" || outcome === "failed") {
+			yield* settle(outcome);
+		}
 	}).pipe(
 		Effect.ensuring(SubscriptionRef.update(state, (now): State => now.kind === "checking" ? { kind: "current" } : now)),
 	);
