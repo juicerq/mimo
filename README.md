@@ -66,7 +66,7 @@ cd apps/desktop && bun link
 mimo
 ```
 
-O `bun install` só baixa o binário do Electron: o banco usa o `node:sqlite` que o Electron já traz, então não há módulo nativo para compilar. O `bun link` dá o comando `mimo`. Para atualizar, puxe o repo e rode `bun run build` de novo.
+O `bun install` só baixa o binário do Electron: o banco usa o `node:sqlite` que o Electron já traz, então não há módulo nativo para compilar. O `bun link` dá o comando `mimo`. O app se atualiza sozinho: a cada hora ele procura commits novos na `main`, compila a versão nova numa pasta ao lado e mostra um ícone de reiniciar no rodapé da barra. Ao reabrir, os bots continuam o trabalho que o app fechou no meio.
 
 Os modelos aparecem em Configurações › Contas e no Sobre o bot, lidos ao vivo de cada assinatura. Se faltar uma conta, Configurações › Contas mostra o estado e leva ao login. `MIMO_MODEL` (como `codex/gpt-5.5`) e `MIMO_EFFORT` escolhem o modelo dos Bots novos.
 

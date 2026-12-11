@@ -1,4 +1,5 @@
 import * as Conversation from "@mimo/contracts/conversation";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const Entry = Schema.Union([
@@ -8,6 +9,7 @@ export const Entry = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("answer"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
 	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("resume"), images: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
 ]);
 export type Entry = typeof Entry.Type;
 
@@ -34,6 +36,8 @@ export interface Row {
 }
 
 const SUMMARY_MARK = "[resumo]";
+const RESUME_MARK = "[retomada]";
+const RESUME = "O mimo fechou enquanto você trabalhava no último pedido e abriu de novo. Continue o trabalho de onde parou, a partir do que já está nesta conversa. Uma ação que ficou sem resultado tem o aviso de que pode ou não ter acontecido: confira antes de repetir. Uma pergunta a outro bot que esperava resposta se perdeu; pergunte de novo se ainda precisar. Se o trabalho já estava pronto, diga isso numa fala curta.";
 const ROUTINE_MARK = /^\[rotina(?:: (?<name>[^\]\n]+))?\]\n/u;
 const EXTERNAL_MARK = /^\[agente externo: (?<from>[^\]\n]+)\]\n/u;
 const PEER_MARK = /^\[(?<kind>pergunta|resposta|erro) de (?<peer>[^\]\n]+)\]\n/u;
@@ -80,6 +84,20 @@ function peerMark(entry: Extract<Entry, { kind: "ask" | "answer" }>): string {
 	return PEER_MARKS.answer;
 }
 
+export function entryImages(entry: Entry): readonly string[] {
+	switch (entry.kind) {
+		case "user":
+		case "external":
+		case "resume":
+			return entry.images;
+		case "ask":
+		case "answer":
+		case "routine":
+		case "summary":
+			return [];
+	}
+}
+
 export function entryText(entry: Entry): string {
 	switch (entry.kind) {
 		case "routine":
@@ -89,6 +107,8 @@ export function entryText(entry: Entry): string {
 			return `[${peerMark(entry)} de ${entry.peer}]\n${entry.text}`;
 		case "summary":
 			return `${SUMMARY_MARK}\n${entry.text}`;
+		case "resume":
+			return `${RESUME_MARK}\n${RESUME}`;
 		case "user":
 			return markMedia(entry.images, entry.text);
 		case "external":
@@ -124,6 +144,9 @@ export function entryOf(text: string): Entry {
 	}
 	if (text.startsWith(`${SUMMARY_MARK}\n`)) {
 		return { kind: "summary", text: text.slice(SUMMARY_MARK.length + 1) };
+	}
+	if (text.startsWith(`${RESUME_MARK}\n`)) {
+		return { kind: "resume", images: [] };
 	}
 	const pasted = splitMedia(text);
 	return { kind: "user", text: pasted.text, images: pasted.names };

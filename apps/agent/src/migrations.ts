@@ -310,6 +310,11 @@ const accountNames = Effect.gen(function* () {
 	yield* sql`CREATE TABLE account_names (id text PRIMARY KEY NOT NULL, name text NOT NULL)`;
 });
 
+const settledTurns = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`UPDATE turns SET interruptedBy = 'closed' WHERE status IN ('running', 'stopping') AND interruptedBy IS NULL`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -318,4 +323,5 @@ export const all = {
 	"5_speech_media": speechMedia,
 	"6_spends": spends,
 	"7_account_names": accountNames,
+	"8_settled_turns": settledTurns,
 };

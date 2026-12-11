@@ -41,6 +41,7 @@ interface Delivery {
 	readonly id: string;
 	readonly entry: Transcript.Entry;
 	readonly afterTurn?: string;
+	readonly resumes?: string;
 }
 
 interface Outcome {
@@ -117,6 +118,7 @@ const make = Effect.gen(function* () {
 	const home = yield* Home.Service;
 	const random = yield* SecureRandom.SecureRandom;
 	const scope = yield* Effect.scope;
+	const chatScopes = yield* Scope.fork(scope);
 	const chats = yield* Ref.make(new Map<string, Chat>());
 	const deleting = yield* Ref.make(new Set<Bot.Id>());
 	const opening = yield* Semaphore.make(1);
@@ -382,7 +384,7 @@ const make = Effect.gen(function* () {
 		const earlier = window.rows.filter((row) => row.id !== deliveryId);
 		const kept = yield* records.session(chat.key);
 		const resumable = Option.filter(kept, (session) => session.provider === bot.model.provider && session.account === bot.model.account && session.modelId === bot.model.id);
-		const attached = entry.kind === "user" || entry.kind === "external" ? entry.images : [];
+		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
 		const text = [Transcript.entryText(entry), ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
@@ -473,8 +475,11 @@ const make = Effect.gen(function* () {
 			if (delivery.afterTurn !== undefined && !Option.contains(yield* Ref.get(chat.request), delivery.afterTurn)) {
 				return Option.none<string>();
 			}
+			if (delivery.resumes !== undefined && !Option.exists(yield* records.latest(chat.key), (turn) => turn.id === delivery.resumes)) {
+				return Option.none<string>();
+			}
 			const busy = Option.isSome(yield* records.active(chat.key));
-			if ((delivery.entry.kind === "routine" || delivery.entry.kind === "answer" || delivery.entry.kind === "external") && busy) {
+			if ((delivery.entry.kind === "routine" || delivery.entry.kind === "answer" || delivery.entry.kind === "external" || delivery.entry.kind === "resume") && busy) {
 				return Option.none<string>();
 			}
 			if (stops !== (yield* Ref.get(chat.stops))) {
@@ -504,7 +509,7 @@ const make = Effect.gen(function* () {
 
 	const create = Effect.fn("Conversations.create")(function* (chat: Conversation.Chat) {
 		const key = Records.key(chat);
-		const chatScope = yield* Scope.fork(scope);
+		const chatScope = yield* Scope.fork(chatScopes);
 		const opened: Chat = {
 			chat,
 			key,
@@ -544,9 +549,9 @@ const make = Effect.gen(function* () {
 		}));
 	});
 
-	const close = Effect.fn("Conversations.close")(function* (chat: Chat) {
+	const close = Effect.fn("Conversations.close")(function* (chat: Chat, reason: Conversation.Interruption) {
 		yield* Ref.set(chat.closed, true);
-		yield* cancel(chat, "closed");
+		yield* cancel(chat, reason);
 		yield* Scope.close(chat.scope, Exit.void);
 	});
 
@@ -658,7 +663,7 @@ const make = Effect.gen(function* () {
 			}
 			return next;
 		});
-		yield* Effect.forEach(related, close, { discard: true });
+		yield* Effect.forEach(related, (chat) => close(chat, "closed"), { discard: true });
 		yield* browser.close(botId);
 	});
 
@@ -675,9 +680,22 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	yield* Effect.addFinalizer(() => Ref.get(chats).pipe(
-		Effect.flatMap((map) => Effect.forEach([...map.values()], close, { discard: true })),
+	const resume = Effect.fn("Conversations.resume")(function* (cut: Records.Cut) {
+		const chat = yield* main(cut.botId);
+		yield* submit(chat, { id: `resume:${cut.turnId}`, entry: { kind: "resume", images: Transcript.entryImages(cut.entry) }, resumes: cut.turnId });
+	}, (effect, cut) => effect.pipe(
+		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error).pipe(Effect.annotateLogs({ botId: cut.botId }))),
 	));
+
+	yield* Effect.addFinalizer(() => Ref.get(chats).pipe(
+		Effect.flatMap((map) => Effect.forEach([...map.values()], (chat) => close(chat, "shutdown"), { concurrency: "unbounded", discard: true })),
+	));
+
+	yield* records.unfinished.pipe(
+		Effect.flatMap((cuts) => Effect.forEach(cuts, resume, { concurrency: "unbounded", discard: true })),
+		Effect.catch((error) => Effect.logWarning("conversation.resume_failed", error)),
+		Effect.forkIn(scope),
+	);
 
 	return Service.of({
 		watch,

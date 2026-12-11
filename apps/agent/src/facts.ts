@@ -33,6 +33,8 @@ export function entryEvent(entry: Transcript.Entry): Conversation.Event {
 			return { type: "answered", peer: entry.peer, text: entry.text, failed: entry.failed };
 		case "summary":
 			return { type: "summary", text: entry.text };
+		case "resume":
+			return { type: "resumed" };
 		case "user":
 			return { type: "user", text: entry.text, images: entry.images };
 	}

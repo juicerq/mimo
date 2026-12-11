@@ -12,7 +12,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
 import type { IconNode } from "lucide";
-import { CircleX, Clock, MessageSquare, Send, Square, TriangleAlert, Wrench } from "lucide";
+import { CircleX, Clock, MessageSquare, RotateCcw, Send, Square, TriangleAlert, Wrench } from "lucide";
 import { Avatar } from "./avatar.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
@@ -195,10 +195,12 @@ const answeredView = (h: Tags, row: Kind<"answered">) =>
 		body: null,
 	});
 
-const happeningView = (h: Tags, row: Kind<"routine" | "asked" | "answered" | "warning" | "error" | "stopped">, level: Detail) => {
+const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "answered" | "warning" | "error" | "stopped">, level: Detail) => {
 	switch (row.kind) {
 		case "routine":
 			return routineView(h, row, level);
+		case "resumed":
+			return eventLine(h, { tone: null, icon: RotateCcw, head: [h.span.children("Retomou o trabalho depois que o mimo abriu de novo")], peer: null, body: null });
 		case "asked":
 			return askedView(h, row);
 		case "answered":
@@ -225,6 +227,7 @@ const plainRow = (h: Tags, row: Feed.Row, index: number, level: Detail, botId: B
 		case "approval":
 			return h.div.key(String(index));
 		case "routine":
+		case "resumed":
 		case "asked":
 		case "answered":
 		case "warning":

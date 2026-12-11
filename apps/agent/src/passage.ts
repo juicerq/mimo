@@ -49,6 +49,8 @@ function entryLine(text: string): string {
 			return `**Rotina ${entry.name} disparou:** ${entry.text}`;
 		case "summary":
 			return `**Resumo do trecho anterior:**\n\n${entry.text}`;
+		case "resume":
+			return "**O mimo fechou no meio do trabalho, abriu de novo e o Bot retomou.**";
 	}
 }
 

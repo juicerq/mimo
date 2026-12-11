@@ -46,10 +46,10 @@ flowchart LR
   CX -->|HTTP 127.0.0.1| GW
 ```
 
-- `packages/contracts`: só `Schema` e o `RpcGroup`. É o que a tela e o processo principal combinam; nada de Node nem de Electron entra aqui, então a tela importa sem arrastar o agente. `Rpcs` é a união de `AgentRpcs` (o que o agente atende) e `WindowRpcs` (minimizar, maximizar, fechar e o `watch` da janela maximizada, que só o Electron atende).
+- `packages/contracts`: só `Schema` e o `RpcGroup`. É o que a tela e o processo principal combinam; nada de Node nem de Electron entra aqui, então a tela importa sem arrastar o agente. `Rpcs` é a união de `AgentRpcs` (o que o agente atende), `WindowRpcs` (minimizar, maximizar, fechar e o `watch` da janela maximizada, que só o Electron atende) e `UpdateRpcs` (o estado da Atualização e o reiniciar, também do Electron).
 - `packages/codex-app-server`: o cliente do protocolo do `codex app-server`, vindo do `effect-codex-app-server` do t3code (MIT, com o aviso de licença no pacote). O lint e o knip ignoram os exports dele.
 - `apps/agent`: o agente. Núcleo puro mais services, sem saber de Electron. Roda em Node (`engines.node >= 24`).
-- `apps/desktop/src/main`: a borda do Electron. `index.ts` monta as layers e as roda numa fiber só; `window.ts` é o `BrowserWindow` como recurso mais os handlers do `WindowRpcs`; `page.ts` implementa as vistas do Navegador; `pictures.ts` serve o esquema `mimo-image:`; `server.ts` e `port.ts` são o `RpcServer`.
+- `apps/desktop/src/main`: a borda do Electron. `index.ts` monta as layers e as roda numa fiber só; `window.ts` é o `BrowserWindow` como recurso mais os handlers do `WindowRpcs`; `page.ts` implementa as vistas do Navegador; `pictures.ts` serve o esquema `mimo-image:`; `updates.ts` é a Atualização; `server.ts` e `port.ts` são o `RpcServer`.
 - `apps/desktop/src/renderer`: a tela em `effect/ui`, com um `RpcClient` sobre a `MessagePort`.
 - `apps/site`: a landing page; importa só o rosto dos Bots de `renderer/face.ts`.
 
@@ -57,7 +57,9 @@ flowchart LR
 
 `index.ts` espera `app.whenReady()`, constrói as layers com `Layer.build` e só então carrega a tela. A ordem importa: a janela é criada primeiro (`Window.layer`), o `RpcServer` fica de pé e escutando as portas, e só depois `Window.show` manda a janela carregar o `index.html` (ou o servidor do Vite, quando `ELECTRON_RENDERER_URL` existe). Assim a tela nunca abre uma `MessagePort` que ninguém atende.
 
-Fechar o app interrompe a fiber principal (`before-quit`), e o escopo fecha na ordem inversa: as Conversas abertas interrompem seus Turnos, os logins em andamento são cancelados, o `codex app-server` é encerrado, o servidor do gateway fecha e o SQLite fecha por último. Uma falha ao abrir mostra um diálogo de erro e sai com a mensagem no `stderr`.
+Fechar o app interrompe a fiber principal (`before-quit`), e o escopo fecha na ordem inversa: as Conversas abertas interrompem seus Turnos com o motivo `shutdown` antes de os escopos delas fecharem, para a Retomada achar esses Turnos ao abrir, os logins em andamento são cancelados, o `codex app-server` é encerrado, o servidor do gateway fecha e o SQLite fecha por último. Uma falha ao abrir mostra um diálogo de erro e sai com a mensagem no `stderr`.
+
+A Atualização (`updates.ts`) também mora no processo principal, porque troca a pasta do próprio app: ela atende o `UpdateRpcs`, prepara a versão nova em `<instalação>.next` com `git` e `bun` pelo `ChildProcessSpawner` e, no clique, usa `app.relaunch` com um `sh` que espera o processo antigo sair, troca as pastas e abre o `bin/mimo` novo. O `app.relaunch` fecha os descritores herdados, então a versão nova não herda os sockets da antiga.
 
 ### O transporte
 

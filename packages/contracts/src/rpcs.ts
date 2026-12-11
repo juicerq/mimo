@@ -7,6 +7,7 @@ import * as Conversation from "./conversation.ts";
 import * as Login from "./login.ts";
 import * as Model from "./model.ts";
 import * as Preferences from "./preferences.ts";
+import * as Update from "./update.ts";
 import * as Usage from "./usage.ts";
 
 const BotInput = { botId: Bot.Id };
@@ -82,5 +83,10 @@ export const WindowRpcs = RpcGroup.make(
 	Rpc.make("Window.close"),
 	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
 );
-export const Rpcs = AgentRpcs.merge(WindowRpcs);
+export const UpdateRpcs = RpcGroup.make(
+	Rpc.make("Update.watch", { success: Update.schema, stream: true }),
+	Rpc.make("Update.apply"),
+);
+
+export const Rpcs = AgentRpcs.merge(WindowRpcs, UpdateRpcs);
 export type Rpcs = typeof Rpcs;

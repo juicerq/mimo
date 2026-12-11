@@ -17,6 +17,7 @@ import { Avatar, STATE_LABELS } from "./avatar.ts";
 import { watchSidebar } from "./face.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Settings } from "./settings.ts";
+import { UpdateButton } from "./update.ts";
 import { UsageDialog } from "./usage.ts";
 import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 
@@ -419,6 +420,7 @@ export const Bar = Html
 								},
 							}),
 							UsageDialog(h, { props: {} }),
+							UpdateButton(h, {}),
 						),
 					model.removal !== null && removeDialog(h, model.removal, model.deleting, model.removalFailure),
 				);

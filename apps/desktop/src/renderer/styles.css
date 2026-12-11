@@ -62,6 +62,18 @@
 @theme {
 	--spacing-bar: 3.5rem;
 	--animate-twinkle: twinkle 2.6s ease-in-out infinite;
+	--animate-fold: fold 0.45s ease-in-out 2.5s both;
+
+	@keyframes fold {
+		from {
+			max-width: 6rem;
+			opacity: 1;
+		}
+		to {
+			max-width: 0;
+			opacity: 0;
+		}
+	}
 
 	@keyframes twinkle {
 		0%,
