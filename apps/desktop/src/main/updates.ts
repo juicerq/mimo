@@ -35,7 +35,9 @@ fi
 exec "$@"`;
 
 type State =
+	| { readonly kind: "unavailable" }
 	| { readonly kind: "current" }
+	| { readonly kind: "checking" }
 	| { readonly kind: "ready"; readonly from: string; readonly to: string; readonly commits: number }
 	| { readonly kind: "restarting" };
 
@@ -48,8 +50,12 @@ const inside = (root: string, path: string): boolean => {
 
 const shown = (state: State): Update.Update => {
 	switch (state.kind) {
+		case "unavailable":
+			return { kind: "unavailable" };
 		case "current":
 			return { kind: "current" };
+		case "checking":
+			return { kind: "checking" };
 		case "ready":
 			return { kind: "ready", commits: state.commits };
 		case "restarting":
@@ -91,7 +97,7 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 
 	const prepare = (root: string, next: string) => Effect.gen(function* () {
 		if (!(yield* installed(root))) {
-			return yield* SubscriptionRef.set(state, { kind: "current" });
+			return yield* SubscriptionRef.set(state, { kind: "unavailable" });
 		}
 		yield* git(root, "fetch", "--quiet", "origin", BRANCH);
 		const head = yield* git(root, "rev-parse", "HEAD");
@@ -100,7 +106,7 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		if (current.kind === "ready" && current.from === head && current.to === target) {
 			return;
 		}
-		yield* SubscriptionRef.set(state, { kind: "current" });
+		yield* SubscriptionRef.update(state, (now): State => now.kind === "checking" ? now : { kind: "current" });
 		if (head === target || (yield* git(root, "merge-base", "HEAD", UPSTREAM)) !== head) {
 			return;
 		}
@@ -123,6 +129,17 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 	}).pipe(
 		lock.withPermits(1),
 		Effect.catch((error) => Effect.logWarning("update.prepare_failed", error)),
+	);
+
+	const check = (root: string, next: string) => Effect.gen(function* () {
+		const current = yield* SubscriptionRef.get(state);
+		if (current.kind !== "current") {
+			return;
+		}
+		yield* SubscriptionRef.set(state, { kind: "checking" });
+		yield* prepare(root, next);
+	}).pipe(
+		Effect.ensuring(SubscriptionRef.update(state, (now): State => now.kind === "checking" ? { kind: "current" } : now)),
 	);
 
 	const apply = (root: string, next: string) => lock.withPermits(1)(Effect.gen(function* () {
@@ -149,11 +166,14 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		);
 
 	if (Option.isSome(root)) {
-		yield* prepare(root.value, `${root.value}.next`).pipe(Effect.repeat(Schedule.spaced("1 hour")), Effect.delay("30 seconds"), Effect.forkScoped);
+		yield* prepare(root.value, `${root.value}.next`).pipe(Effect.repeat(Schedule.spaced("5 minutes")), Effect.delay("30 seconds"), Effect.forkScoped);
+	} else {
+		yield* SubscriptionRef.set(state, { kind: "unavailable" });
 	}
 
 	return UpdateRpcs.of({
 		"Update.watch": () => SubscriptionRef.changes(state).pipe(Stream.map(shown)),
+		"Update.check": () => Option.match(root, { onNone: () => Effect.void, onSome: (found) => check(found, `${found}.next`) }),
 		"Update.apply": () => Option.match(root, { onNone: () => Effect.void, onSome: (found) => apply(found, `${found}.next`) }),
 	});
 }));

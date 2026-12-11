@@ -85,6 +85,7 @@ export const WindowRpcs = RpcGroup.make(
 );
 export const UpdateRpcs = RpcGroup.make(
 	Rpc.make("Update.watch", { success: Update.schema, stream: true }),
+	Rpc.make("Update.check"),
 	Rpc.make("Update.apply"),
 );
 

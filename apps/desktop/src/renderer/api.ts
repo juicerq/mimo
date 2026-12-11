@@ -64,6 +64,7 @@ export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mi
 export class Close extends UiRpc.CommandService<Close>()("mimo/Close", { ...target, tag: "Window.close" }) {}
 
 export class UpdateState extends UiRpc.StreamService<UpdateState>()("mimo/UpdateState", { ...target, tag: "Update.watch" }) {}
+export class CheckUpdate extends UiRpc.CommandService<CheckUpdate>()("mimo/CheckUpdate", { ...target, tag: "Update.check" }) {}
 export class ApplyUpdate extends UiRpc.CommandService<ApplyUpdate>()("mimo/ApplyUpdate", { ...target, tag: "Update.apply" }) {}
 
 export class ReadPreferences extends UiRpc.QueryService<ReadPreferences>()("mimo/ReadPreferences", { ...target, tag: "Preferences.read", staleTime: "1 hour" }) {}
@@ -78,6 +79,6 @@ export const layer = Layer.mergeAll(
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
-	UpdateState.layer, ApplyUpdate.layer,
+	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,
 );

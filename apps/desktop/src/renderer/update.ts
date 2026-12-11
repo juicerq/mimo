@@ -1,5 +1,5 @@
 import type * as Update from "@mimo/contracts/update";
-import { RotateCw } from "lucide";
+import { RefreshCw, RotateCw } from "lucide";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
@@ -9,24 +9,29 @@ import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
 import { Button, Icon } from "./ui.ts";
 
-const UpdateMessage = UiSchema.TaggedEnum({ ClickedRestart: {} });
+const UpdateMessage = UiSchema.TaggedEnum({ ClickedCheck: {}, ClickedRestart: {} });
 
 const silent = Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop });
 
 const changes = (commits: number): string => commits === 1 ? "1 mudança nova" : `${commits} mudanças novas`;
 
-const restart = (h: Html.H<typeof UpdateMessage.Type>, options: { readonly label: string; readonly title: string; readonly restarting: boolean }) =>
+const action = (
+	h: Html.H<typeof UpdateMessage.Type>,
+	options: { readonly icon: typeof RotateCw; readonly label: string; readonly title: string; readonly busy: boolean; readonly folded: boolean; readonly click: typeof UpdateMessage.Type },
+) =>
 	Button(h, { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-2 text-foreground" })
 		.attr("aria-label", options.label)
 		.attr("title", options.title)
-		.disabled(options.restarting)
-		.on("click", UpdateMessage.ClickedRestart())
+		.disabled(options.busy)
+		.on("click", options.click)
 		.children(
-			options.restarting ? Icon(h, RotateCw, "animate-spin") : Icon(h, RotateCw),
-			h.span
-				.class("animate-fold overflow-hidden pl-1.5 whitespace-nowrap motion-reduce:max-w-0 motion-reduce:animate-none motion-reduce:opacity-0")
-				.attr("aria-hidden", "true")
-				.children("Reiniciar"),
+			options.busy ? Icon(h, options.icon, "animate-spin") : Icon(h, options.icon),
+			options.folded
+				? h.span
+					.class("animate-fold overflow-hidden pl-1.5 whitespace-nowrap motion-reduce:max-w-0 motion-reduce:animate-none motion-reduce:opacity-0")
+					.attr("aria-hidden", "true")
+					.children("Reiniciar")
+				: null,
 		);
 
 export const UpdateButton = Html.component({
@@ -37,17 +42,22 @@ export const UpdateButton = Html.component({
 }).make({
 	init: () => ({}),
 	update: {
+		ClickedCheck: ($) => $.run(Api.CheckUpdate.make().pipe(silent)),
 		ClickedRestart: ($) => $.run(Api.ApplyUpdate.make().pipe(silent)),
 	},
 	view: (h) => {
-		const update = AsyncResult.getOrElse(h.queries.update, (): Update.Update => ({ kind: "current" }));
+		const update = AsyncResult.getOrElse(h.queries.update, (): Update.Update => ({ kind: "unavailable" }));
 		switch (update.kind) {
-			case "current":
+			case "unavailable":
 				return h.span.class("hidden");
+			case "current":
+				return action(h, { icon: RefreshCw, label: "Procurar atualização", title: "Procurar atualização", busy: false, folded: false, click: UpdateMessage.ClickedCheck() });
+			case "checking":
+				return action(h, { icon: RefreshCw, label: "Procurando atualização", title: "Procurando atualização", busy: true, folded: false, click: UpdateMessage.ClickedCheck() });
 			case "ready":
-				return restart(h, { label: "Reiniciar para atualizar", title: `Reiniciar para atualizar: ${changes(update.commits)}`, restarting: false });
+				return action(h, { icon: RotateCw, label: "Reiniciar para atualizar", title: `Reiniciar para atualizar: ${changes(update.commits)}`, busy: false, folded: true, click: UpdateMessage.ClickedRestart() });
 			case "restarting":
-				return restart(h, { label: "Reiniciando", title: "Reiniciando", restarting: true });
+				return action(h, { icon: RotateCw, label: "Reiniciando", title: "Reiniciando", busy: true, folded: true, click: UpdateMessage.ClickedRestart() });
 		}
 	},
 });
