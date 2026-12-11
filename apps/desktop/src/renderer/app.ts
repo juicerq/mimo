@@ -23,7 +23,7 @@ import { Viewer } from "./viewer.ts";
 import { Mode, Panel, Shown } from "./visual.ts";
 
 const OVERLAY = "(width < 72rem)";
-const TIGHT = "(width < 90rem)";
+const TIGHT = "(width < 820px)";
 const WIDTH_CLASSES: Record<Width, string> = {
 	comfortable: "",
 	wide: "[--column-width:72rem]",

@@ -9,6 +9,7 @@ import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { Divider } from "./divider.ts";
 import { ContextMenu } from "effect/ui/kit/ContextMenu";
 import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
@@ -293,6 +294,8 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 			),
 	});
 
+const barDivider = (h: View, empty: boolean, rail: boolean) => !empty && !rail && Divider(h, "bots");
+
 export const Bar = Html
 	.component({
 		name: "Bar",
@@ -391,12 +394,13 @@ export const Bar = Html
 			const selected = h.props.selected;
 			const loadFailure = Option.map(AsyncResult.error(h.queries.bots), (error) => error.message);
 			const draft = model.name.trim();
-			const width = rail ? "w-18" : "w-66";
+			const width = rail ? "w-18" : "relative bots-width";
 
 			return h.aside
 				.attr("aria-label", "Bots")
 				.class(empty ? "absolute bottom-0 left-0 z-10" : `flex shrink-0 flex-col border-r surface-sidebar ${width}`)
 				.children(
+					barDivider(h, empty, rail),
 					!empty && h.header
 						.class("drag flex shrink-0 items-center gap-1", rail ? "flex-col pt-3 pb-1" : "h-bar justify-end px-3")
 						.children(

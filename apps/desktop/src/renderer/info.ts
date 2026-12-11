@@ -2,6 +2,7 @@ import * as Bot from "@mimo/contracts/bot";
 import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { Divider } from "./divider.ts";
 import { About } from "./about.ts";
 
 const InfoEvents = UiSchema.TaggedEnum({ Closed: {}, ChangedFavorites: { favorites: Schema.Array(Schema.String) } });
@@ -30,11 +31,12 @@ export const Info = Html.component({
 			h.aside
 				.attr("aria-label", `Sobre ${name}`)
 				.class(
-					"flex w-74 shrink-0 flex-col border-l bg-background",
+					"flex info-width shrink-0 flex-col border-l bg-background",
+					!overlay && "relative",
 					overlay && "fixed top-bar right-0 bottom-0 z-20 shadow-lg transition-[translate,visibility] duration-200 ease-out",
 					overlay && !open && "invisible translate-x-full",
 				)
-				.children(About(h, {
+				.children(Divider(h, "info"), About(h, {
 					key: botId,
 					props: { botId, favorites },
 					onEmit: { ChangedFavorites: ({ favorites: next }) => InfoMessage.ChangedFavorites({ favorites: next }) },
