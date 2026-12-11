@@ -154,8 +154,13 @@ A página que um Bot abre e usa pela tool `browse`. Ele lê a página em texto, 
 _Evitar_: Browser, aba, webview
 _Dono_: `apps/agent/src/browser.ts` (`Browser.Service`, `Views`); a tool, `apps/agent/src/toolkit.ts` (`Browse`); quem abre de verdade, `apps/desktop/src/main/page.ts`; na tela, `apps/desktop/src/renderer/preview.ts`, `apps/desktop/src/renderer/browsing.ts` e `apps/desktop/src/renderer/cards.ts` (`Handoff`)
 
+**Perfil**:
+Os logins de um Bot no Navegador. Cada Bot tem um ou mais Perfis, e cada Perfil guarda os próprios cookies e sites, sem enxergar os dos outros Perfis nem os de outros Bots. É assim que um Bot fica em duas contas do mesmo site, como duas contas da Shopee. Todo Bot nasce com o Perfil "Principal", a pessoa cria, renomeia, limpa e apaga os outros em Configurações avançadas, dentro de Sobre o bot (no máximo 12), e o Bot escolhe pelo nome ao chamar `browse` com `open`: com mais de um Perfil o nome é obrigatório, e abrir outro Perfil fecha a página do atual. Limpar tira os logins e mantém o Perfil; apagar um Bot apaga os Perfis dele. Cada Perfil é uma partição própria do Electron.
+_Evitar_: Conta (é do provedor), sessão, usuário
+_Dono_: em disco, `apps/agent/src/profiles.ts` (`Profiles.Service`, tabela `browser_profiles`); o formato, `packages/contracts/src/browser.ts` (`Profile`); qual está aberto, `apps/agent/src/browser.ts` (`Browser.Service`); a partição, `apps/desktop/src/main/page.ts`; na tela, `apps/desktop/src/renderer/profiles.ts` e `apps/desktop/src/renderer/advanced.ts`
+
 **Sobre o bot**:
-O painel da direita, com o Propósito, o Modelo do Bot, o esforço, a data de criação e, enquanto ele navega, a prévia do Navegador. Abre e fecha pelo ⓘ e lembra se ficou aberto.
+O painel da direita, com o Propósito, o Modelo do Bot, o esforço, a data de criação, a entrada para Configurações avançadas (uma vista só dela, com botão de voltar, onde ficam os Perfis) e, enquanto ele navega, a prévia do Navegador. Abre e fecha pelo ⓘ e lembra se ficou aberto.
 _Evitar_: Sidebar, drawer, detalhes
 _Dono_: `apps/desktop/src/renderer/info.ts` (abrir e fechar); o conteúdo, `apps/desktop/src/renderer/about.ts`; o que lembra, a preferência `mimo:info` em `packages/contracts/src/preferences.ts`
 

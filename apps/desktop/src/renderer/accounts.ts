@@ -7,16 +7,14 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
-import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Input } from "effect/ui/kit/Input";
 import { Menu } from "effect/ui/kit/Menu";
 import * as Api from "./api.ts";
 import { Logins, Run, type Runs } from "./logins.ts";
-import { Ellipsis, Mail, Plus } from "lucide";
 import { Mark } from "./marks.ts";
-import { Button, buttonClass, Icon } from "./ui.ts";
+import { Button, buttonClass, cx, FIELD, FocusInput, Icon, MENU_ITEM, MENU_POPUP, MENU_POSITIONER } from "./ui.ts";
 
 class RefreshAccounts extends Command.Service<RefreshAccounts>()("mimo/RefreshAccounts", {
 	invalidates: () => [Api.Accounts, Api.Models],
@@ -30,13 +28,6 @@ class RefreshMailboxes extends Command.Service<RefreshMailboxes>()("mimo/Refresh
 	static readonly layer = this.toLayer(() => Effect.void);
 }
 
-const FIELD = "h-7 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
-
-const FocusInput = Mount.make("FocusInput", {}, (node: HTMLInputElement) =>
-	Effect.sync(() => {
-		node.focus();
-		return Component.noop;
-	}));
 
 const AnswerText = Schema.Redacted(Schema.String);
 
@@ -116,6 +107,29 @@ const Ask = Html.component({
 	},
 });
 
+const SecretMessage = UiSchema.TaggedEnum({ ClickedSecret: {} });
+
+const Secret = Html.component({
+	name: "AccountSecret",
+	props: Schema.Struct({ text: Schema.String }),
+	model: Schema.Struct({ shown: Schema.Boolean }),
+	message: SecretMessage,
+}).make({
+	init: () => ({ shown: false }),
+	update: {
+		ClickedSecret: ($) => $.evolve({ shown: !$.model.shown }),
+	},
+	view: (h, model) =>
+		h.button
+			.attr("type", "button")
+			.attr("aria-pressed", model.shown ? "true" : "false")
+			.attr("title", model.shown ? "Esconder o e-mail" : "Mostrar o e-mail")
+			.attr("aria-label", model.shown ? h.props.text : "E-mail escondido. Clique para mostrar")
+			.class(cx("cursor-pointer rounded-sm text-left outline-none transition-[filter] duration-150 focus-visible:ring-2 focus-visible:ring-ring/50", !model.shown && "blur-[5px] select-none"))
+			.on("click", SecretMessage.ClickedSecret())
+			.children(h.props.text),
+});
+
 const MailboxesMessage = UiSchema.TaggedEnum({
 	ClickedDisconnectButton: { email: Schema.String },
 	SucceededDisconnect: {},
@@ -146,7 +160,7 @@ const MailboxList = Html.component({
 		h.div.class("mt-1 space-y-0.5 pl-11").children(
 			h.props.emails.map((email) =>
 				h.div.key(email).class("flex items-center gap-2 py-0.5").children(
-					h.span.class("min-w-0 flex-1 truncate text-sm").children(email),
+					h.span.class("min-w-0 flex-1 truncate text-sm").children(Secret(h, { key: email, props: { text: email } })),
 					Button(h, { size: "xs", variant: "ghost" })
 						.disabled(h.isRunning(Api.Disconnect))
 						.on("click", MailboxesMessage.ClickedDisconnectButton({ email }))
@@ -248,7 +262,7 @@ const Row = Html.component({
 		const flowing = login !== null && (login.state === "running" || login.failed !== null);
 		return h.div.class("py-2").children(
 			h.div.class("flex items-center gap-3").children(
-				h.div.class(AVATAR).children(Icon(h, Mail, "size-4")),
+				h.div.class(AVATAR).children(Icon(h, "mail", "size-5")),
 				h.div.class("min-w-0 flex-1").children(
 					h.p.class("truncate text-sm").children(name),
 					h.p.class("truncate text-xs text-muted-foreground").children(status),
@@ -302,12 +316,17 @@ const accountLine = (account: Model.Account): string => {
 	return [Model.nameOf(account) ?? "Conta conectada", account.detail].filter((part) => part !== null).join(" · ");
 };
 
+const nameParts = <M>(h: Html.H<M>, account: Model.Account) => {
+	if (account.status === "missing") {
+		return [account.detail ?? "Não respondeu."];
+	}
+	const name = account.label ?? (account.email === null ? "Conta conectada" : Secret(h, { key: `${account.id}:name`, props: { text: account.email } }));
+	return [name, account.detail === null ? null : ` · ${account.detail}`];
+};
+
 const ignore = (): undefined => {};
 
 const AVATAR = "grid size-8 shrink-0 place-items-center rounded-full bg-foreground/7 text-[0.8rem] font-medium";
-const MENU_POSITIONER = "isolate z-50 m-0 overflow-visible border-0 bg-transparent p-0";
-const MENU_POPUP = "min-w-36 origin-(--transform-origin) rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none";
-const MENU_ITEM = "flex cursor-default items-center rounded-md px-2 py-1.5 outline-none select-none data-highlighted:bg-muted";
 
 const ACCOUNT_MENU = [
 	{ value: "rename", label: "Renomear" },
@@ -321,19 +340,28 @@ const disconnectNote = (account: Model.Account, provider: string): string => {
 		return "O mimo deixa de usar esta conta e apaga o login dela.";
 	}
 	if (account.origin === "found") {
-		return `Isto também sai do ${provider} na pasta ${account.folder ?? ""}, que outros apps podem estar usando.`;
+		return `Isto também sai do ${provider} nesta máquina, e outros apps que usam esse login podem perder o acesso.`;
 	}
 	return `Isto também sai do ${provider} no terminal desta máquina.`;
 };
 
-const originLine = (account: Model.Account): string => {
+const originLine = (account: Model.Account): string | null => {
 	if (account.origin === "added") {
 		return "Adicionada no mimo";
 	}
 	if (account.origin === "found") {
-		return `Pasta ${account.folder ?? ""}`.trim();
+		return null;
 	}
 	return "Login da máquina";
+};
+
+const subLine = <M>(h: Html.H<M>, account: Model.Account) => {
+	const email = account.label !== null && account.email !== null ? Secret(h, { key: `${account.id}:email`, props: { text: account.email } }) : null;
+	const origin = originLine(account);
+	if (email === null && origin === null) {
+		return null;
+	}
+	return h.p.class("truncate text-xs text-muted-foreground").children(email, email !== null && origin !== null && " · ", origin);
 };
 
 const ProviderRow = Html.component({
@@ -430,7 +458,7 @@ const ProviderRow = Html.component({
 					.attr("aria-label", `Adicionar conta ${name}`)
 					.disabled(login?.state === "running")
 					.on("click", ProviderMessage.ClickedAddButton())
-					.children(Icon(h, Plus), login !== null && login.failed !== null ? "Tentar de novo" : "Adicionar conta"),
+					.children(Icon(h, "plus"), login !== null && login.failed !== null ? "Tentar de novo" : "Adicionar conta"),
 			),
 			accounts.length === 0 && h.p.class("py-2 pl-11 text-xs text-muted-foreground").children("Nenhuma conta conectada."),
 			accounts.map((account) =>
@@ -457,10 +485,8 @@ const ProviderRow = Html.component({
 						: h.div.class("flex items-center gap-3").children(
 							h.div.class(AVATAR).children(initialOf(account)),
 							h.div.class("min-w-0 flex-1").children(
-								h.p.class("truncate text-sm").children(accountLine(account)),
-								h.p.class("truncate text-xs text-muted-foreground").children(
-									account.label !== null && account.email !== null ? `${account.email} · ${originLine(account)}` : originLine(account),
-								),
+								h.p.class("truncate text-sm").children(nameParts(h, account)),
+								subLine(h, account),
 							),
 							model.confirming === account.id
 								? h.div.class("flex items-center gap-1").children(
@@ -483,7 +509,7 @@ const ProviderRow = Html.component({
 									view: (menu) =>
 										h.div.class("contents").children(
 											menu.trigger({ element: Button(h, { size: "icon-xs", variant: "ghost" }).attr("aria-label", `Opções de ${accountLine(account)}`) })
-												.children(Icon(h, Ellipsis)),
+												.children(Icon(h, "more")),
 											menu.positioner(h.div.class(MENU_POSITIONER)).children(
 												menu.popup(h.div.class(MENU_POPUP)).children(
 													ACCOUNT_MENU.map((entry) =>

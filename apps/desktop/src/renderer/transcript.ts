@@ -11,8 +11,6 @@ import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
-import type { IconNode } from "lucide";
-import { ChevronRight, CircleX, Clock, LoaderCircle, MessageSquare, RotateCcw, Send, Square, TriangleAlert, Wrench } from "lucide";
 import { Avatar } from "./avatar.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
@@ -23,6 +21,7 @@ import { turnLabel, Working } from "./status.ts";
 import * as Tools from "./tools.ts";
 import { cx, Icon } from "./ui.ts";
 import { Watch } from "./watch.ts";
+import type { IconName } from "@wonder-design/icons";
 
 const CONNECT_GMAIL = "connect_gmail";
 const ASK_USER = "ask_user";
@@ -103,7 +102,7 @@ const verbose = (row: Feed.Row): boolean => row.kind === "tool" && row.name !== 
 
 interface LineOptions<R> {
 	readonly tone: Tone | null;
-	readonly icon: IconNode;
+	readonly icon: IconName;
 	readonly head: readonly View.Input<Message, R>[];
 	readonly peer: string | null;
 	readonly body: View.Input<Message, R>;
@@ -111,7 +110,7 @@ interface LineOptions<R> {
 
 const eventLine = <R>(h: Tags, options: LineOptions<R>) => {
 	const colors = options.tone === null ? null : TONES[options.tone];
-	const inside = h.div.class("inline-flex max-w-full items-start gap-1.5 *:min-w-0").children(Icon(h, options.icon, cx("h-lh w-3.5 shrink-0", colors?.icon)), ...options.head);
+	const inside = h.div.class("inline-flex max-w-full items-start gap-1.5 *:min-w-0").children(Icon(h, options.icon, cx("h-lh w-4 shrink-0", colors?.icon)), ...options.head);
 	return h.div
 		.attr("data-event", "")
 		.class(
@@ -132,14 +131,14 @@ const eventLine = <R>(h: Tags, options: LineOptions<R>) => {
 
 const eventBody = <R>(h: Tags, ...children: readonly View.Input<Message, R>[]) => h.div.class("mx-auto mt-2 max-w-xl text-left wrap-anywhere").children(...children);
 
-const toolIcon = (row: Kind<"tool">, busy: boolean): IconNode => {
+const toolIcon = (row: Kind<"tool">, busy: boolean): IconName => {
 	if (row.result?.failed === true) {
-		return CircleX;
+		return "circle-cross";
 	}
 	if (row.result === null && busy) {
-		return LoaderCircle;
+		return "loader";
 	}
-	return Wrench;
+	return "tools";
 };
 
 const toolOutput = (h: Tags, text: string, failed: boolean) => {
@@ -174,10 +173,10 @@ const toolView = (h: Tags, row: Kind<"tool">, busy: boolean) => {
 					),
 				)
 				.children(
-					Icon(h, toolIcon(row, busy), cx("h-lh w-3.5 shrink-0", running && "animate-spin")),
+					Icon(h, toolIcon(row, busy), cx("h-lh w-4 shrink-0", running && "animate-spin")),
 					label === null ? h.code.class(LABEL).children(row.name) : h.span.class(LABEL).children(label),
 					h.span.class(GIST).children(failed ? "não deu certo" : Tools.gist(row.name, row.input)),
-					Icon(h, ChevronRight, "size-3.5 shrink-0 opacity-50 transition-transform group-open/tool:rotate-90"),
+					Icon(h, "chevron-right", "size-4 shrink-0 opacity-50 transition-transform group-open/tool:rotate-90"),
 				),
 			h.div.class("mt-1.5 ml-5 flex max-w-xl flex-col gap-2 wrap-anywhere").children(
 				Fields(h, Tools.fields(row.input), { keys: TOOL_KEYS }),
@@ -230,7 +229,7 @@ const summaryView = (h: Tags, row: Kind<"summary">) =>
 const routineView = (h: Tags, row: Kind<"routine">, level: Detail) =>
 	eventLine(h, {
 		tone: null,
-		icon: Clock,
+		icon: "recent",
 		head: [h.span.children("Rotina ", h.strong.children(row.name))],
 		peer: null,
 		body: level === "full" && eventBody(h, h.p.class("whitespace-pre-wrap text-foreground").children(Tools.truncate(row.prompt))),
@@ -239,7 +238,7 @@ const routineView = (h: Tags, row: Kind<"routine">, level: Detail) =>
 const askedView = (h: Tags, row: Kind<"asked">) =>
 	eventLine(h, {
 		tone: null,
-		icon: Send,
+		icon: "send",
 		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), h.span.class(GIST).children(Tools.oneLine(row.prompt))],
 		peer: row.peer,
 		body: null,
@@ -248,7 +247,7 @@ const askedView = (h: Tags, row: Kind<"asked">) =>
 const answeredView = (h: Tags, row: Kind<"answered">) =>
 	eventLine(h, {
 		tone: row.failed ? "err" : null,
-		icon: row.failed ? CircleX : MessageSquare,
+		icon: row.failed ? "circle-cross" : "chat",
 		head: [
 			h.span.class(LABEL).children(h.strong.children(row.peer), row.failed ? " não conseguiu" : " respondeu"),
 			h.span.class(GIST).children(Tools.oneLine(row.text)),
@@ -262,17 +261,17 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 		case "routine":
 			return routineView(h, row, level);
 		case "resumed":
-			return eventLine(h, { tone: null, icon: RotateCcw, head: [h.span.children("Retomou o trabalho depois que o mimo abriu de novo")], peer: null, body: null });
+			return eventLine(h, { tone: null, icon: "reset", head: [h.span.children("Retomou o trabalho depois que o mimo abriu de novo")], peer: null, body: null });
 		case "asked":
 			return askedView(h, row);
 		case "answered":
 			return answeredView(h, row);
 		case "warning":
-			return eventLine(h, { tone: "warn", icon: TriangleAlert, head: [h.span.children(row.text)], peer: null, body: null });
+			return eventLine(h, { tone: "warn", icon: "warning", head: [h.span.children(row.text)], peer: null, body: null });
 		case "error":
-			return eventLine(h, { tone: "err", icon: CircleX, head: [h.span.children(row.text)], peer: null, body: null });
+			return eventLine(h, { tone: "err", icon: "circle-cross", head: [h.span.children(row.text)], peer: null, body: null });
 		case "stopped":
-			return eventLine(h, { tone: null, icon: Square, head: [h.span.children("Você parou")], peer: null, body: null });
+			return eventLine(h, { tone: null, icon: "square", head: [h.span.children("Você parou")], peer: null, body: null });
 	}
 };
 

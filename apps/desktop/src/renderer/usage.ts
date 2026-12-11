@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Bot, ChartNoAxesColumn, Gauge, LoaderCircle } from "lucide";
 import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
 import { Mark } from "./marks.ts";
@@ -15,8 +14,8 @@ const Pane = Schema.Literals(["limits", "bots"]);
 type Pane = typeof Pane.Type;
 
 const PANES: readonly PaneEntry<Pane>[] = [
-	{ id: "limits", name: "Limites", icon: Gauge },
-	{ id: "bots", name: "Bots", icon: Bot },
+	{ id: "limits", name: "Limites", icon: "percent-circle" },
+	{ id: "bots", name: "Bots", icon: "agent" },
 ];
 
 const TITLES: Readonly<Record<Pane, string>> = { limits: "Limites dos planos", bots: "Gasto dos bots" };
@@ -90,7 +89,7 @@ const Meter = <M>(h: Html.H<M>, percent: number, color: string) =>
 	);
 
 const Loading = <M>(h: Html.H<M>, text: string) =>
-	h.p.attrs({ role: "status" }).class("flex items-center gap-2 py-6 text-sm text-muted-foreground").children(Icon(h, LoaderCircle, "size-4"), text);
+	h.p.attrs({ role: "status" }).class("flex items-center gap-2 py-6 text-sm text-muted-foreground").children(Icon(h, "loader", "size-5"), text);
 
 const Bone = <M>(h: Html.H<M>, size: string, round = "rounded-md") => h.div.class(cx("animate-pulse bg-muted", round, size));
 
@@ -231,7 +230,7 @@ export const UsageDialog = Html.component({
 			open: model.open,
 			tip: model.tip,
 			label: "Uso",
-			icon: ChartNoAxesColumn,
+			icon: "usage",
 			panes: PANES,
 			pane: model.pane,
 			title: TITLES[model.pane],

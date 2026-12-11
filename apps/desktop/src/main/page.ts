@@ -1,10 +1,11 @@
 import * as Browser from "@agent/browser.ts";
+import type * as BrowserContract from "@mimo/contracts/browser";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { WebContentsView, shell, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
+import { WebContentsView, session, shell, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import * as Snapshot from "./snapshot.ts";
 import * as Window from "./window.ts";
 
@@ -22,13 +23,17 @@ const AFTER_ACT = Duration.millis(400);
 const SHOT_WAIT = Duration.millis(1500);
 const WEB = /^https?:\/\//u;
 
-const PAGE = {
-	partition: "persist:browser",
+const LEGACY_PARTITION = "persist:browser";
+
+const partitionOf = (profile: BrowserContract.ProfileId) => `persist:profile-${profile}`;
+
+const pageOf = (profile: BrowserContract.ProfileId) => ({
+	partition: partitionOf(profile),
 	sandbox: true,
 	contextIsolation: true,
 	nodeIntegration: false,
 	backgroundThrottling: false,
-} as const;
+}) as const;
 
 const decodeBox = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.Struct({ content: Schema.Array(Schema.Number).check(Schema.isMinLength(8)) }) }));
 
@@ -47,8 +52,9 @@ function center(content: readonly number[]): { x: number; y: number } {
 	return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
 }
 
-const make = (window: BrowserWindow): { readonly view: Browser.View; readonly close: Effect.Effect<void> } => {
-	const view = new WebContentsView({ webPreferences: PAGE });
+const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { readonly view: Browser.View; readonly close: Effect.Effect<void> } => {
+	const preferences = pageOf(profile);
+	const view = new WebContentsView({ webPreferences: preferences });
 	const wired = new WeakSet<WebContents>();
 	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false };
 
@@ -67,7 +73,7 @@ const make = (window: BrowserWindow): { readonly view: Browser.View; readonly cl
 	};
 
 	const adopt = (options: BrowserWindowConstructorOptions): WebContents => {
-		const popup = new WebContentsView({ ...options, webPreferences: PAGE });
+		const popup = new WebContentsView({ ...options, webPreferences: preferences });
 		state.popup = Option.some(popup);
 		popup.setBounds(view.getBounds());
 		window.contentView.addChildView(popup);
@@ -88,7 +94,7 @@ const make = (window: BrowserWindow): { readonly view: Browser.View; readonly cl
 			if (!WEB.test(url) || Option.isSome(state.popup)) {
 				return { action: "deny" };
 			}
-			return { action: "allow", overrideBrowserWindowOptions: { webPreferences: PAGE }, createWindow: adopt };
+			return { action: "allow", overrideBrowserWindowOptions: { webPreferences: preferences }, createWindow: adopt };
 		});
 		watched.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 		watched.on("will-navigate", (event, url) => {
@@ -146,7 +152,14 @@ const make = (window: BrowserWindow): { readonly view: Browser.View; readonly cl
 		yield* settle(AFTER_ACT);
 	});
 
+	const save = () => {
+		const target = view.webContents.session;
+		void target.cookies.flushStore();
+		target.flushStorageData();
+	};
+
 	const close = Effect.sync(() => {
+		save();
 		window.off("resize", place);
 		Option.map(state.popup, (popup) => {
 			state.popup = Option.none();
@@ -207,15 +220,31 @@ const make = (window: BrowserWindow): { readonly view: Browser.View; readonly cl
 			place();
 			if (open) {
 				contents().focus();
+				return;
 			}
+			save();
 		}),
 	};
 	return { view: opened, close };
 };
 
+const erase = (profile: BrowserContract.ProfileId) => wipe(partitionOf(profile));
+
+const wipe = (partition: string) => Effect.tryPromise({
+	try: async () => {
+		const target = session.fromPartition(partition);
+		await target.clearStorageData();
+		await target.clearCache();
+		await target.clearAuthCache();
+	},
+	catch: (error) => failed(`Não consegui apagar os dados do perfil: ${String(error)}`),
+});
+
 export const layer = Layer.effect(Browser.Views, Effect.gen(function* () {
 	const window = yield* Window.Service;
+	yield* wipe(LEGACY_PARTITION).pipe(Effect.ignore);
 	return Browser.Views.of({
-		make: Effect.acquireRelease(Effect.sync(() => make(window.window)), (page) => page.close).pipe(Effect.map((page) => page.view)),
+		make: (profile) => Effect.acquireRelease(Effect.sync(() => make(window.window, profile)), (page) => page.close).pipe(Effect.map((page) => page.view)),
+		erase,
 	});
 }));

@@ -10,7 +10,6 @@ import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Check, Globe, LoaderCircle, Lock, Mail, X } from "lucide";
 import * as Api from "./api.ts";
 import * as Browsing from "./browsing.ts";
 import * as Feed from "./feed.ts";
@@ -59,7 +58,7 @@ const Actions = <M>(h: Html.H<M>) => h.div.class("mt-3 flex items-center justify
 
 const Outcome = <M>(h: Html.H<M>, ok: boolean, yes: string, no: string) =>
 	h.span.class("flex items-center gap-1.5 text-xs text-muted-foreground").children(
-		Icon(h, ok ? Check : X, cx("size-3.5", ok ? "text-success" : "text-destructive")),
+		Icon(h, ok ? "check" : "close", cx("size-4", ok ? "text-success" : "text-destructive")),
 		ok ? yes : no,
 	);
 
@@ -147,7 +146,7 @@ const fieldControl = (h: InquiryHtml, field: Conversation.Field, value: string) 
 		case "secret":
 			return h.div.class("flex flex-col gap-1").children(
 				input("password"),
-				h.span.class("flex items-center gap-1 text-xs text-muted-foreground").children(Icon(h, Lock, "size-3"), "Fica só neste computador. O bot lê de um arquivo e não vê o valor."),
+				h.span.class("flex items-center gap-1 text-xs text-muted-foreground").children(Icon(h, "lock-closed", "size-4"), "Fica só neste computador. O bot lê de um arquivo e não vê o valor."),
 			);
 		case "choice":
 			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex flex-wrap gap-1.5").children(
@@ -264,7 +263,7 @@ const ConnectCard = <M>(h: Html.H<M>, account: string | null) =>
 	Bubble(h, "bot").attrs({ role: "group", "aria-label": "Conectar o Gmail" }).children(
 		h.p.children("Preciso da sua conta do Google para isso."),
 		h.div.class(cx(QUOTE, "flex items-center gap-2.5")).children(
-			Icon(h, Mail, "size-4 shrink-0 text-muted-foreground"),
+			Icon(h, "mail", "size-5 shrink-0 text-muted-foreground"),
 			h.span.class("min-w-0").children(
 				h.span.class("block truncate text-sm").children(account ?? "Gmail"),
 				h.span.class("block truncate text-xs text-muted-foreground").children(GMAIL_SCOPE),
@@ -341,7 +340,7 @@ const connectWaiting = (h: ConnectHtml, model: typeof ConnectModel.Type, link: s
 			),
 		Actions(h).children(
 			h.span.class("mr-auto flex items-center gap-1.5 text-xs text-muted-foreground").children(
-				h.span.attrs({ role: "status", "aria-label": "Loading" }).children(Icon(h, LoaderCircle, "size-3 animate-spin")),
+				h.span.attrs({ role: "status", "aria-label": "Loading" }).children(Icon(h, "loader", "size-4 animate-spin")),
 				connectHint(h, link),
 			),
 			link !== null &&
@@ -434,12 +433,14 @@ export const Handoff = Html.component({
 	},
 	view: (h) => {
 		const { result, reason, botId } = h.props;
+		const profile = result === null ? Option.match(Browsing.find(h.queries.browsing, botId), { onNone: () => null, onSome: (page) => page.profile }) : null;
 		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
 			h.p.children("Preciso que você faça uma coisa no navegador."),
 			h.div.class(cx(QUOTE, "flex items-start gap-2.5")).children(
-				Icon(h, Globe, "mt-0.5 size-4 shrink-0 text-muted-foreground"),
+				Icon(h, "globe", "mt-0.5 size-5 shrink-0 text-muted-foreground"),
 				h.span.class("min-w-0 text-sm").children(reason),
 			),
+			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
 		);
 		if (result !== null) {
 			const helped = handoffVerdict(result);

@@ -1,5 +1,4 @@
 import type * as Update from "@mimo/contracts/update";
-import { Check, RefreshCw, RotateCw, TriangleAlert } from "lucide";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Command from "effect/ui/Command";
@@ -8,6 +7,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
 import { Button, Icon } from "./ui.ts";
+import type { IconName } from "@wonder-design/icons";
 
 const UpdateMessage = UiSchema.TaggedEnum({ ClickedCheck: {}, ClickedRestart: {} });
 
@@ -17,7 +17,7 @@ const changes = (commits: number): string => commits === 1 ? "1 mudança nova" :
 
 const action = (
 	h: Html.H<typeof UpdateMessage.Type>,
-	options: { readonly icon: typeof RotateCw; readonly label: string; readonly title: string; readonly busy: boolean; readonly text: string | null; readonly click: typeof UpdateMessage.Type },
+	options: { readonly icon: IconName; readonly label: string; readonly title: string; readonly busy: boolean; readonly text: string | null; readonly click: typeof UpdateMessage.Type },
 ) =>
 	Button(h, options.text !== null
 		? { variant: "ghost", class: "no-drag ml-auto gap-0 rounded-full px-[7px] text-foreground" }
@@ -53,17 +53,17 @@ export const UpdateButton = Html.component({
 			case "unavailable":
 				return h.span.class("hidden");
 			case "current":
-				return action(h, { icon: RefreshCw, label: "Procurar atualização", title: "Procurar atualização", busy: false, text: null, click: UpdateMessage.ClickedCheck() });
+				return action(h, { icon: "retry", label: "Procurar atualização", title: "Procurar atualização", busy: false, text: null, click: UpdateMessage.ClickedCheck() });
 			case "checking":
-				return action(h, { icon: RefreshCw, label: "Procurando atualização", title: "Procurando atualização", busy: true, text: null, click: UpdateMessage.ClickedCheck() });
+				return action(h, { icon: "retry", label: "Procurando atualização", title: "Procurando atualização", busy: true, text: null, click: UpdateMessage.ClickedCheck() });
 			case "latest":
-				return action(h, { icon: Check, label: "Já está na versão mais recente", title: "Já está na versão mais recente", busy: false, text: "Em dia", click: UpdateMessage.ClickedCheck() });
+				return action(h, { icon: "check", label: "Já está na versão mais recente", title: "Já está na versão mais recente", busy: false, text: "Em dia", click: UpdateMessage.ClickedCheck() });
 			case "failed":
-				return action(h, { icon: TriangleAlert, label: "Não consegui procurar atualização", title: "Não consegui procurar atualização", busy: false, text: "Falhou", click: UpdateMessage.ClickedCheck() });
+				return action(h, { icon: "warning", label: "Não consegui procurar atualização", title: "Não consegui procurar atualização", busy: false, text: "Falhou", click: UpdateMessage.ClickedCheck() });
 			case "ready":
-				return action(h, { icon: RotateCw, label: "Reiniciar para atualizar", title: `Reiniciar para atualizar: ${changes(update.commits)}`, busy: false, text: "Reiniciar", click: UpdateMessage.ClickedRestart() });
+				return action(h, { icon: "refresh", label: "Reiniciar para atualizar", title: `Reiniciar para atualizar: ${changes(update.commits)}`, busy: false, text: "Reiniciar", click: UpdateMessage.ClickedRestart() });
 			case "restarting":
-				return action(h, { icon: RotateCw, label: "Reiniciando", title: "Reiniciando", busy: true, text: "Reiniciar", click: UpdateMessage.ClickedRestart() });
+				return action(h, { icon: "refresh", label: "Reiniciando", title: "Reiniciando", busy: true, text: "Reiniciar", click: UpdateMessage.ClickedRestart() });
 		}
 	},
 });

@@ -1,6 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Search from "@mimo/contracts/search";
-import { CornerDownLeft, Search as SearchIcon } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -247,7 +246,7 @@ export const SearchDialog = Html.component({
 					dialog
 						.trigger(h.button.attr("type", "button").attr("aria-label", "Buscar").class(TRIGGER))
 						.children(
-							Icon(h, SearchIcon, "size-3.5 shrink-0"),
+							Icon(h, "search", "size-4 shrink-0"),
 							h.span.class("flex-1 truncate text-left").children("Buscar"),
 						),
 					dialog.portal(h.div)?.children(
@@ -255,7 +254,7 @@ export const SearchDialog = Html.component({
 						dialog.popup(h.div.class(POPUP)).children(
 							dialog.title(h.h2.class("sr-only")).children("Buscar bots e mensagens"),
 							h.form.class("flex shrink-0 items-center gap-3 border-b px-4").on("submit", SearchMessage.SubmittedSearch()).children(
-								Icon(h, SearchIcon, "size-4.5 shrink-0 text-muted-foreground"),
+								Icon(h, "search", "size-5 shrink-0 text-muted-foreground"),
 								dialog
 									.initialFocus(h.input)
 									.class("h-13 min-w-0 flex-1 bg-transparent text-base outline-hidden placeholder:text-muted-foreground")
@@ -311,7 +310,7 @@ export const SearchDialog = Html.component({
 										.children(
 											Avatar(h, { name: item.kind === "bot" ? item.label : item.hit.name, state: "idle", size: 28 }),
 											item.kind === "bot" ? botRow(h, item) : messageRow(h, item.hit, now),
-											active && Icon(h, CornerDownLeft, "mt-1 size-3.5 shrink-0 text-muted-foreground"),
+											active && Icon(h, "enter", "mt-1 size-4 shrink-0 text-muted-foreground"),
 										);
 									return h.div.key(id).class("contents").children(
 										!blank && item.kind === "bot" && index === 0 && h.div.class(GROUP).children("Bots"),

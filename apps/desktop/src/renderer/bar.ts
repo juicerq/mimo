@@ -1,5 +1,4 @@
 import * as Bot from "@mimo/contracts/bot";
-import { Pin, PinOff, Plus, Trash2, X } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -227,10 +226,10 @@ const botMenu = (h: View, bot: Bot.Listed, menu: Bot.Id | null, pinned: boolean,
 					context.popup(h.div.class(MENU_POPUP)).children(
 						context
 							.item({ element: h.div.key("pin").class(MENU_ROW), value: pinned ? "unpin" : "pin" })
-							.children(Icon(h, pinned ? PinOff : Pin), pinned ? "Desafixar" : "Fixar"),
+							.children(Icon(h, "pin"), pinned ? "Desafixar" : "Fixar"),
 						context
 							.item({ element: h.div.key("remove").class(MENU_ROW_DESTRUCTIVE), value: "remove" })
-							.children(Icon(h, Trash2), "Apagar bot"),
+							.children(Icon(h, "trash"), "Apagar bot"),
 					),
 				),
 			),
@@ -287,7 +286,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 								),
 							dialog
 								.close(h.button.class(buttonClass("ghost", "icon-sm", "absolute top-2 right-2")))
-								.children(Icon(h, X), h.span.class("sr-only").children("Close")),
+								.children(Icon(h, "close"), h.span.class("sr-only").children("Close")),
 						),
 				),
 			),
@@ -406,7 +405,7 @@ export const Bar = Html
 									PickedMessage: ({ botId, seq }) => BarMessage.PickedMessage({ botId, seq }),
 								},
 							}),
-							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, Plus)),
+							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, "plus")),
 						),
 					h.div
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")

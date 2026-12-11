@@ -13,6 +13,14 @@ export interface Parts {
 	readonly rules: Option.Option<string>;
 	readonly memory: string;
 	readonly home: string;
+	readonly profiles: readonly string[];
+}
+
+function profilesPart(profiles: readonly string[]): readonly string[] {
+	if (profiles.length < 2) {
+		return [];
+	}
+	return [`Seus perfis do navegador: ${profiles.join(", ")}. Cada um guarda os próprios logins, então dois perfis podem estar em contas diferentes do mesmo site. Passe o nome em profile no open, nunca adivinhe o perfil.`];
 }
 
 export function instructions(parts: Parts): string {
@@ -22,6 +30,7 @@ export function instructions(parts: Parts): string {
 		routines,
 		peers,
 		browser,
+		...profilesPart(parts.profiles),
 		chat,
 		`${computer}\nO terminal começa em ${parts.home}.`,
 		`Seu nome é ${parts.bot.name}.`,

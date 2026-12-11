@@ -1,4 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
+import type { ProfileId } from "@mimo/contracts/browser";
 import * as Conversation from "@mimo/contracts/conversation";
 import { AgentRpcs } from "@mimo/contracts/rpcs";
 import * as Usage from "@mimo/contracts/usage";
@@ -13,6 +14,7 @@ import * as Conversations from "./conversations.ts";
 import * as Gmail from "./gmail.ts";
 import * as Logins from "./logins.ts";
 import * as Preferences from "./preferences.ts";
+import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Search from "./search.ts";
@@ -30,6 +32,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const logins = yield* Logins.Service;
 	const gmail = yield* Gmail.Service;
 	const browser = yield* Browser.Service;
+	const profiles = yield* Profiles.Service;
 	const actions = yield* Actions.Service;
 	const reactivity = yield* Reactivity.Reactivity;
 
@@ -53,6 +56,13 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		}))));
 	});
 
+	const ownedProfile = Effect.fn("Api.ownedProfile")(function* (botId: Bot.Id, id: ProfileId) {
+		const all = yield* profiles.list(botId);
+		if (!all.some((profile) => profile.id === id)) {
+			return yield* refused(new Profiles.Missing({ id }));
+		}
+	});
+
 	return AgentRpcs.of({
 		"Preferences.read": () => preferences.read,
 		"Preferences.save": (changes) => preferences.save(changes),
@@ -65,6 +75,9 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Bots.delete": Effect.fn("Api.deleteBot")(function* ({ botId }) {
 			const bot = yield* found(botId);
 			yield* conversations.forget(botId);
+			yield* browser.forget(botId).pipe(
+				Effect.catchTag("Browser.Failed", (error) => Effect.logWarning("browser.forget_failed").pipe(Effect.annotateLogs({ botId, reason: error.reason }))),
+			);
 			yield* bots.remove(botId).pipe(
 				Effect.andThen(actions.record({ kind: "delete_bot", botId, summary: bot.name }, { result: "ok" })),
 				Effect.ensuring(conversations.release(botId)),
@@ -127,5 +140,33 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Browser.watch": () => browser.watch,
 		"Browser.present": ({ botId, open }) => browser.present(botId, open),
 		"Browser.answer": ({ botId, helped }) => browser.answer(botId, helped),
+
+		"Profiles.list": Effect.fn("Api.listProfiles")(function* ({ botId }) {
+			yield* found(botId);
+			return yield* profiles.list(botId);
+		}),
+		"Profiles.create": Effect.fn("Api.createProfile")(function* ({ botId, name }) {
+			yield* found(botId);
+			return yield* profiles.create(botId, name).pipe(Effect.mapError(refused));
+		}),
+		"Profiles.rename": Effect.fn("Api.renameProfile")(function* ({ botId, id, name }) {
+			yield* found(botId);
+			yield* profiles.rename(botId, id, name).pipe(Effect.mapError(refused));
+		}),
+		"Profiles.clear": Effect.fn("Api.clearProfile")(function* ({ botId, id }) {
+			yield* found(botId);
+			yield* ownedProfile(botId, id);
+			yield* browser.erase(botId, id).pipe(Effect.mapError(refused));
+		}),
+		"Profiles.remove": Effect.fn("Api.removeProfile")(function* ({ botId, id }) {
+			yield* found(botId);
+			yield* ownedProfile(botId, id);
+			const all = yield* profiles.list(botId);
+			if (all.length === 1) {
+				return yield* refused(new Profiles.Last());
+			}
+			yield* browser.erase(botId, id).pipe(Effect.mapError(refused));
+			yield* profiles.remove(botId, id).pipe(Effect.mapError(refused));
+		}),
 	});
 }));

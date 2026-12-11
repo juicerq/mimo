@@ -60,6 +60,24 @@ export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconn
 export class Present extends UiRpc.CommandService<Present>()("mimo/Present", { ...target, tag: "Browser.present" }) {}
 export class AnswerBrowser extends UiRpc.CommandService<AnswerBrowser>()("mimo/AnswerBrowser", { ...target, tag: "Browser.answer" }) {}
 
+export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
+export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {
+	...target,
+	tag: "Profiles.create",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+export class RenameProfile extends UiRpc.CommandService<RenameProfile>()("mimo/RenameProfile", {
+	...target,
+	tag: "Profiles.rename",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+export class ClearProfile extends UiRpc.CommandService<ClearProfile>()("mimo/ClearProfile", { ...target, tag: "Profiles.clear" }) {}
+export class RemoveProfile extends UiRpc.CommandService<RemoveProfile>()("mimo/RemoveProfile", {
+	...target,
+	tag: "Profiles.remove",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+
 export class Maximized extends UiRpc.StreamService<Maximized>()("mimo/Maximized", { ...target, tag: "Window.maximized" }) {}
 export class Minimize extends UiRpc.CommandService<Minimize>()("mimo/Minimize", { ...target, tag: "Window.minimize" }) {}
 export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mimo/ToggleMaximized", { ...target, tag: "Window.toggleMaximized" }) {}
@@ -80,6 +98,7 @@ export const layer = Layer.mergeAll(
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
+	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
 	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,

@@ -13,6 +13,7 @@ const schema = Schema.Struct({
 	url: Schema.String,
 	title: Schema.String,
 	photo: Schema.NullOr(Schema.String),
+	profile: Schema.NullOr(Schema.String),
 	showing: Schema.Boolean,
 	asking: Schema.NullOr(Schema.String),
 });
@@ -26,12 +27,12 @@ export interface Showing {
 	readonly browsing: Browsing;
 }
 
-const START: Browsing = { url: "", title: "", photo: null, showing: false, asking: null };
+const START: Browsing = { url: "", title: "", photo: null, profile: null, showing: false, asking: null };
 
 const step = (browsing: Browsing, event: Browser.Event): Browsing => {
 	switch (event.type) {
 		case "page":
-			return { ...browsing, url: event.url, title: event.title, photo: event.photo };
+			return { ...browsing, url: event.url, title: event.title, photo: event.photo, profile: event.profile };
 		case "showing":
 			return { ...browsing, showing: event.open };
 		case "asking":

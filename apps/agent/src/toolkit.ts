@@ -154,6 +154,7 @@ const DeleteRoutine = make("delete_routine", "Apaga uma rotina.", {
 const Browse = make("browse", "Usa um navegador que a pessoa vê. Toda ação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. Quando a página pedir login, um código, ou qualquer coisa que só a pessoa pode fazer, chame handoff em vez de tentar sozinho.", {
 	action: described(Schema.Literals(["open", "look", "click", "fill", "press", "scroll", "handoff", "close"]), "O que fazer na página."),
 	url: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^https?:\/\//u)), "Para open: o endereço completo, com https://.")),
+	profile: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)), "Para open: o nome do perfil do navegador, com os logins dele. Obrigatório quando você tem mais de um perfil; sem ele, a página continua no perfil que já está aberto.")),
 	ref: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^e\d+$/u, { message: "Use um ref como e12, copiado do último look." })), "Para click e fill: o ref do elemento, como e12.")),
 	text: Schema.optionalKey(described(Schema.String.check(Schema.isMaxLength(20_000)), "Para fill: o texto que entra no campo, no lugar do que estiver lá.")),
 	key: Schema.optionalKey(described(Browser.Key, "Para press: a tecla.")),
@@ -343,7 +344,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const action = yield* Effect.gen(function* (): Effect.fn.Return<Browser.Action, string> {
 				switch (input.action) {
 					case "open":
-						return { action: "open", url: yield* need(input.url, "url") };
+						return { action: "open", url: yield* need(input.url, "url"), ...input.profile !== undefined && { profile: input.profile } };
 					case "click":
 						return { action: "click", ref: yield* need(input.ref, "ref") };
 					case "fill":

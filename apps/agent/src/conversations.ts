@@ -24,6 +24,7 @@ import * as Home from "./home.ts";
 import * as Images from "./images.ts";
 import * as Memory from "./memory.ts";
 import * as Passage from "./passage.ts";
+import * as Profiles from "./profiles.ts";
 import * as Prompt from "./prompt.ts";
 import * as Provider from "./provider.ts";
 import * as Providers from "./providers.ts";
@@ -112,6 +113,7 @@ const make = Effect.gen(function* () {
 	const providers = yield* Providers.Service;
 	const gateway = yield* Gateway.Service;
 	const browser = yield* Browser.Service;
+	const profiles = yield* Profiles.Service;
 	const images = yield* Images.Service;
 	const memory = yield* Memory.Service;
 	const rules = yield* Rules.Service;
@@ -147,6 +149,7 @@ const make = Effect.gen(function* () {
 			rules: yield* rules.read,
 			memory: yield* memory.recall(bot.id),
 			home: home.user(),
+			profiles: (yield* profiles.list(bot.id)).map((profile) => profile.name),
 		});
 	});
 

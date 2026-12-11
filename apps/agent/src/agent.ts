@@ -20,6 +20,7 @@ import * as Images from "./images.ts";
 import * as Logins from "./logins.ts";
 import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
+import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Routines from "./routines.ts";
@@ -41,6 +42,7 @@ const storage = Database.layer.pipe(Layer.provideMerge(base));
 const data = Layer.mergeAll(
 	Accounts.layer,
 	Bots.layer,
+	Profiles.layer,
 	Records.layer,
 	Memory.layer,
 	Routines.layer,
