@@ -80,7 +80,7 @@ interface Session {
 	readonly last: string;
 	readonly shown: boolean;
 	readonly personal: boolean;
-	readonly waiting: Option.Option<Deferred.Deferred<boolean>>;
+	readonly waiting: Option.Option<{ readonly answer: Deferred.Deferred<boolean>; readonly editing: boolean }>;
 	readonly past: readonly BrowserContract.Event[];
 }
 
@@ -212,7 +212,8 @@ const make = Effect.gen(function* () {
 			return yield* close(botId);
 		}
 		const asking = Option.isSome(current.value.waiting);
-		const form = editing && open && (current.value.personal || asking);
+		const signup = !current.value.shown && Option.exists(current.value.waiting, (request) => request.editing);
+		const form = open && (editing || signup) && (current.value.personal || asking);
 		const registration = form ? yield* current.value.view.registration : null;
 		yield* current.value.view.present(open, asking, form);
 		yield* emit(botId, { type: "showing", open, editing: form, registration });
@@ -230,19 +231,21 @@ const make = Effect.gen(function* () {
 		if (helped && origin) {
 			yield* profiles.remember(current.value.profile.id, origin);
 		}
-		yield* Deferred.succeed(current.value.waiting.value, helped);
+		yield* Deferred.succeed(current.value.waiting.value.answer, helped);
 	});
 
 	const handoff = Effect.fn("Browser.handoff")(function* (botId: Bot.Id, reason: string, editing = false) {
-		const waiting = yield* Deferred.make<boolean>();
+		const waiting = { answer: yield* Deferred.make<boolean>(), editing };
 		const helped = yield* Effect.acquireUseRelease(
 			change(botId, (state) => ({ ...state, waiting: Option.some(waiting), last: "" })),
 			() => Effect.gen(function* () {
-				yield* started(botId);
+				const current = yield* started(botId);
 				yield* reactivity.invalidate(["bots"]);
 				yield* emit(botId, { type: "asking", reason });
-				yield* present(botId, true, editing);
-				return yield* Deferred.await(waiting);
+				if (current.shown) {
+					yield* present(botId, true, editing);
+				}
+				return yield* Deferred.await(waiting.answer);
 			}),
 			() => Effect.gen(function* () {
 				const current = yield* session(botId);
@@ -271,7 +274,7 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		if (Option.isSome(current.value.waiting)) {
-			yield* Deferred.succeed(current.value.waiting.value, false);
+			yield* Deferred.succeed(current.value.waiting.value.answer, false);
 			yield* reactivity.invalidate(["bots"]);
 		}
 		yield* Scope.close(current.value.scope, Exit.void);

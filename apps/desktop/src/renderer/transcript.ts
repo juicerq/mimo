@@ -16,6 +16,7 @@ import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
+import * as Browsing from "./browsing.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
 import { File } from "./files.ts";
@@ -728,6 +729,19 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, shif
 	};
 };
 
+const isEmpty = (feed: Feed.Feed, rows: readonly Feed.Row[]) => rows.length === 0 && feed.turn === "idle";
+
+const pendingBrowser = (h: Tags, props: { readonly botId: Bot.Id; readonly askedBy: Bot.Id | null; readonly name: string }, pages: Parameters<typeof Browsing.find>[0], rows: readonly Feed.Row[], start: number) => {
+	if (props.askedBy !== null) {
+		return null;
+	}
+	const reason = Option.getOrNull(Browsing.find(pages, props.botId))?.asking;
+	if (!reason || rows.slice(start).some((row) => row.kind === "tool" && row.result === null && handoffReason(row) !== null)) {
+		return null;
+	}
+	return lane(h, { name: props.name, face: true }, Handoff(h, { key: "pending", props: { botId: props.botId, reason, result: null } }));
+};
+
 export const Transcript = Html.component({
 	name: "Transcript",
 	props: Schema.Struct({
@@ -745,6 +759,7 @@ export const Transcript = Html.component({
 	events: TranscriptEvents,
 	slots: ["dock"],
 	queries: {
+		pages: { query: Browsing.Watch, args: () => ({}) },
 		feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedFeed() },
 		preparing: { query: Preparing, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedPreparing() },
 	},
@@ -822,11 +837,12 @@ export const Transcript = Html.component({
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
 		const live = AsyncResult.getOrElse(h.queries.preparing, () => null);
 		const { rows, merged, shift } = laidOut(feed, model.older, h.props.failures, live ?? model.preview);
-		const empty = rows.length === 0 && feed.turn === "idle";
 		const target = rows.findIndex((row) => isFound(row, h.props.found));
 		const start = startOf(rows, model.from, target);
 		const preparing = live?.kind === "tool" ? live.toolName : null;
 		const { entries, cut, entryView, thinking, activity } = arrange(feed, rows, start, shift, h.props, preparing);
+		const pending = pendingBrowser(h, h.props, h.queries.pages, rows, start);
+		const empty = pending === null && isEmpty(feed, rows);
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name).onMount(painted),
 			feed.ready &&
@@ -836,10 +852,11 @@ export const Transcript = Html.component({
 					entries.slice(0, cut).map((entry, position) => entryView(h, entry, position)),
 					cut < entries.length && h.div.key("since").class(SINCE).children("Desde que você saiu"),
 					entries.slice(cut).map((entry, offset) => entryView(h, entry, cut + offset)),
+					pending,
 					activity !== null && typing(h, name, activity).key("activity"),
 					thinking && Progress(h, { key: `thinking:${feed.startedAt ?? 0}`, props: { text: thinkingText(preparing), since: feed.startedAt ?? 0 } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),
 		);
 	},
-}).pipe(Component.provide(Layer.mergeAll(Watch.layer, Preparing.layer)));
+}).pipe(Component.provide(Layer.mergeAll(Watch.layer, Preparing.layer, Browsing.Watch.layer)));

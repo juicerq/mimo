@@ -91,6 +91,12 @@ const plain = (text: string): string =>
 		.replaceAll(/\*\*|__|~~|`/gu, "");
 
 const preview = (bot: Bot.Listed): string => {
+	if (bot.state.kind === "waiting") {
+		if (bot.state.tool === "browse") {
+			return "Esperando você no navegador";
+		}
+		return "Esperando você";
+	}
 	if (!bot.last) {
 		return "Sem mensagens ainda";
 	}
@@ -152,7 +158,7 @@ const botButton = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) =
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
-		.attrs(rail ? { title: bot.name } : {})
+		.attrs(rail ? { title: bot.state.kind === "waiting" ? `${bot.name} · ${preview(bot)}` : bot.name } : {})
 		.class(rail ? ITEM_RAIL : ITEM, "text-left hover:surface-sidebar-hover aria-[current=true]:surface-sidebar-active")
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
@@ -173,7 +179,7 @@ const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) 
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
-		.attr("title", bot.name)
+		.attr("title", bot.state.kind === "waiting" ? `${bot.name} · ${preview(bot)}` : bot.name)
 		.class(
 			"group/tile flex w-full min-w-0 items-center rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
 			rail ? "justify-center p-1" : "flex-col gap-2 px-3 pt-4 pb-3",
@@ -183,6 +189,7 @@ const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) 
 		.children(
 			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
 			h.span.class(rail ? "sr-only" : "w-full truncate text-center leading-snug font-medium").children(bot.name),
+			!rail && bot.state.kind === "waiting" && h.span.class("text-xs").children("Esperando você"),
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
