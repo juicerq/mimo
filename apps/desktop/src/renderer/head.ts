@@ -1,5 +1,4 @@
 import * as Bot from "@mimo/contracts/bot";
-import { ArrowLeft, Bot as BotGlyph, Copy, Minus, Square, X } from "lucide";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -33,14 +32,14 @@ export const WindowControls = Html.component({
 	view: (h) => {
 		const maximized = AsyncResult.getOrElse(h.queries.maximized, () => false);
 		return h.div.class("ml-1 flex items-center gap-0.5").children(
-			IconButton(h, { label: "Minimizar" }).on("click", WindowMessage.ClickedMinimize()).children(Icon(h, Minus)),
+			IconButton(h, { label: "Minimizar" }).on("click", WindowMessage.ClickedMinimize()).children(Icon(h, "minus")),
 			maximized
-				? IconButton(h, { label: "Restaurar" }).on("click", WindowMessage.ClickedMaximize()).children(Icon(h, Copy, "-scale-x-100"))
-				: IconButton(h, { label: "Maximizar" }).on("click", WindowMessage.ClickedMaximize()).children(Icon(h, Square)),
+				? IconButton(h, { label: "Restaurar" }).on("click", WindowMessage.ClickedMaximize()).children(Icon(h, "copy", "-scale-x-100"))
+				: IconButton(h, { label: "Maximizar" }).on("click", WindowMessage.ClickedMaximize()).children(Icon(h, "square")),
 			IconButton(h, { label: "Fechar o app", class: "hover:bg-destructive hover:text-destructive-foreground dark:hover:bg-destructive" })
 				.attr("title", "Fechar")
 				.on("click", WindowMessage.ClickedClose())
-				.children(Icon(h, X)),
+				.children(Icon(h, "close")),
 		);
 	},
 }).pipe(Component.provide(Layer.mergeAll(Api.Maximized.layer, Api.Minimize.layer, Api.ToggleMaximized.layer, Api.Close.layer)));
@@ -67,7 +66,7 @@ export const Head = Html.component({
 		const { bot, thread, info } = h.props;
 		if (thread !== null) {
 			return h.header.class("drag flex h-bar shrink-0 items-center gap-3 border-b pr-3 pl-3").children(
-				IconButton(h, { label: "Voltar" }).on("click", HeadMessage.ClickedBackButton()).children(Icon(h, ArrowLeft)),
+				IconButton(h, { label: "Voltar" }).on("click", HeadMessage.ClickedBackButton()).children(Icon(h, "arrow-left")),
 				h.h2.class(TITLE).children(`${thread.asker} e ${thread.peer}`),
 				WindowControls(h, {}),
 			);
@@ -77,7 +76,7 @@ export const Head = Html.component({
 			bot !== null && IconButton(h, { label: "Sobre o bot" })
 				.attr("aria-pressed", info ? "true" : "false")
 				.on("click", HeadMessage.ClickedInfoButton())
-				.children(Icon(h, BotGlyph)),
+				.children(Icon(h, "sidebar-right")),
 			WindowControls(h, {}),
 		);
 	},

@@ -1,5 +1,4 @@
 import * as Bot from "@mimo/contracts/bot";
-import { X } from "lucide";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,7 +27,7 @@ const Header = (h: Html.H<ViewerMessage>, show: Browsing.Showing, name: string) 
 	h.header.class("drag fixed inset-x-0 top-0 z-40 flex h-bar items-center gap-2.5 border-b bg-background pr-3 pl-3").children(
 		IconButton(h, { label: "Fechar o navegador" })
 			.on("click", ViewerMessage.ClickedClose({ botId: show.botId }))
-			.children(Icon(h, X)),
+			.children(Icon(h, "close")),
 		h.span.class("shrink-0 text-sm font-semibold").children(name),
 		h.span.class("min-w-0 flex-1 truncate text-xs text-muted-foreground").children(show.browsing.url),
 		WindowControls(h, { props: {} }),

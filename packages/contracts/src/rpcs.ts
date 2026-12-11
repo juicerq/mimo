@@ -48,6 +48,12 @@ export const AgentRpcs = RpcGroup.make(
 		success: Conversation.Page,
 		error: Schema.Union([BotErrors, Conversation.Broken]),
 	}),
+	Rpc.make("Conversation.preparing", {
+		payload: Conversation.Chat,
+		success: Conversation.Preparing,
+		error: Schema.Union([BotErrors, Conversation.Broken]),
+		stream: true,
+	}),
 	Rpc.make("Conversation.send", {
 		payload: { ...BotInput, id: Schema.String.check(Schema.isUUID()), text: Schema.Trim, images: Schema.Array(Conversation.Pasted) },
 		error: Schema.Union([BotErrors, Conversation.Refused, Conversation.Broken]),
@@ -85,6 +91,19 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Browser.watch", { success: Browser.Activity, stream: true }),
 	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean } }),
 	Rpc.make("Browser.answer", { payload: { ...BotInput, helped: Schema.Boolean } }),
+
+	Rpc.make("Profiles.list", { payload: BotInput, success: Schema.Array(Browser.Profile), error: Bot.Missing }),
+	Rpc.make("Profiles.create", {
+		payload: { ...BotInput, name: Browser.ProfileName },
+		success: Browser.Profile,
+		error: Schema.Union([Bot.Missing, Conversation.Refused]),
+	}),
+	Rpc.make("Profiles.rename", {
+		payload: { ...BotInput, id: Browser.ProfileId, name: Browser.ProfileName },
+		error: Schema.Union([Bot.Missing, Conversation.Refused]),
+	}),
+	Rpc.make("Profiles.clear", { payload: { ...BotInput, id: Browser.ProfileId }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
+	Rpc.make("Profiles.remove", { payload: { ...BotInput, id: Browser.ProfileId }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
 );
 
 export const WindowRpcs = RpcGroup.make(
@@ -92,6 +111,8 @@ export const WindowRpcs = RpcGroup.make(
 	Rpc.make("Window.toggleMaximized"),
 	Rpc.make("Window.close"),
 	Rpc.make("Window.maximized", { success: Schema.Boolean, stream: true }),
+	Rpc.make("Window.openFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
+	Rpc.make("Window.revealFile", { payload: { path: Schema.NonEmptyString }, error: Conversation.Refused }),
 );
 export const UpdateRpcs = RpcGroup.make(
 	Rpc.make("Update.watch", { success: Update.schema, stream: true }),

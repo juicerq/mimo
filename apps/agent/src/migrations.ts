@@ -315,6 +315,23 @@ const settledTurns = Effect.gen(function* () {
 	yield* sql`UPDATE turns SET interruptedBy = 'closed' WHERE status IN ('running', 'stopping') AND interruptedBy IS NULL`;
 });
 
+const browserProfiles = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE browser_profiles (
+		id text PRIMARY KEY NOT NULL,
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		name text NOT NULL,
+		createdAt text NOT NULL
+	)`;
+	yield* sql`CREATE UNIQUE INDEX browser_profile_name ON browser_profiles (botId, lower("name"))`;
+});
+
+const speechFiles = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE speeches ADD files text NOT NULL DEFAULT '[]'`;
+	yield* sql`ALTER TABLE speeches ADD alert text`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -324,4 +341,6 @@ export const all = {
 	"6_spends": spends,
 	"7_account_names": accountNames,
 	"8_settled_turns": settledTurns,
+	"9_browser_profiles": browserProfiles,
+	"10_speech_files": speechFiles,
 };

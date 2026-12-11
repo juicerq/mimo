@@ -1,10 +1,10 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Search from "@mimo/contracts/search";
-import { CornerDownLeft, Search as SearchIcon } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
@@ -44,12 +44,15 @@ const RECENT = 6;
 const MINUTE = 60_000;
 
 const TRIGGER =
-	"no-drag flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-input/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+	"no-drag flex cursor-pointer items-center rounded-lg border border-input/30 bg-input/30 text-sm text-muted-foreground transition-colors outline-none hover:bg-input/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+const TRIGGER_WIDE = `${TRIGGER} h-8 min-w-0 flex-1 gap-2 px-2.5`;
+const TRIGGER_COMPACT = `${TRIGGER} size-8 shrink-0 justify-center`;
 const BACKDROP = "fixed inset-0 isolate z-50 no-drag dialog-backdrop";
 const POPUP =
 	"fixed top-[12vh] left-1/2 z-50 flex max-h-[min(36rem,76vh)] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover text-sm text-popover-foreground shadow-2xl/40 transition duration-150 ease-out outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0";
 const KBD = "rounded-md border bg-muted px-1.5 py-px text-[0.6875rem] leading-4 font-medium text-muted-foreground";
 const ROW = "flex w-full cursor-pointer items-start gap-3 rounded-xl px-2.5 py-2 text-left outline-none hover:bg-accent aria-selected:bg-accent";
+const BADGE = "shrink-0 rounded-md border bg-muted px-1.5 text-[0.6875rem] leading-4 text-muted-foreground";
 const GROUP = "flex items-baseline justify-between px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground";
 const SPEAKERS: Readonly<Record<Search.Speaker, string>> = { you: "Você", bot: "Bot", other: "Externo" };
 
@@ -110,8 +113,14 @@ const picked = (item: Item) => {
 	return SearchEvents.PickedMessage({ botId: item.hit.botId, seq: item.hit.seq });
 };
 
-const ScrollIntoList = Mount.make("ScrollIntoList", {}, (node: HTMLElement) =>
-	Effect.sync(() => node.scrollIntoView({ block: "nearest" })).pipe(Effect.as(Component.noop)),
+const ScrollIntoList = Mount.make("ScrollIntoList", { args: { active: Schema.Boolean } }, (node: HTMLElement, _args, changes) =>
+	Stream.runForEach(changes, ({ active }) =>
+		Effect.sync(() => {
+			if (active) {
+				node.scrollIntoView({ block: "nearest" });
+			}
+		}),
+	).pipe(Effect.as(Component.noop)),
 );
 
 const DAY = 24 * 60 * MINUTE;
@@ -148,7 +157,8 @@ const messageRow = <M>(h: Html.H<M>, hit: Search.MessageHit, now: number) =>
 	h.div.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
 		h.div.class("flex items-baseline gap-2").children(
 			h.span.class("truncate font-medium").children(hit.name),
-			h.span.class("shrink-0 rounded-md border bg-muted px-1.5 text-[0.6875rem] leading-4 text-muted-foreground").children(SPEAKERS[hit.speaker]),
+			h.span.class(BADGE).children(SPEAKERS[hit.speaker]),
+			hit.count > 1 && h.span.class(BADGE).children(`${hit.count} mensagens iguais`),
 			h.span.class("ml-auto shrink-0 text-xs text-muted-foreground").children(when(hit.at, now)),
 		),
 		h.span.class("line-clamp-2 text-[0.8125rem] leading-snug text-foreground/80 wrap-anywhere").children(marked(h, hit.parts)),
@@ -174,7 +184,7 @@ const empty = <M>(h: Html.H<M>, query: string) =>
 
 export const SearchDialog = Html.component({
 	name: "SearchDialog",
-	props: Schema.Struct({}),
+	props: Schema.Struct({ compact: Schema.Boolean }),
 	model: Schema.Struct({ open: Schema.Boolean, query: Schema.String, filter: Filter, selected: Schema.Int }),
 	message: SearchMessage,
 	events: SearchEvents,
@@ -245,17 +255,23 @@ export const SearchDialog = Html.component({
 			view: (dialog) =>
 				h.div.class("contents").children(
 					dialog
-						.trigger(h.button.attr("type", "button").attr("aria-label", "Buscar").class(TRIGGER))
+						.trigger(
+							h.button
+								.attr("type", "button")
+								.attr("aria-label", "Buscar")
+								.attrs(h.props.compact ? { title: "Buscar" } : {})
+								.class(h.props.compact ? TRIGGER_COMPACT : TRIGGER_WIDE),
+						)
 						.children(
-							Icon(h, SearchIcon, "size-3.5 shrink-0"),
-							h.span.class("flex-1 truncate text-left").children("Buscar"),
+							Icon(h, "search", "size-4 shrink-0"),
+							!h.props.compact && h.span.class("flex-1 truncate text-left").children("Buscar"),
 						),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class(BACKDROP).on("click", SearchMessage.RequestedCloseSearch())),
 						dialog.popup(h.div.class(POPUP)).children(
 							dialog.title(h.h2.class("sr-only")).children("Buscar bots e mensagens"),
 							h.form.class("flex shrink-0 items-center gap-3 border-b px-4").on("submit", SearchMessage.SubmittedSearch()).children(
-								Icon(h, SearchIcon, "size-4.5 shrink-0 text-muted-foreground"),
+								Icon(h, "search", "size-5 shrink-0 text-muted-foreground"),
 								dialog
 									.initialFocus(h.input)
 									.class("h-13 min-w-0 flex-1 bg-transparent text-base outline-hidden placeholder:text-muted-foreground")
@@ -302,22 +318,22 @@ export const SearchDialog = Html.component({
 									const id = item.kind === "bot" ? `bot:${item.botId}` : `message:${item.hit.seq}`;
 									const active = index === selected;
 									const row = h.div
-										.key(active ? `${id}:selected` : id)
 										.attr("role", "option")
 										.attr("aria-selected", active ? "true" : "false")
 										.attr("tabindex", "-1")
 										.class(ROW)
+										.onMount(ScrollIntoList({ active }))
 										.on("mousedown", SearchMessage.ClickedHit({ index }), { preventDefault: "always" })
 										.children(
 											Avatar(h, { name: item.kind === "bot" ? item.label : item.hit.name, state: "idle", size: 28 }),
 											item.kind === "bot" ? botRow(h, item) : messageRow(h, item.hit, now),
-											active && Icon(h, CornerDownLeft, "mt-1 size-3.5 shrink-0 text-muted-foreground"),
+											active && Icon(h, "enter", "mt-1 size-4 shrink-0 text-muted-foreground"),
 										);
 									return h.div.key(id).class("contents").children(
 										!blank && item.kind === "bot" && index === 0 && h.div.class(GROUP).children("Bots"),
 										!blank && item.kind === "message" && index === firstMessage &&
 											h.div.class(GROUP).children("Mensagens", h.span.class("font-normal").children(`${messageCount} ${messageCount === 1 ? "resultado" : "resultados"}`)),
-										active ? row.onMount(ScrollIntoList()) : row,
+										row,
 									);
 								}),
 							),

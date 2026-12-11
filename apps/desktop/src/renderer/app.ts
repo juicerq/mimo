@@ -14,6 +14,7 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlHead from "effect/ui/html/HtmlHead";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Api from "./api.ts";
+import { Avatar } from "./avatar.ts";
 import { Bar } from "./bar.ts";
 import { Conversation } from "./conversation.ts";
 import { Head, Thread } from "./head.ts";
@@ -21,8 +22,10 @@ import { Info } from "./info.ts";
 import { Painted } from "./paint.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { Viewer } from "./viewer.ts";
+import { Mode, Panel, Shown } from "./visual.ts";
 
-const OVERLAY = "(width < 60rem)";
+const OVERLAY = "(width < 72rem)";
+const TIGHT = "(width < 90rem)";
 const WIDTH_CLASSES: Record<Width, string> = {
 	comfortable: "",
 	wide: "[--column-width:72rem]",
@@ -46,8 +49,13 @@ const ShellModel = Schema.Struct({
 	docked: Schema.Boolean,
 	overlay: Schema.Boolean,
 	overlaid: Schema.Boolean,
+	tight: Schema.Boolean,
 	found: Schema.NullOr(Schema.Struct({ botId: Bot.Id, seq: Schema.Number, nonce: Schema.Number })),
 	settled: Schema.Boolean,
+	seen: Schema.Record(Schema.String, Schema.Number),
+	dismissed: Schema.Record(Schema.String, Schema.Number),
+	beside: Schema.NullOr(Shown),
+	full: Schema.NullOr(Shown),
 });
 type ShellModel = typeof ShellModel.Type;
 
@@ -61,12 +69,20 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ChangedFavorites: { favorites: Schema.Array(Schema.String) },
 	ChangedScheme: { dark: Schema.Boolean },
 	ChangedOverlay: { overlay: Schema.Boolean },
+	ChangedTight: { tight: Schema.Boolean },
 	OpenedPeer: { fromId: Bot.Id, from: Schema.String, peer: Schema.String },
 	ClickedBack: {},
 	ToggledInfo: {},
 	ClosedInfo: {},
 	PressedEscape: {},
 	Painted: {},
+	OpenedVisual: { botId: Bot.Id, name: Schema.String, mode: Mode },
+	Followed: { botId: Bot.Id, name: Schema.String },
+	ClosedBeside: {},
+	ExpandedBeside: {},
+	ClosedFull: {},
+	Saw: { botId: Bot.Id, seq: Schema.Number },
+	Dismissed: { botId: Bot.Id, seq: Schema.Number },
 });
 type ShellMessage = typeof ShellMessage.Type;
 
@@ -80,6 +96,8 @@ const preferencesOf = (model: ShellModel): Preferences.Preferences => ({
 	"mimo:favorites": model.favorites,
 	...(model.chosen === null ? {} : { "mimo:bot": model.chosen }),
 	"mimo:info": model.docked ? "open" : "closed",
+	"mimo:seen": model.seen,
+	"mimo:dismissed": model.dismissed,
 });
 
 const save = (model: ShellModel) => Api.SavePreferences.make(preferencesOf(model)).pipe(silent);
@@ -113,11 +131,13 @@ const painted = Painted().pipe(Mount.map(() => ShellMessage.Painted()));
 const emptyView = (h: Html.H<ShellMessage>) =>
 	h.div
 		.onMount(painted)
-		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance")
+		.class("flex w-full min-w-0 flex-1 flex-col items-center justify-center p-6 text-center text-balance")
 		.children(
-			h.div
-				.class("text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary")
-				.children("Dê um nome ao seu primeiro bot na barra ao lado."),
+			h.div.class("flex max-w-sm flex-col items-center gap-2").children(
+				h.div.class("mb-2").children(Avatar(h, { name: "mimo", state: "idle", size: 80, look: "pointer" })),
+				h.div.attrs({ role: "heading", "aria-level": "2" }).class("text-lg font-semibold tracking-tight").children("Crie seu primeiro bot"),
+				h.div.class("text-sm/relaxed text-muted-foreground").children("Dê um nome a ele na barra ao lado, como Finanças ou Casa. Cada bot cuida de um assunto e lembra o que você contar."),
+			),
 		);
 
 const conversationView = (
@@ -128,9 +148,12 @@ const conversationView = (
 		readonly thread: Thread | null;
 		readonly level: Detail;
 		readonly found: ShellModel["found"];
+		readonly seen: ShellModel["seen"];
+		readonly dismissed: ShellModel["dismissed"];
+		readonly beside: ShellModel["beside"];
 	},
 ) => {
-	const { bots, bot, thread, level, found } = options;
+	const { bots, bot, thread, level, found, seen, dismissed, beside } = options;
 	if (thread !== null) {
 		return Conversation(h, {
 			key: `${thread.botId}:${thread.askedBy}`,
@@ -141,8 +164,18 @@ const conversationView = (
 				level,
 				note: `${thread.asker} e ${thread.peer} conversam aqui. Você só lê.`,
 				found: null,
+				seen: null,
+				dismissed: null,
+				beside: null,
 			},
-			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }), Painted: () => ShellMessage.Painted() },
+			onEmit: {
+				Painted: () => ShellMessage.Painted(),
+				OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: thread.botId, from: thread.peer, peer }),
+				OpenedVisual: ({ name, mode }) => ShellMessage.OpenedVisual({ botId: thread.botId, name, mode }),
+				Followed: () => {},
+				Saw: () => {},
+				Dismissed: () => {},
+			},
 		});
 	}
 	if (bot !== null) {
@@ -155,8 +188,18 @@ const conversationView = (
 				level,
 				note: null,
 				found: found !== null && found.botId === bot.id ? { seq: found.seq, nonce: found.nonce } : null,
+				seen: seen[bot.id] ?? null,
+				dismissed: dismissed[bot.id] ?? null,
+				beside: beside !== null && beside.botId === bot.id ? beside.name : null,
 			},
-			onEmit: { OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }), Painted: () => ShellMessage.Painted() },
+			onEmit: {
+				Painted: () => ShellMessage.Painted(),
+				OpenedPeer: ({ peer }) => ShellMessage.OpenedPeer({ fromId: bot.id, from: bot.name, peer }),
+				OpenedVisual: ({ name, mode }) => ShellMessage.OpenedVisual({ botId: bot.id, name, mode }),
+				Followed: ({ name }) => ShellMessage.Followed({ botId: bot.id, name }),
+				Saw: ({ seq }) => ShellMessage.Saw({ botId: bot.id, seq }),
+				Dismissed: ({ seq }) => ShellMessage.Dismissed({ botId: bot.id, seq }),
+			},
 		});
 	}
 	if (bots?.length === 0) {
@@ -170,7 +213,11 @@ const Shell = Html.component({
 	props: Schema.Struct({ preferences: Preferences.schema, dark: Schema.Boolean, narrow: Schema.Boolean }),
 	model: ShellModel,
 	message: ShellMessage,
-	queries: { bots: { query: Api.Bots, args: () => ({}) } },
+	queries: {
+		bots: { query: Api.Bots, args: () => ({}) },
+		catalog: { query: Api.Models, args: () => ({}) },
+		accounts: { query: Api.Accounts, args: () => ({}) },
+	},
 }).make({
 	init: ($) => ({
 		theme: $.props.preferences["mimo:theme"] ?? null,
@@ -184,8 +231,13 @@ const Shell = Html.component({
 		docked: $.props.preferences["mimo:info"] === "open",
 		overlay: $.props.narrow,
 		overlaid: false,
+		tight: false,
 		found: null,
 		settled: false,
+		seen: $.props.preferences["mimo:seen"] ?? {},
+		dismissed: $.props.preferences["mimo:dismissed"] ?? {},
+		beside: null,
+		full: null,
 	}),
 	update: {
 		SelectedBot: ($, { botId }) => {
@@ -218,6 +270,7 @@ const Shell = Html.component({
 		},
 		ChangedScheme: ($, { dark }) => $.evolve({ scheme: dark ? "dark" : "light" }),
 		ChangedOverlay: ($, { overlay }) => $.evolve({ overlay, overlaid: false }),
+		ChangedTight: ($, { tight }) => $.evolve({ tight }),
 		OpenedPeer: ($, { fromId, from, peer }) => {
 			const bots = AsyncResult.getOrElse($.queries.bots, () => null);
 			const target = bots?.find((entry) => entry.name.toLowerCase() === peer.toLowerCase());
@@ -235,18 +288,40 @@ const Shell = Html.component({
 			return $.set(next).run(save(next));
 		},
 		ClosedInfo: ($) => $.evolve({ overlaid: false }),
-		PressedEscape: ($) => $.evolve({ overlaid: false }),
 		Painted: ($) => {
 			if ($.model.settled) {
 				return $.model;
 			}
 			return $.evolve({ settled: true }).run(Api.Settle.make().pipe(silent));
 		},
+		PressedEscape: ($) => $.evolve({ overlaid: false, full: null }),
+		OpenedVisual: ($, { botId, name, mode }) => {
+			if (mode === "full") {
+				return $.evolve({ full: { botId, name } });
+			}
+			return $.evolve({ beside: { botId, name } });
+		},
+		Followed: ($, { botId, name }) => $.evolve({ beside: { botId, name } }),
+		ClosedBeside: ($) => $.evolve({ beside: null }),
+		ExpandedBeside: ($) => $.evolve({ full: $.model.beside }),
+		ClosedFull: ($) => $.evolve({ full: null }),
+		Saw: ($, { botId, seq }) => {
+			if (($.model.seen[botId] ?? -1) >= seq) {
+				return $.model;
+			}
+			const next = { ...$.model, seen: { ...$.model.seen, [botId]: seq } };
+			return $.set(next).run(save(next));
+		},
+		Dismissed: ($, { botId, seq }) => {
+			const next = { ...$.model, dismissed: { ...$.model.dismissed, [botId]: seq } };
+			return $.set(next).run(save(next));
+		},
 	},
 	subscriptions: ({ model }) => [
 		HtmlSubscription.onMediaQuery(OVERLAY, (overlay) => ShellMessage.ChangedOverlay({ overlay })),
+		HtmlSubscription.onMediaQuery(TIGHT, (tight) => ShellMessage.ChangedTight({ tight })),
 		HtmlSubscription.onMediaQuery(DARK, (dark) => ShellMessage.ChangedScheme({ dark })),
-		...(model.overlaid ? [HtmlSubscription.keySequences([{ key: "Escape", message: ShellMessage.PressedEscape(), whileTyping: true }])] : []),
+		...(model.overlaid || model.full !== null ? [HtmlSubscription.keySequences([{ key: "Escape", message: ShellMessage.PressedEscape(), whileTyping: true }])] : []),
 	],
 	head: ({ model }) => {
 		if (themeOf(model) === "dark") {
@@ -258,10 +333,11 @@ const Shell = Html.component({
 		const bots = AsyncResult.getOrElse(h.queries.bots, () => null);
 		const bot = selectedBot(bots, model.chosen);
 		const thread = liveThread(model.thread, bots);
-		const open = model.overlay ? model.overlaid : model.docked;
+		const beside = model.beside !== null && bot !== null && thread === null && model.beside.botId === bot.id ? model.beside : null;
+		const open = beside === null && (model.overlay ? model.overlaid : model.docked);
 		return h.div.class("flex h-screen", WIDTH_CLASSES[model.width]).children(
 			Bar(h, {
-				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned },
+				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned, rail: model.tight && beside !== null },
 				onEmit: {
 					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),
@@ -278,7 +354,14 @@ const Shell = Html.component({
 					onEmit: { ClickedBack: () => ShellMessage.ClickedBack(), ToggledInfo: () => ShellMessage.ToggledInfo() },
 				}),
 				h.div.class("flex min-h-0 flex-1").children(
-					h.main.class("flex min-w-0 flex-1 flex-col").children(conversationView(h, { bots, bot, thread, level: model.level, found: model.found })),
+					h.main.class("flex min-w-0 flex-1 flex-col").children(
+						conversationView(h, { bots, bot, thread, level: model.level, found: model.found, seen: model.seen, dismissed: model.dismissed, beside }),
+					),
+					beside !== null && Panel(h, {
+						key: `beside:${beside.botId}`,
+						props: { shown: beside, full: false, tight: model.tight },
+						onEmit: { Closed: () => ShellMessage.ClosedBeside(), Expanded: () => ShellMessage.ExpandedBeside() },
+					}),
 					bot !== null && thread === null && Info(h, {
 						props: { botId: bot.id, name: bot.name, open, overlay: model.overlay, favorites: model.favorites },
 						onEmit: {
@@ -288,6 +371,11 @@ const Shell = Html.component({
 					}),
 				),
 			),
+			model.full !== null && Panel(h, {
+				key: `full:${model.full.botId}:${model.full.name}`,
+				props: { shown: model.full, full: true, tight: model.tight },
+				onEmit: { Closed: () => ShellMessage.ClosedFull(), Expanded: () => ShellMessage.ClosedFull() },
+			}),
 			Viewer(h, {}),
 		);
 	},

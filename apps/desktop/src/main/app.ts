@@ -26,7 +26,8 @@ const closed = Effect.callback<void>((resume) => {
 	app.once("window-all-closed", () => resume(Effect.void));
 });
 
-const runtime = ManagedRuntime.make(main);
+export const runtime = ManagedRuntime.make(main);
+export const lifetime = Window.Service.pipe(Effect.andThen(closed));
 const state = { leaving: false };
 
 const leave = () => {
@@ -49,18 +50,13 @@ app.on("before-quit", (event) => {
 	leave();
 });
 
-const report = (exit: Exit.Exit<void, unknown>) => {
+export const finish = (exit: Exit.Exit<void, unknown>) => {
 	if (Exit.isFailure(exit) && !Exit.hasInterrupts(exit)) {
 		const message = String(Exit.findErrorOption(exit).pipe((found) => found._tag === "Some" ? found.value : exit.cause));
 		console.error(message);
 		dialog.showErrorBox("O Mimo não conseguiu abrir", message);
 	}
+	if (!state.leaving) {
+		leave();
+	}
 };
-
-void runtime.runPromiseExit(Window.Service.pipe(Effect.andThen(closed)))
-	.then((exit) => {
-		report(exit);
-		if (!state.leaving) {
-			leave();
-		}
-	});

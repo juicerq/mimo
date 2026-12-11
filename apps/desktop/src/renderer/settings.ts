@@ -1,4 +1,3 @@
-import { KeyRound, LayoutGrid, Settings as SettingsIcon, SlidersHorizontal } from "lucide";
 import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
@@ -12,9 +11,9 @@ const Pane = Schema.Literals(["general", "accounts", "apps"]);
 type Pane = typeof Pane.Type;
 
 const PANES: readonly PaneEntry<Pane>[] = [
-	{ id: "general", name: "Geral", icon: SlidersHorizontal },
-	{ id: "accounts", name: "Contas", icon: KeyRound },
-	{ id: "apps", name: "Aplicativos", icon: LayoutGrid },
+	{ id: "general", name: "Geral", icon: "adjust" },
+	{ id: "accounts", name: "Contas", icon: "key" },
+	{ id: "apps", name: "Aplicativos", icon: "grid" },
 ];
 
 const SettingsMessage = UiSchema.TaggedEnum({
@@ -85,7 +84,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 					Setting(h, {
 						key: "level",
 						label: "Detalhe",
-						hint: "Completo mostra também cada ferramenta que o bot usa.",
+						hint: "Completo mostra o que o bot está fazendo e cada passo do trabalho.",
 						group: LevelGroup,
 						value: preferences.level,
 						items: Detail.literals,
@@ -153,7 +152,7 @@ export const Settings = Html.component({
 			open: model.open,
 			tip: model.tip,
 			label: "Configurações",
-			icon: SettingsIcon,
+			icon: "settings",
 			panes: PANES,
 			pane: model.pane,
 			title: pane.title,

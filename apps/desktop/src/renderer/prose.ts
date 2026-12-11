@@ -6,7 +6,6 @@ import * as Mount from "effect/ui/Mount";
 import * as Markdown from "effect/ui/html/Markdown";
 import * as MarkdownParser from "effect/ui/html/MarkdownParser";
 import type * as Html from "effect/ui/html/Html";
-import { Check, Copy } from "lucide";
 import { Highlighted } from "./highlight.ts";
 import { Icon } from "./ui.ts";
 
@@ -42,7 +41,7 @@ const code = <M>(h: Html.H<M>, { language, value }: Markdown.CodeBlock) =>
 				.attrs({ type: "button", "aria-label": "Copiar código", title: "Copiar código" })
 				.class(COPY)
 				.onMount(CopyCode())
-				.children(Icon(h, Copy, "size-3.5 group-data-copied/copy:hidden"), Icon(h, Check, "hidden size-3.5 group-data-copied/copy:block")),
+				.children(Icon(h, "copy", "size-4 group-data-copied/copy:hidden"), Icon(h, "check", "hidden size-4 group-data-copied/copy:block")),
 		),
 		h.pre.children(h.code.children(Highlighted(h, language, value))),
 	);
@@ -50,7 +49,18 @@ const code = <M>(h: Html.H<M>, { language, value }: Markdown.CodeBlock) =>
 const table = <M>(h: Html.H<M>, _table: Markdown.Table, header: Parameters<Markdown.Views<M>["Table"]>[2], rows: Parameters<Markdown.Views<M>["Table"]>[3]) =>
 	h.div.class("overflow-x-auto").children(h.table.children(h.thead.children(header), h.tbody.children(rows)));
 
-export const Prose = <M>(h: Html.H<M>, text: string) => {
-	const { document } = MarkdownParser.parseMarkdownLenient(text, { islands: {} });
-	return Markdown.viewBlocks(h, document, { views: { Link: link, CodeBlock: code, Table: table } });
-};
+interface Section {
+	readonly table: boolean;
+	readonly document: Markdown.Document;
+}
+
+export const sections = (text: string): readonly Section[] =>
+	MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document.blocks.reduce<readonly Section[]>((found, block) => {
+		const last = found.at(-1);
+		if (block._tag !== "Table" && last !== undefined && !last.table) {
+			return [...found.slice(0, -1), { table: false, document: { blocks: [...last.document.blocks, block] } }];
+		}
+		return [...found, { table: block._tag === "Table", document: { blocks: [block] } }];
+	}, []);
+
+export const Prose = <M>(h: Html.H<M>, section: Section) => Markdown.viewBlocks(h, section.document, { views: { Link: link, CodeBlock: code, Table: table } });

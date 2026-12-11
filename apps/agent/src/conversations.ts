@@ -15,6 +15,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Approvals from "./approvals.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
@@ -24,6 +25,7 @@ import * as Home from "./home.ts";
 import * as Images from "./images.ts";
 import * as Memory from "./memory.ts";
 import * as Passage from "./passage.ts";
+import * as Profiles from "./profiles.ts";
 import * as Prompt from "./prompt.ts";
 import * as Provider from "./provider.ts";
 import * as Providers from "./providers.ts";
@@ -52,6 +54,11 @@ interface Outcome {
 	readonly acted: boolean;
 }
 
+interface Preparing {
+	readonly id: string;
+	readonly toolName: string;
+}
+
 interface Running {
 	readonly turnId: string;
 	readonly fiber: Fiber.Fiber<void>;
@@ -73,6 +80,7 @@ interface Chat {
 	readonly peers: Ref.Ref<readonly { readonly peer: Chat; readonly turnId: string }[]>;
 	readonly accepting: Semaphore.Semaphore;
 	readonly usage: Ref.Ref<number>;
+	readonly preparing: SubscriptionRef.SubscriptionRef<Option.Option<Preparing>>;
 }
 
 interface Routine {
@@ -91,6 +99,7 @@ interface External {
 export interface Interface {
 	readonly watch: (chat: Conversation.Chat) => Stream.Stream<Conversation.Batch, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly earlier: (chat: Conversation.Chat, range: Records.Range) => Effect.Effect<Conversation.Page, Conversation.Broken | Bot.Missing | Bot.Deleting>;
+	readonly preparing: (chat: Conversation.Chat) => Stream.Stream<Conversation.Preparing, Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly send: (botId: Bot.Id, id: string, text: string, pasted: readonly Conversation.Pasted[]) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly answer: (botId: Bot.Id, approvalId: string, reply: Approvals.Answer) => Effect.Effect<void, Conversation.Refused | Conversation.Broken | Bot.Missing | Bot.Deleting>;
 	readonly cancel: (botId: Bot.Id) => Effect.Effect<void, Conversation.Broken | Bot.Missing | Bot.Deleting>;
@@ -113,6 +122,7 @@ const make = Effect.gen(function* () {
 	const providers = yield* Providers.Service;
 	const gateway = yield* Gateway.Service;
 	const browser = yield* Browser.Service;
+	const profiles = yield* Profiles.Service;
 	const images = yield* Images.Service;
 	const memory = yield* Memory.Service;
 	const rules = yield* Rules.Service;
@@ -148,6 +158,7 @@ const make = Effect.gen(function* () {
 			rules: yield* rules.read,
 			memory: yield* memory.recall(bot.id),
 			home: home.user(),
+			profiles: (yield* profiles.list(bot.id)).map((profile) => profile.name),
 		});
 	});
 
@@ -205,6 +216,13 @@ const make = Effect.gen(function* () {
 					yield* Ref.set(acted, true);
 					yield* Ref.update(draft, (text) => text ? `${text}\n\n${event.text}` : event.text);
 					return;
+				case "preparing": {
+					const toolName = Provider.toolName(event.name);
+					if (Facts.showsWork(toolName)) {
+						yield* SubscriptionRef.set(chat.preparing, Option.some({ id: event.id, toolName }));
+					}
+					return;
+				}
 				case "spend":
 					yield* records.spend(chat.key, turnId, { account: model.account, modelId: model.id, input: event.input, output: event.output, cached: event.cached }).pipe(
 						Effect.catch((error) => Effect.logWarning("usage.record_failed", error)),
@@ -224,6 +242,7 @@ const make = Effect.gen(function* () {
 						onNone: () => Effect.void,
 						onSome: (call) => records.emit(chat.key, call, turnId),
 					});
+					yield* SubscriptionRef.update(chat.preparing, Option.filter((held) => held.id !== event.id));
 					return;
 				}
 				case "result": {
@@ -237,7 +256,11 @@ const make = Effect.gen(function* () {
 			}
 		});
 
-		const exit = yield* Stream.runForEach(stream, handle).pipe(Effect.scoped, Effect.exit);
+		const exit = yield* Stream.runForEach(stream, handle).pipe(
+			Effect.scoped,
+			Effect.ensuring(SubscriptionRef.set(chat.preparing, Option.none())),
+			Effect.exit,
+		);
 		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted) };
 	});
 
@@ -331,7 +354,7 @@ const make = Effect.gen(function* () {
 		if (!trailing) {
 			return Option.some(NO_FINAL);
 		}
-		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [] }).pipe(
+		yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
 			Effect.catchTag("Records.Refused", () => Effect.void),
 		);
 		return Option.none<string>();
@@ -368,10 +391,12 @@ const make = Effect.gen(function* () {
 		});
 		const turn: Toolkit.Turn["Service"] = {
 			chat: chat.chat,
-			speak: (text, done, attachments) => Effect.gen(function* () {
-				const media = yield* Effect.forEach(attachments, (source) => images.keep(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+			speak: ({ text, done, attachments, alert }) => Effect.gen(function* () {
+				const attached = yield* Effect.forEach(attachments, (source) => images.attach(bot.id, source).pipe(Effect.mapError((error) => error.message)));
+				const media = attached.flatMap((item) => item.kind === "media" ? [item.name] : []);
+				const files = attached.flatMap((item) => item.kind === "file" ? [item.path] : []);
 				const id = yield* random.uuidV4();
-				yield* records.speak(chat.key, turnId, { id, text, done, media }).pipe(
+				yield* records.speak(chat.key, turnId, { id, text, done, media, files, ...alert !== undefined && { alert } }).pipe(
 					Effect.mapError((error) => error._tag === "Records.Refused" ? error.reason : "Não foi possível salvar a fala."),
 				);
 			}),
@@ -420,8 +445,8 @@ const make = Effect.gen(function* () {
 		const fiber = yield* Deferred.await(ready).pipe(
 			Effect.andThen(run(chat, turnId, entry, stopped)),
 			Effect.catchTag("Records.Failed", (error) => Ref.set(chat.fault, Option.some(error.operation)).pipe(Effect.as(Option.some(`Não foi possível salvar a conversa: ${error.operation}.`)))),
-			Effect.catchDefect((defect) => Effect.logError("Turn failed", defect).pipe(Effect.as(Option.some("O turno falhou por um erro interno.")))),
-			Effect.catch((error) => Effect.logError("Turn failed", error).pipe(Effect.as(Option.some(error.message)))),
+			Effect.catchDefect((defect) => Effect.logError("turn.failed", defect).pipe(Effect.as(Option.some("O turno falhou por um erro interno.")))),
+			Effect.catch((error) => Effect.logError("turn.failed", error).pipe(Effect.as(Option.some(error.message)))),
 			Effect.onExit((exit) => {
 				const failure = Exit.isSuccess(exit) ? exit.value : Option.none<string>();
 				return records.finish(chat.key, turnId, failure).pipe(
@@ -526,6 +551,7 @@ const make = Effect.gen(function* () {
 			peers: yield* Ref.make<readonly { readonly peer: Chat; readonly turnId: string }[]>([]),
 			accepting: yield* Semaphore.make(1),
 			usage: yield* Ref.make(0),
+			preparing: yield* SubscriptionRef.make(Option.none<Preparing>()),
 		};
 		yield* records.open(chat).pipe(Effect.andThen(records.recover(key)), Effect.andThen(records.seal(key)), Effect.mapError(broken));
 		return opened;
@@ -566,6 +592,13 @@ const make = Effect.gen(function* () {
 		const opened = yield* open(chat);
 		return yield* records.earlier(opened.key, range).pipe(Effect.mapError(broken));
 	});
+
+	const preparing = (chat: Conversation.Chat) => Stream.unwrap(open(chat).pipe(
+		Effect.map((opened) => SubscriptionRef.changes(opened.preparing).pipe(
+			Stream.map(Option.match({ onNone: () => null, onSome: ({ toolName }) => ({ toolName }) })),
+			Stream.changes,
+		)),
+	));
 
 	const requireImages = Effect.fn("Conversations.requireImages")(function* (botId: Bot.Id) {
 		const bot = yield* bots.read(botId);
@@ -706,6 +739,7 @@ const make = Effect.gen(function* () {
 	return Service.of({
 		watch,
 		earlier,
+		preparing,
 		send,
 		answer,
 		cancel: cancelMain,

@@ -156,25 +156,6 @@ function eyeFrame(side: number, yaw: number, pitch: number, mood: Mood, faceR: n
 let ids = 0;
 
 const pointer = { x: 0, y: 0, seen: false };
-let sidebarHot = false;
-
-export function watchSidebar(element: HTMLElement): () => void {
-	const enter = () => {
-		sidebarHot = true;
-	};
-	const leave = () => {
-		sidebarHot = false;
-	};
-
-	element.addEventListener("pointerenter", enter);
-	element.addEventListener("pointerleave", leave);
-
-	return () => {
-		element.removeEventListener("pointerenter", enter);
-		element.removeEventListener("pointerleave", leave);
-		sidebarHot = false;
-	};
-}
 
 interface Pose {
 	yaw: number;
@@ -228,10 +209,6 @@ function still(): boolean {
 }
 
 function tracking(look: Look): boolean {
-	if (look === "sidebar") {
-		return sidebarHot;
-	}
-
 	return look === "pointer";
 }
 

@@ -10,7 +10,6 @@ import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Check, Globe, LoaderCircle, Lock, Mail, X } from "lucide";
 import * as Api from "./api.ts";
 import * as Browsing from "./browsing.ts";
 import * as Feed from "./feed.ts";
@@ -36,8 +35,13 @@ const EMAIL_LABELS = new Map([
 	["threadId", "Thread"],
 ]);
 
-export const Bubble = <M>(h: Html.H<M>, from: keyof typeof BUBBLES, options: { readonly flush?: boolean; readonly joined?: boolean } = {}) =>
-	h.div.class("w-fit max-w-[min(85%,65ch)] rounded-2xl px-4 py-2.5 wrap-anywhere", options.flush !== true && (options.joined === true ? "mt-1.5" : "mt-5"), BUBBLES[from]);
+export const Bubble = <M>(h: Html.H<M>, from: keyof typeof BUBBLES, options: { readonly flush?: boolean; readonly joined?: boolean; readonly wide?: boolean } = {}) =>
+	h.div.class(
+		"w-fit rounded-2xl px-4 py-2.5 wrap-anywhere",
+		options.wide === true ? "max-w-full" : "max-w-[min(85%,65ch)]",
+		options.flush !== true && (options.joined === true ? "mt-1.5" : "mt-5"),
+		BUBBLES[from],
+	);
 
 const KEYS = "grid-cols-[max-content_minmax(0,1fr)]";
 
@@ -59,7 +63,7 @@ const Actions = <M>(h: Html.H<M>) => h.div.class("mt-3 flex items-center justify
 
 const Outcome = <M>(h: Html.H<M>, ok: boolean, yes: string, no: string) =>
 	h.span.class("flex items-center gap-1.5 text-xs text-muted-foreground").children(
-		Icon(h, ok ? Check : X, cx("size-3.5", ok ? "text-success" : "text-destructive")),
+		Icon(h, ok ? "check" : "close", cx("size-4", ok ? "text-success" : "text-destructive")),
 		ok ? yes : no,
 	);
 
@@ -131,6 +135,11 @@ const InquiryMessage = UiSchema.TaggedEnum({
 });
 
 const CONFIRM = [{ value: "yes", label: "Sim" }, { value: "no", label: "Não" }] as const;
+const RADIO = "flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+const DOT = "grid size-4 shrink-0 place-items-center rounded-full border border-border-strong";
+
+const picked = (form: Conversation.Form): Conversation.Answers =>
+	Object.fromEntries(form.fields.flatMap((field) => (field.kind === "choice" && field.recommended !== undefined ? [[field.name, field.recommended]] : [])));
 
 type InquiryHtml = Html.H<typeof InquiryMessage.Type>;
 
@@ -147,18 +156,38 @@ const fieldControl = (h: InquiryHtml, field: Conversation.Field, value: string) 
 		case "secret":
 			return h.div.class("flex flex-col gap-1").children(
 				input("password"),
-				h.span.class("flex items-center gap-1 text-xs text-muted-foreground").children(Icon(h, Lock, "size-3"), "Fica só neste computador. O bot lê de um arquivo e não vê o valor."),
+				h.span.class("flex items-center gap-1 text-xs text-muted-foreground").children(Icon(h, "lock-closed", "size-4"), "Fica só neste computador. O bot lê de um arquivo e não vê o valor."),
 			);
-		case "choice":
-			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex flex-wrap gap-1.5").children(
-				(field.options ?? []).map((option) => choiceButton(h, field.name, option, option, value === option)),
+		case "choice": {
+			const options = field.options ?? [];
+			const other = options.includes(value) ? "" : value;
+			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex flex-col").children(
+				options.map((option) => choiceRow(h, field.name, option, { label: option, selected: value === option, recommended: field.recommended === option })),
+				h.input
+					.attrs({ type: "text", "aria-label": "Outra resposta", placeholder: "Outra resposta", autocomplete: "off" })
+					.class(cx(INPUT, "mt-1.5"))
+					.value(other)
+					.on("input", ({ value: typed }) => InquiryMessage.ChangedField({ name: field.name, value: typed })),
 			);
+		}
 		case "confirm":
 			return h.div.attrs({ role: "radiogroup", "aria-label": field.label }).class("flex gap-1.5").children(
 				CONFIRM.map((option) => choiceButton(h, field.name, option.value, option.label, value === option.value)),
 			);
 	}
 };
+
+const choiceRow = (h: InquiryHtml, name: string, value: string, options: { readonly label: string; readonly selected: boolean; readonly recommended: boolean }) =>
+	h.button
+		.key(`${name}:${value}`)
+		.attrs({ type: "button", role: "radio", "aria-checked": options.selected ? "true" : "false" })
+		.class(RADIO)
+		.on("click", InquiryMessage.ChangedField({ name, value }))
+		.children(
+			h.span.class(cx(DOT, options.selected && "border-foreground")).children(options.selected && h.span.class("size-2 rounded-full bg-foreground")),
+			h.span.class("min-w-0").children(options.label),
+			options.recommended && h.span.class("shrink-0 text-xs text-muted-foreground").children("recomendo"),
+		);
 
 const choiceButton = (h: InquiryHtml, name: string, value: string, label: string, selected: boolean) =>
 	h.button
@@ -180,7 +209,7 @@ export const Inquiry = Html.component({
 	model: Schema.Struct({ values: Conversation.Answers, failed: Schema.NullOr(Schema.String) }),
 	message: InquiryMessage,
 }).make({
-	init: () => ({ values: {}, failed: null }),
+	init: ($) => ({ values: picked($.props.form), failed: null }),
 	update: {
 		ChangedField: ($, { name, value }) => $.evolve({ values: (values) => ({ ...values, [name]: value }) }),
 		ClickedSubmit: ($) =>
@@ -201,14 +230,16 @@ export const Inquiry = Html.component({
 	view: (h, model) => {
 		const { form, outcome, approval, name } = h.props;
 		const pending = h.isRunning(Api.Answer);
-		const complete = form.fields.every((field) => (model.values[field.name] ?? "").trim() !== "");
-		return Bubble(h, "bot").attrs({ role: "group", "aria-label": "Pergunta do bot" }).children(
-			h.p.children(approval.bot === name ? form.title : [h.strong.children(approval.bot), ": ", form.title]),
+		const chosen = form.fields.some((field) => field.kind === "choice");
+		const complete = form.fields.every((field) => (chosen && field.kind === "text") || (model.values[field.name] ?? "").trim() !== "");
+		const single = form.fields.length === 1;
+		return Bubble(h, "bot").class("min-w-72").attrs({ role: "group", "aria-label": "Pergunta do bot" }).children(
+			h.p.class("font-medium").children(approval.bot === name ? form.title : [h.strong.children(approval.bot), ": ", form.title]),
 			outcome === null &&
-				h.div.class(cx(QUOTE, "flex flex-col gap-3")).children(
+				h.div.class("mt-2.5 flex flex-col gap-3").children(
 					form.fields.map((field) =>
 						h.div.key(field.name).class("flex flex-col gap-1.5").children(
-							h.span.class("text-xs text-muted-foreground").children(field.label),
+							!(single && field.kind === "choice") && h.span.class("text-xs text-muted-foreground").children(field.label),
 							fieldControl(h, field, model.values[field.name] ?? ""),
 						),
 					),
@@ -217,7 +248,7 @@ export const Inquiry = Html.component({
 				outcome === null
 					? h.div.class("flex gap-2").children(
 						h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(pending).on("click", InquiryMessage.ClickedDecline()).children("Agora não"),
-						h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(pending || !complete).on("click", InquiryMessage.ClickedSubmit()).children("Enviar"),
+						h.button.attr("type", "button").class(buttonClass("default", "sm")).disabled(pending || !complete).on("click", InquiryMessage.ClickedSubmit()).children("Responder"),
 					)
 					: Outcome(h, outcome === "approved", "Você respondeu", "Você recusou"),
 			),
@@ -264,7 +295,7 @@ const ConnectCard = <M>(h: Html.H<M>, account: string | null) =>
 	Bubble(h, "bot").attrs({ role: "group", "aria-label": "Conectar o Gmail" }).children(
 		h.p.children("Preciso da sua conta do Google para isso."),
 		h.div.class(cx(QUOTE, "flex items-center gap-2.5")).children(
-			Icon(h, Mail, "size-4 shrink-0 text-muted-foreground"),
+			Icon(h, "mail", "size-5 shrink-0 text-muted-foreground"),
 			h.span.class("min-w-0").children(
 				h.span.class("block truncate text-sm").children(account ?? "Gmail"),
 				h.span.class("block truncate text-xs text-muted-foreground").children(GMAIL_SCOPE),
@@ -341,7 +372,7 @@ const connectWaiting = (h: ConnectHtml, model: typeof ConnectModel.Type, link: s
 			),
 		Actions(h).children(
 			h.span.class("mr-auto flex items-center gap-1.5 text-xs text-muted-foreground").children(
-				h.span.attrs({ role: "status", "aria-label": "Loading" }).children(Icon(h, LoaderCircle, "size-3 animate-spin")),
+				h.span.attrs({ role: "status", "aria-label": "Loading" }).children(Icon(h, "loader", "size-4 animate-spin")),
 				connectHint(h, link),
 			),
 			link !== null &&
@@ -434,12 +465,14 @@ export const Handoff = Html.component({
 	},
 	view: (h) => {
 		const { result, reason, botId } = h.props;
+		const profile = result === null ? Option.match(Browsing.find(h.queries.browsing, botId), { onNone: () => null, onSome: (page) => page.profile }) : null;
 		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
 			h.p.children("Preciso que você faça uma coisa no navegador."),
 			h.div.class(cx(QUOTE, "flex items-start gap-2.5")).children(
-				Icon(h, Globe, "mt-0.5 size-4 shrink-0 text-muted-foreground"),
+				Icon(h, "globe", "mt-0.5 size-5 shrink-0 text-muted-foreground"),
 				h.span.class("min-w-0 text-sm").children(reason),
 			),
+			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
 		);
 		if (result !== null) {
 			const helped = handoffVerdict(result);

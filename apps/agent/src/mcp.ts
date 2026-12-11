@@ -9,8 +9,24 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import { createServer } from "node:http";
-import { PATH, type Registry, Tokens } from "./gateway.ts";
+import * as Context from "effect/Context";
+import * as HttpServer from "effect/http/HttpServer";
+import type * as Scope from "effect/Scope";
 import * as Toolkit from "./toolkit.ts";
+
+const PATH = "/mcp";
+
+interface Entry {
+	readonly turn: Toolkit.Turn["Service"];
+	readonly stopped: Deferred.Deferred<void>;
+}
+
+interface Registry {
+	readonly tokens: ReadonlyMap<string, string>;
+	readonly active: ReadonlyMap<string, Entry>;
+}
+
+class Tokens extends Context.Service<Tokens, Ref.Ref<Registry>>()("Mcp.Tokens") {}
 
 const bearer = (header: string | undefined) => Option.flatMap(Option.fromNullishOr(header), (value) => {
 	const [scheme, token] = value.split(" ");
@@ -45,8 +61,13 @@ const server = McpServer.layerHttp({
 	registrations: McpServer.toolkit(Toolkit.Tools).pipe(Layer.provide(Auth.layer), Layer.provide(Toolkit.handlers)),
 });
 
-export const serving = HttpRouter.serve(server, { disableLogger: true, disableListenLog: true }).pipe(
+const serving = HttpRouter.serve(server, { disableLogger: true, disableListenLog: true }).pipe(
 	Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })),
 	Layer.provideMerge(Layer.effect(Tokens, Ref.make<Registry>({ tokens: new Map(), active: new Map() }))),
 );
 
+export const start = Effect.fn("Mcp.start")(function* (scope: Scope.Scope) {
+	const running = yield* Layer.buildWithScope(serving, scope);
+	const url = yield* HttpServer.addressFormattedWith((address) => Effect.succeed(`${address}${PATH}`)).pipe(Effect.provideContext(running));
+	return { registry: Context.get(running, Tokens), url };
+});

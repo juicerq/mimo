@@ -7,31 +7,49 @@ export type Result = typeof Result.Type;
 const Outcome = Schema.Literals(["approved", "denied"]);
 
 export const Row = Schema.Union([
-	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
-	Schema.Struct({ kind: Schema.Literal("reply"), seq: Schema.Number, text: Schema.String, media: Schema.Array(Schema.String) }),
+	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, at: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
+	Schema.Struct({
+		kind: Schema.Literal("reply"),
+		seq: Schema.Number,
+		text: Schema.String,
+		media: Schema.Array(Schema.String),
+		files: Schema.Array(Schema.String),
+		alert: Schema.NullOr(Conversation.Alert),
+	}),
 	Schema.Struct({ kind: Schema.Literal("summary"), text: Schema.String }),
-	Schema.Struct({ kind: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("routine"), seq: Schema.Number, at: Schema.Number, name: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("resumed") }),
 	Schema.Struct({ kind: Schema.Literal("asked"), peer: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("answered"), peer: Schema.String, text: Schema.String, failed: Schema.Boolean }),
-	Schema.Struct({ kind: Schema.Literal("tool"), id: Schema.String, name: Schema.String, input: Schema.Unknown, result: Schema.NullOr(Result) }),
-	Schema.Struct({ kind: Schema.Literal("approval"), approval: Conversation.Approval, outcome: Schema.NullOr(Outcome) }),
+	Schema.Struct({
+		kind: Schema.Literal("tool"),
+		seq: Schema.Number,
+		id: Schema.String,
+		name: Schema.String,
+		input: Schema.Unknown,
+		result: Schema.NullOr(Result),
+		at: Schema.Number,
+		settledAt: Schema.NullOr(Schema.Number),
+	}),
+	Schema.Struct({ kind: Schema.Literal("approval"), seq: Schema.Number, approval: Conversation.Approval, outcome: Schema.NullOr(Outcome) }),
 	Schema.Struct({ kind: Schema.Literal("warning"), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("error"), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("stopped") }),
 ]);
 export type Row = typeof Row.Type;
 
-export const Turn = Schema.Literals(["idle", "thinking", "working", "waiting"]);
-export type Turn = typeof Turn.Type;
+const Turn = Schema.Literals(["idle", "thinking", "working", "waiting"]);
+type Turn = typeof Turn.Type;
 
 export const schema = Schema.Struct({
 	ready: Schema.Boolean,
+	priorAlert: Schema.NullOr(Conversation.PriorAlert),
 	cursor: Schema.Number,
 	oldest: Schema.Number,
 	earlier: Schema.Boolean,
 	rows: Schema.Array(Row),
 	turn: Turn,
+	startedAt: Schema.NullOr(Schema.Number),
 });
 export type Feed = typeof schema.Type;
 
@@ -46,19 +64,24 @@ export type Earlier = typeof Earlier.Type;
 export const Failure = Schema.Struct({ at: Schema.Int, text: Schema.String });
 export type Failure = typeof Failure.Type;
 
-export const empty: Feed = { ready: false, cursor: 0, oldest: 0, earlier: false, rows: [], turn: "idle" };
+export const empty: Feed = { ready: false, priorAlert: null, cursor: 0, oldest: 0, earlier: false, rows: [], turn: "idle", startedAt: null };
 
 type Type = Conversation.Event["type"];
 type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
-type Edit<Event> = (rows: Row[], event: Event, seq: number) => boolean;
+interface Stamp {
+	readonly seq: number;
+	readonly at: number;
+}
+
+type Edit<Event> = (rows: Row[], event: Event, stamp: Stamp) => boolean;
 type Edits = { readonly [T in Type]: Edit<Of<T>> };
 
 const MCP_PREFIX = /^mcp__.+?__/u;
 
 const bareName = (name: string): string => name.replace(MCP_PREFIX, "");
 
-const adds = <Event>(make: (event: Event, seq: number) => Row | null): Edit<Event> => (rows, event, seq) => {
-	const row = make(event, seq);
+const adds = <Event>(make: (event: Event, stamp: Stamp) => Row | null): Edit<Event> => (rows, event, stamp) => {
+	const row = make(event, stamp);
 	if (row === null) {
 		return false;
 	}
@@ -68,14 +91,14 @@ const adds = <Event>(make: (event: Event, seq: number) => Row | null): Edit<Even
 
 const unchanged = (): boolean => false;
 
-const settleTool = (rows: Row[], call: Pick<Of<"tool-result">, "id" | "toolName">, result: Result): boolean => {
-	const at = rows.findLastIndex((row) => row.kind === "tool" && row.id === call.id);
-	const row = rows[at];
+const settleTool = (rows: Row[], call: Pick<Of<"tool-result">, "id" | "toolName">, result: Result, stamp: Stamp): boolean => {
+	const index = rows.findLastIndex((row) => row.kind === "tool" && row.id === call.id);
+	const row = rows[index];
 	if (row?.kind !== "tool") {
-		rows.push({ kind: "tool", id: call.id, name: bareName(call.toolName), input: undefined, result });
+		rows.push({ kind: "tool", seq: stamp.seq, id: call.id, name: bareName(call.toolName), input: undefined, result, at: stamp.at, settledAt: stamp.at });
 		return true;
 	}
-	rows[at] = { ...row, result };
+	rows[index] = { ...row, result, settledAt: stamp.at };
 	return true;
 };
 
@@ -90,20 +113,23 @@ const resolveApproval = (rows: Row[], event: Of<"approval-resolved">): boolean =
 };
 
 const EDITS: Edits = {
-	user: adds((event, seq) => ({ kind: "you", seq, from: null, text: event.text, images: event.images })),
-	external: adds((event, seq) => ({ kind: "you", seq, from: event.from, text: event.text, images: event.images })),
+	user: adds((event, { seq, at }) => ({ kind: "you", seq, at, from: null, text: event.text, images: event.images })),
+	external: adds((event, { seq, at }) => ({ kind: "you", seq, at, from: event.from, text: event.text, images: event.images })),
 	summary: adds((event) => ({ kind: "summary", text: event.text })),
 	warning: adds((event) => ({ kind: "warning", text: event.text })),
-	routine: adds((event) => ({ kind: "routine", name: event.name, prompt: event.prompt })),
+	routine: adds((event, { seq, at }) => ({ kind: "routine", seq, at, name: event.name, prompt: event.prompt })),
 	resumed: adds(() => ({ kind: "resumed" })),
-	reply: adds((event, seq) => (event.text || event.media.length > 0 ? { kind: "reply", seq, text: event.text, media: event.media } : null)),
-	tool: adds((event) => ({ kind: "tool", id: event.id, name: bareName(event.toolName), input: event.input, result: null })),
+	reply: adds((event, { seq }) =>
+		event.text || event.media.length > 0 || event.files.length > 0
+			? { kind: "reply", seq, text: event.text, media: event.media, files: event.files, alert: event.alert ?? null }
+			: null),
+	tool: adds((event, { seq, at }) => ({ kind: "tool", seq, id: event.id, name: bareName(event.toolName), input: event.input, result: null, at, settledAt: null })),
 	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),
 	answered: adds((event) => ({ kind: "answered", peer: event.peer, text: event.text, failed: event.failed })),
-	"tool-result": (rows, event) => settleTool(rows, event, { text: event.output, failed: false }),
+	"tool-result": (rows, event, stamp) => settleTool(rows, event, { text: event.output, failed: false }, stamp),
 	"tool-warned": adds((event) => ({ kind: "warning", text: event.message })),
-	"tool-failed": (rows, event) => settleTool(rows, event, { text: event.message, failed: true }),
-	approval: adds((event) => ({ kind: "approval", approval: event.approval, outcome: null })),
+	"tool-failed": (rows, event, stamp) => settleTool(rows, event, { text: event.message, failed: true }, stamp),
+	approval: adds((event, { seq }) => ({ kind: "approval", seq, approval: event.approval, outcome: null })),
 	"approval-resolved": resolveApproval,
 	usage: unchanged,
 	"turn-started": unchanged,
@@ -121,9 +147,9 @@ const TURN_AFTER: Partial<Record<Type, Turn>> = {
 	"turn-cancelled": "idle",
 };
 
-const edit = <T extends Type>(rows: Row[], type: T, event: Of<T>, seq: number): boolean => {
+const edit = <T extends Type>(rows: Row[], type: T, event: Of<T>, stamp: Stamp): boolean => {
 	const apply: Edit<Of<T>> = EDITS[type];
-	return apply(rows, event, seq);
+	return apply(rows, event, stamp);
 };
 
 const turnAfter = (turn: Turn, event: Conversation.Event): Turn => {
@@ -137,14 +163,21 @@ const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed
 	const rows = [...feed.rows];
 	let changed = false;
 	let turn = feed.turn;
-	for (const { seq, event } of events) {
-		changed = edit(rows, event.type, event, seq) || changed;
+	let startedAt = feed.startedAt;
+	for (const { seq, at, event } of events) {
+		changed = edit(rows, event.type, event, { seq, at }) || changed;
 		turn = turnAfter(turn, event);
+		if (event.type === "turn-started" || event.type === "approval-resolved") {
+			startedAt = at;
+		}
+		if (turn === "idle") {
+			startedAt = null;
+		}
 	}
 	if (changed) {
-		return { ...feed, ready: true, rows, turn };
+		return { ...feed, ready: true, rows, turn, startedAt };
 	}
-	return { ...feed, ready: true, turn };
+	return { ...feed, ready: true, turn, startedAt };
 };
 
 export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {
@@ -152,7 +185,7 @@ export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {
 		return feed;
 	}
 	if (batch.reset) {
-		return { ...applyEvents(empty, batch.events), cursor: batch.cursor, oldest: batch.events[0]?.seq ?? 0, earlier: batch.earlier };
+		return { ...applyEvents(empty, batch.events), priorAlert: batch.priorAlert ?? null, cursor: batch.cursor, oldest: batch.events[0]?.seq ?? 0, earlier: batch.earlier };
 	}
 	return { ...applyEvents(feed, batch.events), cursor: batch.cursor };
 };

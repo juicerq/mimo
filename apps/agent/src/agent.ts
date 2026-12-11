@@ -20,6 +20,7 @@ import * as Images from "./images.ts";
 import * as Logins from "./logins.ts";
 import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
+import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
 import * as Records from "./records.ts";
 import * as Routines from "./routines.ts";
@@ -42,6 +43,7 @@ const storage = Database.layer.pipe(Layer.provideMerge(base));
 const data = Layer.mergeAll(
 	Accounts.layer,
 	Bots.layer,
+	Profiles.layer,
 	Records.layer,
 	Memory.layer,
 	Routines.layer,
@@ -67,13 +69,13 @@ const tools = Gateway.layer.pipe(Layer.provideMerge(services));
 
 const core = Conversations.layer.pipe(Layer.provideMerge(tools));
 
-const background = <E, R>(name: string, layer: Layer.Layer<never, E, R>) => Layer.effectDiscard(Effect.gen(function* () {
+const control = Layer.effectDiscard(Effect.gen(function* () {
 	const startup = yield* Startup.Service;
-	yield* startup.after(Layer.launch(layer), { stagger: "600 millis" }).pipe(
-		Effect.tapCause((cause) => Effect.logError(`${name} failed`, cause)),
+	const server = Layer.unwrap(Effect.promise(() => import("./control.ts")).pipe(Effect.map((module) => module.layer)));
+	yield* startup.after(Layer.launch(server), { stagger: "600 millis" }).pipe(
+		Effect.tapCause((cause) => Effect.logError("control.failed").pipe(Effect.annotateLogs({ cause }))),
 		Effect.forkScoped,
 	);
 }));
 
-export const layer = Layer.mergeAll(Api.layer, Dispatcher.layer, background("Control", Layer.unwrap(Effect.promise(() => import("./control.ts")).pipe(Effect.map((control) => control.layer))))).pipe(Layer.provideMerge(core));
-
+export const layer = Layer.mergeAll(Api.layer, Dispatcher.layer, control).pipe(Layer.provideMerge(core));

@@ -17,6 +17,14 @@ const siteName = (url: string): string => {
 	return new URL(url).host.replace(/^www\./u, "");
 };
 
+const caption = (page: { readonly url: string; readonly title: string; readonly profile: string | null }): string => {
+	const text = page.title === "" ? siteName(page.url) : page.title;
+	if (page.profile === null) {
+		return text;
+	}
+	return `${page.profile} · ${text}`;
+};
+
 const Photo = <M>(h: Html.H<M>, photo: string | null) => {
 	if (photo === null) {
 		return h.div.class("aspect-16/10 animate-pulse bg-muted");
@@ -57,7 +65,7 @@ export const Preview = Html.component({
 				.class("block w-full cursor-pointer overflow-hidden rounded-lg border bg-subtle hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring")
 				.on("click", PreviewMessage.ClickedPhoto())
 				.children(Photo(h, page.photo)),
-			h.figcaption.class("mt-1.5 truncate text-xs text-muted-foreground").children(page.title === "" ? siteName(page.url) : page.title),
+			h.figcaption.class("mt-1.5 truncate text-xs text-muted-foreground").children(caption(page)),
 		);
 	},
 }).pipe(Component.provide(Browsing.Watch.layer));

@@ -33,6 +33,8 @@ const toHex = (value: string): string | undefined => {
 	if (context === null) {
 		return undefined;
 	}
+	context.clearRect(0, 0, 1, 1);
+	context.fillStyle = "#000000";
 	context.fillStyle = value;
 	context.fillRect(0, 0, 1, 1);
 	const hex = `#${Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3), hexOf).join("")}`;

@@ -34,11 +34,11 @@ export const Info = Html.component({
 					overlay && "fixed top-bar right-0 bottom-0 z-20 shadow-lg transition-[translate,visibility] duration-200 ease-out",
 					overlay && !open && "invisible translate-x-full",
 				)
-				.children(h.div.class("min-h-0 flex-1 overflow-y-auto p-5").children(About(h, {
+				.children(About(h, {
 					key: botId,
 					props: { botId, favorites },
 					onEmit: { ChangedFavorites: ({ favorites: next }) => InfoMessage.ChangedFavorites({ favorites: next }) },
-				}))),
+				})),
 		);
 	},
 });

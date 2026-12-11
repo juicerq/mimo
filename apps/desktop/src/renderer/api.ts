@@ -67,10 +67,30 @@ export class Settle extends UiRpc.CommandService<Settle>()("mimo/Settle", {
 	invalidates: () => [Accounts, Models],
 }) {}
 
+export class ListProfiles extends UiRpc.QueryService<ListProfiles>()("mimo/ListProfiles", { ...target, tag: "Profiles.list", staleTime: "10 seconds" }) {}
+export class CreateProfile extends UiRpc.CommandService<CreateProfile>()("mimo/CreateProfile", {
+	...target,
+	tag: "Profiles.create",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+export class RenameProfile extends UiRpc.CommandService<RenameProfile>()("mimo/RenameProfile", {
+	...target,
+	tag: "Profiles.rename",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+export class ClearProfile extends UiRpc.CommandService<ClearProfile>()("mimo/ClearProfile", { ...target, tag: "Profiles.clear" }) {}
+export class RemoveProfile extends UiRpc.CommandService<RemoveProfile>()("mimo/RemoveProfile", {
+	...target,
+	tag: "Profiles.remove",
+	invalidates: ({ botId }) => [ListProfiles.entry({ botId })],
+}) {}
+
 export class Maximized extends UiRpc.StreamService<Maximized>()("mimo/Maximized", { ...target, tag: "Window.maximized" }) {}
 export class Minimize extends UiRpc.CommandService<Minimize>()("mimo/Minimize", { ...target, tag: "Window.minimize" }) {}
 export class ToggleMaximized extends UiRpc.CommandService<ToggleMaximized>()("mimo/ToggleMaximized", { ...target, tag: "Window.toggleMaximized" }) {}
 export class Close extends UiRpc.CommandService<Close>()("mimo/Close", { ...target, tag: "Window.close" }) {}
+export class OpenFile extends UiRpc.CommandService<OpenFile>()("mimo/OpenFile", { ...target, tag: "Window.openFile" }) {}
+export class RevealFile extends UiRpc.CommandService<RevealFile>()("mimo/RevealFile", { ...target, tag: "Window.revealFile" }) {}
 
 export class UpdateState extends UiRpc.StreamService<UpdateState>()("mimo/UpdateState", { ...target, tag: "Update.watch" }) {}
 export class CheckUpdate extends UiRpc.CommandService<CheckUpdate>()("mimo/CheckUpdate", { ...target, tag: "Update.check" }) {}
@@ -87,7 +107,8 @@ export const layer = Layer.mergeAll(
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
 	Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
-	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer,
+	ListProfiles.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,
+	Maximized.layer, Minimize.layer, ToggleMaximized.layer, Close.layer, OpenFile.layer, RevealFile.layer,
 	UpdateState.layer, CheckUpdate.layer, ApplyUpdate.layer,
 	ReadPreferences.layer, SavePreferences.layer,
 	Settle.layer,

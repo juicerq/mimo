@@ -1,6 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Model from "@mimo/contracts/model";
-import { Check, ChevronDown, Search, Star } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,6 +11,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { Popover } from "effect/ui/kit/Popover";
 import { Slider } from "effect/ui/kit/Slider";
+import { Advanced } from "./advanced.ts";
 import * as Api from "./api.ts";
 import { Mark } from "./marks.ts";
 import { Preview } from "./preview.ts";
@@ -167,9 +167,21 @@ const Purpose = Html.component({
 	},
 });
 
+const AdvancedFooter = (h: Html.H<AboutMessage>) =>
+	h.button
+		.attr("type", "button")
+		.class("group/entry flex w-full shrink-0 cursor-pointer items-center gap-2 border-t bg-sidebar px-5 py-3 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:bg-muted/50 focus-visible:text-foreground")
+		.on("click", AboutMessage.ClickedAdvanced())
+		.children(
+			Icon(h, "adjust", "size-4 shrink-0"),
+			h.span.class("min-w-0 flex-1 truncate").children("Configurações avançadas"),
+			Icon(h, "chevron-right", "size-4 shrink-0 transition-transform group-hover/entry:translate-x-0.5 motion-reduce:transition-none"),
+		);
+
 const AboutEvents = UiSchema.TaggedEnum({ ChangedFavorites: { favorites: Schema.Array(Schema.String) } });
 
 const AboutModel = Schema.Struct({
+	page: Schema.Literals(["main", "advanced"]),
 	open: Schema.Boolean,
 	text: Schema.String,
 	rail: Schema.NullOr(Schema.String),
@@ -179,6 +191,8 @@ const AboutModel = Schema.Struct({
 type AboutModel = typeof AboutModel.Type;
 
 const AboutMessage = UiSchema.TaggedEnum({
+	ClickedAdvanced: {},
+	ClosedAdvanced: {},
 	RequestedOpenModels: {},
 	RequestedCloseModels: {},
 	UpdatedModelSearch: { text: Schema.String },
@@ -255,7 +269,7 @@ const railButton = (h: Html.H<AboutMessage>, options: {
 		.class(RAIL_BUTTON)
 		.on("click", AboutMessage.ClickedRail({ rail: options.rail }))
 		.children(
-			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-4"),
+			options.provider === undefined ? Icon(h, "star", "size-5") : Mark(h, options.provider, "size-4"),
 			options.badge !== undefined && h.span.class(cx(BADGE, RAIL_BADGE)).children(options.badge),
 			options.pressed && h.span.class("pointer-events-none absolute top-1/2 -right-1 h-5 w-0.75 -translate-y-1/2 rounded-full bg-primary").attr("aria-hidden", "true"),
 		);
@@ -289,13 +303,13 @@ const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boole
 					owner !== null && h.span.class(cx(BADGE, ROW_BADGE)).children(Model.badgeOf(owner)),
 				),
 				h.span.class("min-w-0 flex-1 truncate leading-snug").children(option.name),
-				selected && Icon(h, Check, "size-3.5 shrink-0"),
+				selected && Icon(h, "check", "size-4 shrink-0"),
 			),
 		h.button
 			.attrs({ type: "button", "aria-label": favorite ? `Tirar ${option.name} dos favoritos` : `Favoritar ${option.name}`, "aria-pressed": favorite ? "true" : "false" })
 			.class(STAR)
 			.on("click", AboutMessage.ToggledFavorite({ key: keyOf(option) }))
-			.children(Icon(h, Star, cx("size-3.5", favorite ? "fill-current text-warning" : "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"))),
+			.children(Icon(h, "star", cx("size-4", favorite ? "text-warning" : "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"))),
 	);
 };
 
@@ -335,7 +349,7 @@ const ModelPicker = (
 		view: (popover) =>
 			h.div.class("contents").children(
 				popover.trigger({
-					element: Button(h, { variant: "secondary", class: "h-auto! w-full justify-between! px-3! py-2 font-normal! [&_svg:not([class*='size-'])]:size-4" }).attr("aria-label", "Modelo"),
+					element: Button(h, { variant: "secondary", class: "h-auto! w-full justify-between! px-3! py-2 font-normal! [&_svg:not([class*='size-'])]:size-5" }).attr("aria-label", "Modelo"),
 				}).children(
 					h.span.class("flex min-w-0 items-center gap-2").children(
 						Mark(h, selection.provider, "size-4 shrink-0"),
@@ -344,7 +358,7 @@ const ModelPicker = (
 							h.span.class("max-w-full truncate text-xs text-muted-foreground").children(owner === undefined ? Model.PROVIDER_NAMES[selection.provider] : accountName(owner)),
 						),
 					),
-					Icon(h, ChevronDown, "pointer-events-none size-4 text-muted-foreground"),
+					Icon(h, "chevron-down", "pointer-events-none size-5 text-muted-foreground"),
 				),
 				popover.portal(h.div)?.children(
 					popover.positioner(h.div.class("isolate z-50 m-0 overflow-visible border-0 bg-transparent p-0")).children(
@@ -369,7 +383,7 @@ const ModelPicker = (
 							),
 							h.div.class(PANE).children(
 								h.label.class(SEARCH).children(
-									Icon(h, Search, "size-3.5 shrink-0"),
+									Icon(h, "search", "size-4 shrink-0"),
 									popover.initialFocus(h.input)
 										.attrs({ id: SEARCH_ID, type: "search", placeholder: "Procurar modelo", "aria-label": "Procurar modelo", autocomplete: "off", spellcheck: "false" })
 										.class(SEARCH_INPUT)
@@ -456,8 +470,10 @@ export const About = Html.component({
 		accounts: { query: Api.Accounts, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ open: false, text: "", rail: null, held: null, failure: null }),
+	init: () => ({ page: "main", open: false, text: "", rail: null, held: null, failure: null }),
 	update: {
+		ClickedAdvanced: ($) => $.evolve({ page: "advanced", open: false, text: "" }),
+		ClosedAdvanced: ($) => $.evolve({ page: "main" }),
 		RequestedOpenModels: ($) => $.evolve({ open: true, rail: null, text: "" }).run(RefreshModels.make()),
 		RequestedCloseModels: ($) => $.evolve({ open: false, text: "" }),
 		UpdatedModelSearch: ($, { text }) => $.evolve({ text }),
@@ -498,16 +514,22 @@ export const About = Html.component({
 		if (Option.isNone(bot)) {
 			return h.div.class("contents");
 		}
+		if (model.page === "advanced") {
+			return Advanced(h, { props: { botId: h.props.botId }, onEmit: { Closed: () => AboutMessage.ClosedAdvanced() } });
+		}
 		const selection = bot.value.model;
 		const options = optionsOf(h.queries.catalog);
 		const failure = model.failure ?? failureOf(h.queries.catalog);
-		return h.div.class("contents").children(
-			Preview(h, { props: { botId: h.props.botId } }),
-			Purpose(h, { props: { botId: h.props.botId } }),
-			Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.getOrElse(h.queries.accounts, () => []), h.props.favorites, AsyncResult.isInitial(h.queries.catalog))),
-			EffortSlider(h, model, selection, effortsOf(options, selection)),
-			Field(h, "Criado").children(h.p.class("text-sm").children(created(bot.value.createdAt))),
-			failure !== null && h.p.class("mt-5 text-xs text-destructive wrap-anywhere").children(failure),
+		return h.div.class("flex min-h-0 flex-1 flex-col").children(
+			h.div.class("min-h-0 flex-1 overflow-y-auto p-5").children(
+				Preview(h, { props: { botId: h.props.botId } }),
+				Purpose(h, { props: { botId: h.props.botId } }),
+				Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.getOrElse(h.queries.accounts, () => []), h.props.favorites, AsyncResult.isInitial(h.queries.catalog))),
+				EffortSlider(h, model, selection, effortsOf(options, selection)),
+				Field(h, "Criado").children(h.p.class("text-sm").children(created(bot.value.createdAt))),
+				failure !== null && h.p.class("mt-5 text-xs text-destructive wrap-anywhere").children(failure),
+			),
+			AdvancedFooter(h),
 		);
 	},
 }).pipe(Component.provide(RefreshModels.layer));

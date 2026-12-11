@@ -9,6 +9,12 @@
 		"@effect/language-service"
 	],
 	"workspaces": {
+		".": {
+			"entry": [
+				"checks/*.ts",
+				"checks/lint.js"
+			]
+		},
 		"apps/desktop": {
 			"entry": [
 				"src/cli/main.ts"

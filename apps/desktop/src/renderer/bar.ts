@@ -1,5 +1,4 @@
 import * as Bot from "@mimo/contracts/bot";
-import { Pin, PinOff, Plus, Trash2, X } from "lucide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,7 +13,6 @@ import { ContextMenu } from "effect/ui/kit/ContextMenu";
 import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
-import { watchSidebar } from "./face.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { SearchDialog } from "./search.ts";
 import { Settings } from "./settings.ts";
@@ -24,8 +22,10 @@ import { Button, buttonClass, IconButton, Icon } from "./ui.ts";
 
 const AVATAR = 48;
 
-const ITEM =
-	"group/item flex w-full flex-wrap items-center gap-3 rounded-lg border border-transparent p-2 text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const ITEM_BASE =
+	"group/item flex w-full items-center rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const ITEM = `${ITEM_BASE} flex-wrap gap-3 p-2`;
+const ITEM_RAIL = `${ITEM_BASE} justify-center p-1`;
 const CONTENT = "flex min-w-0 flex-1 flex-col gap-0";
 const PIN_LIMIT_PER_ROW = 2;
 const MENU_ROW =
@@ -76,13 +76,6 @@ type View = Html.H<Message>;
 
 const Removal = Schema.Struct({ id: Bot.Id, name: Schema.String });
 
-const WatchSidebar = Mount.make("WatchSidebar", {}, (aside: HTMLElement) =>
-	Effect.acquireRelease(
-		Effect.sync(() => watchSidebar(aside)),
-		(stop) => Effect.sync(stop),
-	).pipe(Effect.andThen(Effect.never), Effect.scoped, Effect.as(Component.noop)),
-);
-
 const FocusDraft = Mount.make("FocusDraft", {}, (input: HTMLInputElement) =>
 	Effect.sync(() => input.focus()).pipe(Effect.as(Component.noop)),
 );
@@ -97,6 +90,7 @@ const ignore = (): undefined => {};
 
 const plain = (text: string): string =>
 	text
+		.replaceAll(/^\s*\|.*\|\s*$/gmu, "")
 		.replaceAll(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gmu, "")
 		.replaceAll(/\[([^\]]*)\]\([^)]*\)/gu, "$1")
 		.replaceAll(/\*\*|__|~~|`/gu, "");
@@ -120,14 +114,14 @@ const stamp = (bot: Bot.Listed): number => {
 
 const newestFirst = (bots: readonly Bot.Listed[]): readonly Bot.Listed[] => bots.toSorted((left, right) => stamp(right) - stamp(left));
 
-const draftRow = (h: View, draft: string, empty: boolean, name: string, error: string | null) =>
+const draftRow = (h: View, draft: string, empty: boolean, name: string, error: string | null, creating: boolean) =>
 	h.form
 		.class(ITEM, "surface-sidebar-active")
 		.on("submit", BarMessage.SubmittedName())
 		.children(
 			draft === ""
 				? h.span.class("size-12 shrink-0 rounded-full border-2 border-dashed border-muted-foreground/50").attr("aria-hidden", "true")
-				: Avatar(h, { name: draft, state: "idle", size: AVATAR, look: "sidebar" }),
+				: Avatar(h, { name: draft, state: creating ? "working" : "idle", size: AVATAR, look: "sidebar" }),
 			h.div.class(CONTENT).children(
 				h.input
 					.class("w-full font-medium outline-hidden placeholder:font-normal placeholder:text-muted-foreground")
@@ -139,6 +133,7 @@ const draftRow = (h: View, draft: string, empty: boolean, name: string, error: s
 						spellcheck: "false",
 					})
 					.value(name)
+					.disabled(creating)
 					.onMount(FocusDraft())
 					.on("input", ({ value }) => BarMessage.UpdatedName({ name: value }))
 					.on("keydown", ({ key }) => {
@@ -153,20 +148,22 @@ const draftRow = (h: View, draft: string, empty: boolean, name: string, error: s
 						}
 						return ignore();
 					}),
+				creating && h.span.attr("role", "status").class("text-xs text-muted-foreground").children("Preparando…"),
 				error !== null && h.span.class("text-xs text-destructive wrap-anywhere").children(error),
 			),
 		);
 
-const botButton = (h: View, bot: Bot.Listed, selected: boolean) =>
+const botButton = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) =>
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
-		.class(ITEM, "text-left hover:surface-sidebar-hover aria-[current=true]:surface-sidebar-active")
+		.attrs(rail ? { title: bot.name } : {})
+		.class(rail ? ITEM_RAIL : ITEM, "text-left hover:surface-sidebar-hover aria-[current=true]:surface-sidebar-active")
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
 		.children(
 			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
-			h.div.class(CONTENT).children(
+			h.div.class(rail ? "sr-only" : CONTENT).children(
 				h.div
 					.class("line-clamp-1 block w-full items-center gap-2 truncate text-sm leading-snug font-medium underline-offset-4")
 					.children(bot.name),
@@ -177,19 +174,20 @@ const botButton = (h: View, bot: Bot.Listed, selected: boolean) =>
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
-const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean) =>
+const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) =>
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
 		.attr("title", bot.name)
 		.class(
-			"group/tile flex w-full min-w-0 flex-col items-center gap-2 px-3 pt-4 pb-3 rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
+			"group/tile flex w-full min-w-0 items-center rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
+			rail ? "justify-center p-1" : "flex-col gap-2 px-3 pt-4 pb-3",
 		)
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
 		.children(
 			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
-			h.span.class("w-full truncate text-center leading-snug font-medium").children(bot.name),
+			h.span.class(rail ? "sr-only" : "w-full truncate text-center leading-snug font-medium").children(bot.name),
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
@@ -227,24 +225,24 @@ const botMenu = (h: View, bot: Bot.Listed, menu: Bot.Id | null, pinned: boolean,
 					context.popup(h.div.class(MENU_POPUP)).children(
 						context
 							.item({ element: h.div.key("pin").class(MENU_ROW), value: pinned ? "unpin" : "pin" })
-							.children(Icon(h, pinned ? PinOff : Pin), pinned ? "Desafixar" : "Fixar"),
+							.children(Icon(h, "pin"), pinned ? "Desafixar" : "Fixar"),
 						context
 							.item({ element: h.div.key("remove").class(MENU_ROW_DESTRUCTIVE), value: "remove" })
-							.children(Icon(h, Trash2), "Apagar bot"),
+							.children(Icon(h, "trash"), "Apagar bot"),
 					),
 				),
 			),
 	});
 
-const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null) =>
-	botMenu(h, bot, menu, false, botButton(h, bot, selected));
+const botRow = (h: View, bot: Bot.Listed, selected: boolean, menu: Bot.Id | null, rail: boolean) =>
+	botMenu(h, bot, menu, false, botButton(h, bot, selected, rail));
 
-const pinnedGrid = (h: View, bots: readonly Bot.Listed[], selected: Bot.Id | null, menu: Bot.Id | null) =>
+const pinnedGrid = (h: View, bots: readonly Bot.Listed[], selected: Bot.Id | null, menu: Bot.Id | null, rail: boolean) =>
 	h.ul
 		.attr("aria-label", "Bots fixados")
 		.class("grid gap-2")
-		.style({ gridTemplateColumns: `repeat(${PIN_LIMIT_PER_ROW}, minmax(0, 1fr))` })
-		.children(bots.map((bot) => h.li.key(bot.id).class(bots.length === 1 ? "col-span-2 w-[calc(50%-0.25rem)] min-w-0 justify-self-center" : "min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected)))));
+		.style({ gridTemplateColumns: `repeat(${rail ? 1 : PIN_LIMIT_PER_ROW}, minmax(0, 1fr))` })
+		.children(bots.map((bot) => h.li.key(bot.id).class(bots.length === 1 && !rail ? "col-span-2 w-[calc(50%-0.25rem)] min-w-0 justify-self-center" : "min-w-0").children(botMenu(h, bot, menu, true, pinnedTile(h, bot, bot.id === selected, rail)))));
 
 const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, failure: string | null) =>
 	Dialog(h, {
@@ -287,7 +285,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 								),
 							dialog
 								.close(h.button.class(buttonClass("ghost", "icon-sm", "absolute top-2 right-2")))
-								.children(Icon(h, X), h.span.class("sr-only").children("Close")),
+								.children(Icon(h, "close"), h.span.class("sr-only").children("Fechar")),
 						),
 				),
 			),
@@ -296,7 +294,7 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 export const Bar = Html
 	.component({
 		name: "Bar",
-		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail, width: Width, pinned: Schema.Array(Schema.String) }),
+		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail, width: Width, pinned: Schema.Array(Schema.String), rail: Schema.Boolean }),
 		model: Schema.Struct({
 			adding: Schema.Boolean,
 			name: Schema.String,
@@ -387,41 +385,41 @@ export const Bar = Html
 			const pinnedBots = h.props.pinned.flatMap((id) => everyone.filter((bot) => bot.id === id));
 			const bots = everyone.filter((bot) => !h.props.pinned.includes(bot.id));
 			const empty = Option.exists(loaded, (list) => list.length === 0);
+			const rail = h.props.rail && !model.adding && !empty;
 			const selected = h.props.selected;
 			const loadFailure = Option.map(AsyncResult.error(h.queries.bots), (error) => error.message);
 			const draft = model.name.trim();
 
 			return h.aside
 				.attr("aria-label", "Bots")
-				.class("flex w-66 shrink-0 flex-col border-r surface-sidebar")
-				.onMount(WatchSidebar())
+				.class("flex shrink-0 flex-col border-r surface-sidebar", rail ? "w-18" : "w-66")
 				.children(
 					h.header
-						.class("drag flex h-bar shrink-0 items-center justify-end gap-1 px-3")
+						.class("drag flex shrink-0 items-center gap-1", rail ? "flex-col pt-3 pb-1" : "h-bar justify-end px-3")
 						.children(
 							SearchDialog(h, {
-								props: {},
+								props: { compact: rail },
 								onEmit: {
 									PickedBot: ({ botId }) => BarMessage.ClickedBot({ botId }),
 									PickedMessage: ({ botId, seq }) => BarMessage.PickedMessage({ botId, seq }),
 								},
 							}),
-							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, Plus)),
+							IconButton(h, { label: "Novo bot" }).on("click", BarMessage.ClickedNewBot()).children(Icon(h, "plus")),
 						),
 					h.div
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")
 						.children(
-							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu),
+							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu, rail),
 							pinnedBots.length > 0 && bots.length > 0 && h.div.class("mx-1 border-t").attr("aria-hidden", "true"),
-							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure),
-							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu)),
+							(model.adding || empty) && draftRow(h, draft, empty, model.name, model.failure, model.creating),
+							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu, rail)),
 							Option.match(loadFailure, {
 								onNone: () => null,
 								onSome: (message) => h.p.class("p-2 text-xs text-destructive wrap-anywhere").children(message),
 							}),
 						),
 					h.footer
-						.class("flex shrink-0 gap-1 px-3 pt-2 pb-3")
+						.class("flex shrink-0 gap-1 pt-2 pb-3", rail ? "flex-col items-center" : "px-3")
 						.children(
 							Settings(h, {
 								props: { theme: h.props.theme, level: h.props.level, width: h.props.width },
@@ -432,7 +430,7 @@ export const Bar = Html
 								},
 							}),
 							UsageDialog(h, { props: {} }),
-							UpdateButton(h, {}),
+							UpdateButton(h, { props: { compact: rail } }),
 						),
 					model.removal !== null && removeDialog(h, model.removal, model.deleting, model.removalFailure),
 				);

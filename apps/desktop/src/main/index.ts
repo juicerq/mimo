@@ -15,6 +15,7 @@ if (!app.requestSingleInstanceLock()) {
 		Early.window();
 		module.enableCompileCache(join(app.getPath("userData"), "compile-cache"));
 		await Promise.race([Early.served, new Promise((resolve) => setTimeout(resolve, 250))]);
-		return import("./app.ts");
+		const App = await import("./app.ts");
+		App.finish(await App.runtime.runPromiseExit(App.lifetime));
 	});
 }

@@ -1,4 +1,4 @@
-import * as Browser from "@mimo/contracts/browser";
+import * as BrowserContract from "@mimo/contracts/browser";
 import type * as Bot from "@mimo/contracts/bot";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -11,6 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Profiles from "./profiles.ts";
 
 const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] as const;
 export const Key = Schema.Literals(KEYS);
@@ -26,6 +27,7 @@ interface Page {
 	readonly url: string;
 	readonly title: string;
 	readonly snapshot: string;
+	readonly profile?: string;
 }
 
 interface Shot {
@@ -54,11 +56,12 @@ export interface View {
 }
 
 export class Views extends Context.Service<Views, {
-	readonly make: Effect.Effect<View, Failed, Scope.Scope>;
+	readonly make: (profile: BrowserContract.ProfileId) => Effect.Effect<View, Failed, Scope.Scope>;
+	readonly erase: (profile: BrowserContract.ProfileId) => Effect.Effect<void, Failed>;
 }>()("Browser.Views") {}
 
 export type Action =
-	| { readonly action: "open"; readonly url: string }
+	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
 	| { readonly action: "click"; readonly ref: string }
 	| { readonly action: "fill"; readonly ref: string; readonly text: string }
@@ -70,13 +73,14 @@ export type Action =
 type Result = Page | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
 
 interface Session {
+	readonly profile: BrowserContract.Profile;
 	readonly view: View;
 	readonly scope: Scope.Closeable;
 	readonly last: string;
 	readonly shown: boolean;
 	readonly asking: string | null;
 	readonly waiting: Option.Option<Deferred.Deferred<boolean>>;
-	readonly past: readonly Browser.Event[];
+	readonly past: readonly BrowserContract.Event[];
 }
 
 export interface Interface {
@@ -84,18 +88,21 @@ export interface Interface {
 	readonly present: (botId: Bot.Id, open: boolean) => Effect.Effect<void>;
 	readonly answer: (botId: Bot.Id, helped: boolean) => Effect.Effect<void>;
 	readonly close: (botId: Bot.Id) => Effect.Effect<void>;
-	readonly watch: Stream.Stream<Browser.Activity>;
+	readonly erase: (botId: Bot.Id, profileId: BrowserContract.ProfileId) => Effect.Effect<void, Failed>;
+	readonly forget: (botId: Bot.Id) => Effect.Effect<void, Failed>;
+	readonly watch: Stream.Stream<BrowserContract.Activity>;
 }
 
 export class Service extends Context.Service<Service, Interface>()("Browser.Service") {}
 
-const remembered = (past: readonly Browser.Event[], event: Browser.Event) => [...past.filter((entry) => entry.type !== event.type), event];
+const remembered = (past: readonly BrowserContract.Event[], event: BrowserContract.Event) => [...past.filter((entry) => entry.type !== event.type), event];
 
 const make = Effect.gen(function* () {
 	const views = yield* Views;
+	const profiles = yield* Profiles.Service;
 	const scope = yield* Effect.scope;
 	const sessions = yield* Ref.make(new Map<Bot.Id, Session>());
-	const activity = yield* PubSub.unbounded<Browser.Activity>();
+	const activity = yield* PubSub.unbounded<BrowserContract.Activity>();
 
 	const session = (botId: Bot.Id) => Ref.get(sessions).pipe(Effect.map((map) => Option.fromNullishOr(map.get(botId))));
 
@@ -107,7 +114,7 @@ const make = Effect.gen(function* () {
 		return new Map(map).set(botId, update(current));
 	});
 
-	const emit = Effect.fn("Browser.emit")(function* (botId: Bot.Id, event: Browser.Event) {
+	const emit = Effect.fn("Browser.emit")(function* (botId: Bot.Id, event: BrowserContract.Event) {
 		yield* change(botId, (current) => ({ ...current, past: remembered(current.past, event) }));
 		yield* PubSub.publish(activity, { botId, event });
 	});
@@ -120,17 +127,49 @@ const make = Effect.gen(function* () {
 		return current.value;
 	});
 
-	const opened = Effect.fn("Browser.opened")(function* (botId: Bot.Id) {
+	const choose = Effect.fn("Browser.choose")(function* (botId: Bot.Id, name: string | undefined) {
+		const all = yield* profiles.list(botId);
+		const names = all.map((profile) => profile.name).join(", ");
+		if (name !== undefined) {
+			const found = Profiles.find(all, name);
+			if (Option.isNone(found)) {
+				return yield* new Failed({ reason: `Este bot não tem um perfil chamado ${name}. Perfis: ${names}.` });
+			}
+			return found.value;
+		}
 		const current = yield* session(botId);
 		if (Option.isSome(current)) {
-			return current.value;
+			return current.value.profile;
+		}
+		const [only, ...others] = all;
+		if (only === undefined || others.length > 0) {
+			return yield* new Failed({ reason: `Este bot tem mais de um perfil: ${names}. Diga qual usar em profile.` });
+		}
+		return only;
+	});
+
+	const label = Effect.fn("Browser.label")(function* (botId: Bot.Id, current: Session) {
+		const all = yield* profiles.list(botId);
+		if (all.length < 2) {
+			return null;
+		}
+		return current.profile.name;
+	});
+
+	const opened = Effect.fn("Browser.opened")(function* (botId: Bot.Id, profile: BrowserContract.Profile) {
+		const current = yield* session(botId);
+		if (Option.isSome(current)) {
+			if (current.value.profile.id === profile.id) {
+				return current.value;
+			}
+			yield* close(botId);
 		}
 		const owned = yield* Scope.fork(scope);
-		const view = yield* views.make.pipe(
+		const view = yield* views.make(profile.id).pipe(
 			Scope.provide(owned),
 			Effect.onError(() => Scope.close(owned, Exit.void)),
 		);
-		const created: Session = { view, scope: owned, last: "", shown: false, asking: null, waiting: Option.none(), past: [] };
+		const created: Session = { profile, view, scope: owned, last: "", shown: false, asking: null, waiting: Option.none(), past: [] };
 		yield* Ref.update(sessions, (map) => new Map(map).set(botId, created));
 		return created;
 	});
@@ -139,12 +178,14 @@ const make = Effect.gen(function* () {
 		const current = yield* started(botId);
 		const page = yield* current.view.read;
 		const shot = yield* current.view.shot;
-		yield* emit(botId, { type: "page", ...shot });
+		const profile = yield* label(botId, current);
+		yield* emit(botId, { type: "page", ...shot, profile });
+		const named = profile === null ? page : { ...page, profile };
 		if (page.snapshot === current.last) {
-			return { ...page, snapshot: SAME_PAGE };
+			return { ...named, snapshot: SAME_PAGE };
 		}
 		yield* change(botId, (state) => ({ ...state, last: page.snapshot }));
-		return page;
+		return named;
 	});
 
 	const present = Effect.fn("Browser.present")(function* (botId: Bot.Id, open: boolean) {
@@ -206,10 +247,24 @@ const make = Effect.gen(function* () {
 		yield* PubSub.publish(activity, { botId, event: { type: "closed" } });
 	});
 
+	const erase = Effect.fn("Browser.erase")(function* (botId: Bot.Id, profileId: BrowserContract.ProfileId) {
+		const current = yield* session(botId);
+		if (Option.exists(current, (open) => open.profile.id === profileId)) {
+			yield* close(botId);
+		}
+		yield* views.erase(profileId);
+	});
+
+	const forget = Effect.fn("Browser.forget")(function* (botId: Bot.Id) {
+		yield* close(botId);
+		const all = yield* profiles.list(botId);
+		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
+	});
+
 	const browse = Effect.fn("Browser.browse")(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
 			case "open": {
-				const current = yield* opened(botId);
+				const current = yield* opened(botId, yield* choose(botId, action.profile));
 				yield* current.view.open(action.url);
 				return yield* look(botId);
 			}
@@ -251,7 +306,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap((map) => Effect.forEach([...map.keys()], close, { discard: true })),
 	));
 
-	return Service.of({ browse, present, answer, close, watch });
+	return Service.of({ browse, present, answer, close, erase, forget, watch });
 });
 
 export const layer = Layer.effect(Service, make);

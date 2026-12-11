@@ -40,6 +40,10 @@ export function entryEvent(entry: Transcript.Entry): Conversation.Event {
 	}
 }
 
+export function showsWork(name: string): boolean {
+	return name !== SPEAK && name !== ASK;
+}
+
 export function callEvent(call: { id: string; name: string; input: unknown }): Option.Option<Conversation.Event> {
 	if (call.name === SPEAK) {
 		return Option.none();

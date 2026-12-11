@@ -1,6 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
 import * as Conversation from "@mimo/contracts/conversation";
-import { ArrowUp, Film, Paperclip, Play, Square, X } from "lucide";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -28,8 +27,8 @@ const GROUP = "group/input-group relative flex w-full min-w-0 flex-col rounded-3
 const ROW = "flex w-full items-end";
 const TEXTAREA = "flex field-sizing-content w-full flex-1 resize-none rounded-none border-0 bg-transparent px-2.5 py-3 text-sm shadow-none ring-0 transition-colors outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-44 min-h-0";
 const ADDON = "flex h-auto cursor-text items-center justify-center gap-2 py-1.5 text-sm font-medium text-muted-foreground select-none [&>svg:not([class*='size-'])]:size-4";
-const ACTION = "group/button shrink-0 justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 bg-primary text-primary-foreground hover:bg-primary/80 flex items-center gap-2 text-sm shadow-none size-8 p-0 rounded-full";
-const ATTACH = "grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg:not([class*='size-'])]:size-4";
+const ACTION = "group/button shrink-0 justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-5 bg-primary text-primary-foreground hover:bg-primary/80 flex items-center gap-2 text-sm shadow-none size-8 p-0 rounded-full";
+const ATTACH = "grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg:not([class*='size-'])]:size-5";
 const SEND = `${ACTION} aria-disabled:pointer-events-none aria-disabled:opacity-50`;
 
 const Picture = Schema.Struct({ id: Schema.String, ...Conversation.Pasted.fields, poster: Schema.NullOr(Schema.String) });
@@ -254,9 +253,9 @@ const tileOf = <M>(h: Html.H<M>, picture: Picture) => {
 	}
 	return h.div.class("relative grid size-full place-items-center bg-black text-white").attr("aria-label", "Vídeo anexado").children(
 		picture.poster === null
-			? Icon(h, Film, "size-5")
+			? Icon(h, "play", "size-6")
 			: h.img.attrs({ src: picture.poster, alt: "" }).class("absolute inset-0 size-full object-cover"),
-		picture.poster !== null && Icon(h, Play, "relative size-4 fill-current drop-shadow-md"),
+		picture.poster !== null && Icon(h, "play", "relative size-5 drop-shadow-md"),
 	);
 };
 
@@ -396,7 +395,7 @@ export const Composer = Html.component({
 										.attrs({ type: "button", "aria-label": VIDEOS.has(picture.mimeType) ? "Tirar o vídeo" : "Tirar a imagem" })
 										.class(REMOVE)
 										.on("click", ComposerMessage.ClickedRemovePicture({ id: picture.id }))
-										.children(Icon(h, X, "size-3")),
+										.children(Icon(h, "close", "size-4")),
 								),
 							),
 						),
@@ -406,7 +405,7 @@ export const Composer = Html.component({
 								.attrs({ type: "button", "aria-label": "Anexar imagem ou vídeo", title: "Anexar imagem ou vídeo" })
 								.class(ATTACH)
 								.on("click", ComposerMessage.ClickedAttach())
-								.children(Icon(h, Paperclip)),
+								.children(Icon(h, "paperclip")),
 						),
 						h.textarea
 							.ref(Input)
@@ -427,7 +426,7 @@ export const Composer = Html.component({
 										.attrs({ type: "button", "aria-label": "Parar", "data-slot": "button", "data-size": "icon-sm" })
 										.class(ACTION)
 										.on("click", ComposerMessage.ClickedStop())
-										.children(Icon(h, Square, "size-3 fill-current"))
+										.children(h.span.attr("aria-hidden", "true").class("size-3 rounded-[3px] bg-current"))
 								: h.button
 										.attrs({
 											type: "submit",
@@ -437,7 +436,7 @@ export const Composer = Html.component({
 											"data-size": "icon-sm",
 										})
 										.class(SEND)
-										.children(Icon(h, ArrowUp)),
+										.children(Icon(h, "arrow-up")),
 						),
 					),
 				),

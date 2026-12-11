@@ -309,7 +309,7 @@ const make = Effect.gen(function* () {
 			config: {
 				project_doc_max_bytes: 0,
 				mcp_servers: {
-					[Provider.MIMO_SERVER]: { url: tools.url, http_headers: { Authorization: `Bearer ${tools.token}` } },
+					[Provider.MIMO_SERVER]: { url: tools.url, http_headers: { Authorization: `Bearer ${tools.token}` }, tool_timeout_sec: Provider.TOOL_WAIT_SECONDS },
 				},
 			},
 		}),

@@ -49,6 +49,11 @@ const Block = Schema.Union([
 type Block = typeof Block.Type;
 const decodeParts = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const decodeBlock = Schema.decodeUnknownOption(Block);
+const BlockStart = Schema.Struct({
+	type: Schema.Literal("content_block_start"),
+	content_block: Schema.Struct({ type: Schema.Literal("tool_use"), id: Schema.String, name: Schema.String }),
+});
+const decodeBlockStart = Schema.decodeUnknownOption(BlockStart);
 
 function blocks(content: unknown): readonly Block[] {
 	return Option.match(decodeParts(content), {
@@ -90,6 +95,17 @@ function assistantEvents(message: Extract<SDKMessage, { type: "assistant" }>, na
 	return found;
 }
 
+function preparingEvents(message: Extract<SDKMessage, { type: "stream_event" }>): readonly Provider.Event[] {
+	if (message.parent_tool_use_id !== null || message.event.type !== "content_block_start") {
+		return [];
+	}
+	return Option.toArray(Option.map(decodeBlockStart(message.event), ({ content_block }): Provider.Event => ({
+		kind: "preparing",
+		id: content_block.id,
+		name: Provider.toolName(content_block.name),
+	})));
+}
+
 function resultEvents(content: unknown, names: Map<string, string>): readonly Provider.Event[] {
 	return blocks(content).flatMap((part): readonly Provider.Event[] => {
 		if (part.type !== "tool_result") {
@@ -128,6 +144,9 @@ function events(message: SDKMessage, names: Map<string, string>): readonly Provi
 	}
 	if (message.type === "system" && message.subtype === "init") {
 		return [{ kind: "session", id: message.session_id }];
+	}
+	if (message.type === "stream_event") {
+		return preparingEvents(message);
 	}
 	if (message.type === "assistant" && message.parent_tool_use_id === null) {
 		return assistantEvents(message, names);
@@ -243,8 +262,9 @@ const make = Effect.gen(function* () {
 		const run = yield* opened({
 			...baseOptions(input.place, input.model, input.instructions),
 			tools: NATIVE_TOOLS,
+			includePartialMessages: true,
 			allowedTools: [...NATIVE_TOOLS, `mcp__${Provider.MIMO_SERVER}__*`],
-			mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` } } },
+			mcpServers: { [Provider.MIMO_SERVER]: { type: "http", url: input.tools.url, headers: { Authorization: `Bearer ${input.tools.token}` }, timeout: Provider.TOOL_WAIT_SECONDS * 1000 } },
 			...Option.isSome(input.session) && { resume: input.session.value },
 		}, prompt, releaseTurn);
 		const names = new Map<string, string>();

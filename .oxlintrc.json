@@ -60,16 +60,65 @@
 					}
 				]
 			}
-		]
+		],
+		"import/no-cycle": [
+			"error",
+			{
+				"ignoreTypes": false
+			}
+		],
+		"typescript/switch-exhaustiveness-check": [
+			"error",
+			{
+				"allowDefaultCaseForExhaustiveSwitch": false,
+				"considerDefaultExhaustiveForUnions": false,
+				"requireDefaultForNonUnion": false
+			}
+		],
+		"unicorn/filename-case": [
+			"error",
+			{
+				"case": "kebabCase"
+			}
+		],
+		"typescript/no-namespace": "error"
 	},
 	"overrides": [
 		{
 			"files": [
-				"**/*.config.ts"
+				"apps/*/src/**",
+				"packages/*/src/**"
+			],
+			"rules": {
+				"mimo/no-comments": "error",
+				"mimo/boundaries": "error",
+				"mimo/pure-core": "error",
+				"mimo/tag-shape": "error",
+				"mimo/log-event": "error",
+				"mimo/class-shape": "error",
+				"mimo/run-at-entry": "error"
+			}
+		},
+		{
+			"files": [
+				"apps/agent/src/codex.ts"
+			],
+			"rules": {
+				"typescript/switch-exhaustiveness-check": "off"
+			}
+		},
+		{
+			"files": [
+				"**/*.config.ts",
+				"checks/lint.js"
 			],
 			"rules": {
 				"import/no-default-export": "off"
 			}
 		}
+	],
+	"jsPlugins": [
+		"./node_modules/@juicerq/check/dist/plugin.js",
+		"./checks/lint.js"
 	]
 }

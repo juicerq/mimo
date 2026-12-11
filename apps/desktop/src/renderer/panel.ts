@@ -1,10 +1,9 @@
-import type { IconNode } from "lucide";
-import { X } from "lucide";
 import type * as View from "effect/ui/View";
 import type * as Html from "effect/ui/html/Html";
 import { Dialog } from "effect/ui/kit/Dialog";
 import { Tooltip } from "effect/ui/kit/Tooltip";
 import { Button, Icon } from "./ui.ts";
+import type { IconName } from "@wonder-design/icons";
 
 const TRIGGER = "no-drag rounded-full transition-none text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground dark:aria-pressed:hover:bg-muted";
 const TIP_POSITIONER = "isolate z-50 overflow-visible border-0 bg-transparent p-0";
@@ -19,14 +18,14 @@ const TITLE = "pt-4 pb-6 text-xl leading-snug font-semibold";
 export interface Pane<Id extends string> {
 	readonly id: Id;
 	readonly name: string;
-	readonly icon: IconNode;
+	readonly icon: IconName;
 }
 
 interface Options<M, Id extends string, Body> {
 	readonly open: boolean;
 	readonly tip: boolean;
 	readonly label: string;
-	readonly icon: IconNode;
+	readonly icon: IconName;
 	readonly panes: readonly Pane<Id>[];
 	readonly pane: Id;
 	readonly title: string;
@@ -76,7 +75,7 @@ export const Panel = <M, Id extends string, Body extends View.Input<M, unknown>>
 									.attr("aria-current", entry.id === options.pane ? "true" : "false")
 									.class(NAV_ITEM)
 									.on("click", options.on.select(entry.id))
-									.children(Icon(h, entry.icon, "size-4 shrink-0"), entry.name),
+									.children(Icon(h, entry.icon, "size-5 shrink-0"), entry.name),
 							),
 						),
 						h.div.class("min-h-0 min-w-0 flex-1 overflow-y-auto").children(
@@ -86,8 +85,8 @@ export const Panel = <M, Id extends string, Body extends View.Input<M, unknown>>
 							),
 						),
 						dialog.close(Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-4 right-4" })).children(
-							Icon(h, X),
-							h.span.class("sr-only").children("Close"),
+							Icon(h, "close"),
+							h.span.class("sr-only").children("Fechar"),
 						),
 					),
 				),
