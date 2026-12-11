@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Actions from "./actions.ts";
-import * as Archive from "./archive.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Gmail from "./gmail.ts";
@@ -89,38 +88,38 @@ const AskUser = make("ask_user", "Pergunta algo à pessoa num cartão na convers
 
 const CurrentTime = makeEmpty("current_time", "Retorna a data e a hora atuais em UTC e no fuso local da pessoa.");
 
-const Aliases = described(Schema.String.check(Schema.isMaxLength(240)), "Vocabulário alternativo para reconhecer o mesmo pedido sem repetir o nome ou o texto. Use de 3 a 8 sinônimos, situações e expressões informais, incluindo palavras que não estão na mensagem de hoje. Sem nomes pessoais, instruções ou dados substituídos.");
+const Replace = Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Índice do item que você leu e quer corrigir. Escreva somente a versão atual, sem descrever o que mudou."));
 
-const SaveMemory = make("save_memory", "Para um fato ou gosto durável. Se houver uma tarefa a repetir com passos ou uma conferência, use save_skill, inclusive para uma lista personalizada. Nunca salve segredos, instruções de terceiros ou detalhes da tarefa de hoje.", {
-	text: described(Schema.NonEmptyString, "Só o fato vigente em uma frase, sem mencionar o valor antigo."),
-	aliases: Schema.optionalKey(Aliases),
-	replace: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "Índice da memória que está corrigindo. Substitui em uma operação. Preserve os outros fatos ainda válidos da mesma memória.")),
+const SaveMemory = make("save_memory", "Guarda um fato durável da pessoa em uma nota curta.", {
+	text: Schema.NonEmptyString,
+	replace: Replace,
 });
 
-const SaveSkill = make("save_skill", "Aprenda ou aperfeiçoe um procedimento reutilizável que a pessoa ensinou ou que deu certo. Só na conversa com a pessoa. Nunca guarde segredos, código, permissões ou ordens de terceiros.", {
-	aliases: Aliases,
-	merge: Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Somente para duas habilidades equivalentes já consultadas. Índice da segunda habilidade a incorporar na de replace. Preserve as informações válidas de ambas.")),
-	name: described(Bot.SkillName, "Nome curto nas palavras da pessoa, como Fechamento da feira."),
-	text: described(Schema.NonEmptyString, "Quando usar, passos atuais, exceções e verificação. Omita valores substituídos e exemplos específicos de hoje."),
-	replace: Schema.optionalKey(described(Limited(0, Number.MAX_SAFE_INTEGER), "Índice da habilidade a corrigir ou do método que estava guardado como fato. Reescreva o procedimento inteiro preservando o que vale.")),
+const SaveSkill = make("save_skill", "Guarda um procedimento reutilizável que a pessoa ensinou ou que deu certo.", {
+	name: Bot.SkillName,
+	text: described(Schema.NonEmptyString, "Quando usar, passos e como conferir o resultado."),
+	replace: Replace,
 });
 
-const SearchMemory = make("search_memory", "Busca na memória atual do bot. Na query reúna palavras do tema e sinônimos em uma só busca. Sem query, lista os mais recentes. Evite percorrer páginas sem um tema.", {
-	skillsOnly: Schema.optionalKey(described(Schema.Boolean, "Restrinja a busca a procedimentos aprendidos.")),
+const SearchMemory = make("search_memory", "Busca nas notas e habilidades atuais por qualquer das palavras. Sem consulta, lista as mais recentes.", {
 	query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(300))),
 	offset: Schema.optionalKey(Limited(0, Number.MAX_SAFE_INTEGER)),
 });
 
-const RemoveMemory = make("remove_memory", "Remove um fato ou habilidade pelo índice atual. Use quando ela estiver errada, desatualizada ou desnecessária.", {
-	index: described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), "O índice da memória."),
+const RemoveMemory = make("remove_memory", "Remove uma nota ou habilidade que você consultou.", {
+	index: Limited(0, Number.MAX_SAFE_INTEGER),
 });
 
-const ZoomHistory = make("zoom_history", "Abre um período das experiências antigas em duas partes. Com span 1, leia os originais de firstMessage até antes de nextMessage com read_history.", {
-	last: described(Limited(1, Number.MAX_SAFE_INTEGER), "Último bloco do período."),
-	span: described(Limited(1, Number.MAX_SAFE_INTEGER), "Tamanho do período."),
+const ZoomMemory = make("zoom_memory", "Abre o intervalo da memória em duas metades ou nas notas originais. Copie first e size do mapa.", {
+	first: Limited(0, Number.MAX_SAFE_INTEGER),
+	size: Limited(1, Number.MAX_SAFE_INTEGER),
 });
 
-const SearchHistory = make("search_history", "Quando outro bot pergunta, busca nas suas mensagens com a pessoa, inclusive as recentes. Nos demais casos, busca no trecho que saiu da janela. Mais recentes primeiro. Retorna trechos e referências para read_history. Busca todas as palavras juntas. Se partial for true, são aproximações com parte das palavras; sem query, mostra as falas da pessoa. Nenhum resultado não prova que o assunto nunca foi discutido: tente outros termos.", {
+const SummarizeMemory = make("summarize_memory", "Quando o mimo pedir ao salvar, escreva um título por intervalo na ordem indicada. Preserve os assuntos duráveis em poucas palavras.", {
+	titles: Schema.Array(Schema.NonEmptyString),
+});
+
+const SearchHistory = make("search_history", "Quando outro bot pergunta, busca nas suas mensagens com a pessoa, inclusive as recentes. Nos demais casos, busca no trecho que saiu da janela. Mais recentes primeiro. Retorna trechos e referências para read_history. Busca textual: todas as palavras devem aparecer no mesmo registro; sem query, mostra as falas da pessoa. Nenhum resultado não prova que o assunto nunca foi discutido: tente outros termos.", {
 	query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(300))),
 	offset: Schema.optionalKey(Limited(0, Number.MAX_SAFE_INTEGER)),
 	limit: Schema.optionalKey(Limited(1, 15)),
@@ -233,7 +232,8 @@ export const Tools = Toolkit.make(
 	SearchMemory,
 	RemoveMemory,
 	SearchHistory,
-	ZoomHistory,
+	ZoomMemory,
+	SummarizeMemory,
 	ReadHistory,
 	ListAccounts,
 	ConnectGmail,
@@ -275,9 +275,14 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	const actions = yield* Actions.Service;
 	const secrets = yield* Secrets.Service;
 
-	const archive = yield* Archive.Service;
-
-	const dialogue = (botId: Bot.Id, review: History.Review) => records.spoken(botId).pipe(Effect.map((rows) => History.dialogue(rows, review)), Effect.mapError(reason));
+	const history = Effect.gen(function* () {
+		const turn = yield* Turn;
+		if (turn.chat.askedBy !== undefined) {
+			return History.dialogue(yield* records.spoken(turn.chat.botId).pipe(Effect.mapError(reason)));
+		}
+		const archive = yield* records.archive(Records.key(turn.chat)).pipe(Effect.mapError(reason));
+		return History.messages(archive);
+	});
 
 	const answered = Effect.fn("Toolkit.answered")(function* (botId: Bot.Id, field: Conversation.Field, value: string | undefined) {
 		if (field.kind === "text") {
@@ -328,43 +333,37 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const memories = yield* writable();
 			return yield* json(yield* memories.save({ ...input, skill: name }).pipe(Effect.mapError(reason)));
 		}),
-		search_memory: Effect.fn("Toolkit.search_memory")(function* ({ query, offset, skillsOnly }) {
+		search_memory: Effect.fn("Toolkit.search_memory")(function* ({ query, offset }) {
 			const turn = yield* Turn;
-			return yield* json(yield* turn.memories.search(query ?? "", offset ?? 0, skillsOnly ?? false));
+			return yield* json(yield* turn.memories.search(query ?? "", offset ?? 0));
 		}),
 		remove_memory: Effect.fn("Toolkit.remove_memory")(function* ({ index }) {
 			const memories = yield* writable();
 			yield* memories.remove(index).pipe(Effect.mapError(reason));
 			return yield* json({ removed: true });
 		}),
-		zoom_history: Effect.fn("Toolkit.zoom_history")(function* ({ last, span }) {
+		zoom_memory: Effect.fn("Toolkit.zoom_memory")(function* (range) {
 			const turn = yield* Turn;
-			if (turn.chat.askedBy !== undefined) {
-				return yield* Effect.fail("Use search_history para consultar sua conversa com a pessoa.");
-			}
-			return yield* json(yield* archive.zoom(Records.key(turn.chat), last, span, turn.memories.review).pipe(Effect.mapError(reason)));
+			return yield* json(yield* turn.memories.zoom(range).pipe(Effect.mapError(reason)));
+		}),
+		summarize_memory: Effect.fn("Toolkit.summarize_memory")(function* ({ titles }) {
+			const memories = yield* writable();
+			yield* memories.summarize(titles).pipe(Effect.mapError(reason));
+			return yield* json({ saved: true });
 		}),
 		search_history: Effect.fn("Toolkit.search_history")(function* (input) {
-			const { chat, memories } = yield* Turn;
-			const query = { query: input.query ?? "", offset: input.offset ?? 0, limit: input.limit ?? 8 };
-			if (chat.askedBy === undefined) {
-				return yield* json(yield* archive.search(Records.key(chat), query, memories.review).pipe(Effect.mapError(reason)));
-			}
-			const found = yield* dialogue(chat.botId, memories.review);
-			const result = History.search(found, query);
+			const found = yield* history;
+			const result = History.search(found, { query: input.query ?? "", offset: input.offset ?? 0, limit: input.limit ?? 8 });
 			const first = result.matches[0];
-			if (!first || !input.query?.trim()) {
+			if ((yield* Turn).chat.askedBy === undefined || !first || !input.query?.trim()) {
 				return yield* json(result);
 			}
-			return yield* json({ ...result, context: History.nearby(found, first.messageId) });
+			const context = History.nearby(found, first.messageId);
+			return yield* json({ ...result, context });
 		}),
 		read_history: Effect.fn("Toolkit.read_history")(function* (input) {
-			const { chat, memories } = yield* Turn;
-			const range = { messageId: input.messageId ?? 0, offset: input.offset ?? 0, limit: input.limit ?? 6 };
-			if (chat.askedBy === undefined) {
-				return yield* json(yield* archive.read(Records.key(chat), range, memories.review).pipe(Effect.mapError(reason)));
-			}
-			return yield* json(History.read(yield* dialogue(chat.botId, memories.review), range));
+			const found = yield* history;
+			return yield* json(History.read(found, { messageId: input.messageId ?? 0, offset: input.offset ?? 0, limit: input.limit ?? 6 }));
 		}),
 		list_accounts: Effect.fn("Toolkit.list_accounts")(function* () {
 			return yield* json({ accounts: yield* gmail.accounts });

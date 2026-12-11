@@ -119,8 +119,8 @@ export interface Interface {
 	readonly lastTurns: Effect.Effect<ReadonlyMap<Bot.Id, Turn>, Failed>;
 	readonly latest: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly window: (key: string) => Effect.Effect<Window, Failed>;
-	readonly archive: (key: string, from: number, before?: number) => Effect.Effect<readonly Transcript.Item[], Failed>;
-	readonly compact: (key: string, summary: string, keepFrom: number, titles: readonly string[]) => Effect.Effect<void, Failed>;
+	readonly archive: (key: string) => Effect.Effect<readonly Transcript.Item[], Failed>;
+	readonly compact: (key: string, summary: string, keepFrom: number) => Effect.Effect<void, Failed>;
 	readonly lastMessage: (key: string) => Effect.Effect<Option.Option<Bot.LastMessage>, Failed>;
 	readonly lastMessages: Effect.Effect<ReadonlyMap<string, Bot.LastMessage>, Failed>;
 	readonly sources: Effect.Effect<ReadonlySet<Bot.Id>, Failed>;
@@ -203,11 +203,11 @@ const SpokenRow = Schema.Struct({ seq: Schema.Number, at: Schema.Number, convers
 const LastRow = Schema.Struct({ event: Schema.String, at: Schema.Number, conversationId: Schema.String });
 const CompactionRow = Schema.Struct({ start: Schema.Number, summary: Schema.String });
 const DeliveryRow = Schema.Struct({ entry: Schema.String, turnId: Schema.String });
-const StringsJson = Schema.fromJsonString(Schema.Array(Schema.String));
-const encodeStrings = Schema.encodeEffect(StringsJson);
+const MediaJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeMedia = Schema.encodeEffect(MediaJson);
 const AlertJson = Schema.NullOr(Schema.fromJsonString(Conversation.Alert));
 const encodeAlert = Schema.encodeEffect(AlertJson);
-const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: StringsJson, files: StringsJson, alert: AlertJson });
+const SpeechRow = Schema.Struct({ turnId: Schema.String, text: Schema.String, done: Schema.BooleanFromBit, media: MediaJson, files: MediaJson, alert: AlertJson });
 
 const sameSpeech = (found: typeof SpeechRow.Type, turnId: string, speech: Speech): boolean =>
 	found.turnId === turnId &&
@@ -398,17 +398,19 @@ const make = Effect.gen(function* () {
 		return { summary: Option.none(), rows: rows.slice(start) } satisfies Window;
 	}, failing("window"));
 
-	const archive = Effect.fn("Records.archive")(function* (conversationId: string, from: number, before?: number) {
-		if (before !== undefined) {
-			return Transcript.ordered(yield* rowsFrom(conversationId, from, before));
+	const archive = Effect.fn("Records.archive")(function* (conversationId: string) {
+		const cut = yield* lastCut(conversationId);
+		if (Option.isSome(cut)) {
+			return Transcript.ordered(yield* rowsFrom(conversationId, 0, cut.value.start));
 		}
-		const items = Transcript.ordered(yield* rowsFrom(conversationId, 0, Number.MAX_SAFE_INTEGER));
+		const rows = yield* rowsFrom(conversationId, 0, Number.MAX_SAFE_INTEGER);
+		const items = Transcript.ordered(rows);
 		return items.slice(0, Transcript.summaryStart(items));
 	}, failing("archive"));
 
-	const compact = Effect.fn("Records.compact")(function* (conversationId: string, summary: string, keepFrom: number, titles: readonly string[]) {
+	const compact = Effect.fn("Records.compact")(function* (conversationId: string, summary: string, keepFrom: number) {
 		yield* reactivity.mutation(keysOf(conversationId), sql.withTransaction(Effect.gen(function* () {
-			yield* sql`INSERT INTO compactions ${sql.insert({ conversationId, start: keepFrom, summary, titles: yield* encodeStrings(titles) })}`;
+			yield* sql`INSERT INTO compactions ${sql.insert({ conversationId, start: keepFrom, summary })}`;
 			yield* sql`DELETE FROM provider_sessions WHERE conversationId = ${conversationId}`;
 			yield* appendRecord({ conversationId, event: { type: "summary", text: summary } });
 		})));
@@ -550,8 +552,8 @@ const make = Effect.gen(function* () {
 				callId: speech.id,
 				text: speech.text,
 				done: speech.done ? 1 : 0,
-				media: yield* encodeStrings(speech.media),
-				files: yield* encodeStrings(speech.files),
+				media: yield* encodeMedia(speech.media),
+				files: yield* encodeMedia(speech.files),
 				alert: yield* encodeAlert(speech.alert ?? null),
 			})}`;
 			if (speech.via !== undefined) {

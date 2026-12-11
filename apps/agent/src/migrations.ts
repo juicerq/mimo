@@ -475,6 +475,23 @@ const recall = Effect.gen(function* () {
 	END`;
 });
 
+const notebook = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`DROP TABLE archive_entries`;
+	yield* sql`DROP TABLE archive_search`;
+	yield* sql`DROP TABLE experiences`;
+	yield* sql`DROP TABLE memory_changes`;
+	yield* sql`UPDATE memories SET aliases = '' WHERE aliases <> ''`;
+	yield* sql`ALTER TABLE bots ADD memoryRevision integer NOT NULL DEFAULT 0`;
+	yield* sql`CREATE TABLE memory_summaries (
+		botId text NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		first integer NOT NULL,
+		size integer NOT NULL,
+		title text NOT NULL,
+		PRIMARY KEY (botId, first, size)
+	)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -493,4 +510,5 @@ export const all = {
 	"15_learning": learning,
 	"16_archive": archive,
 	"17_recall": recall,
+	"18_notebook": notebook,
 };

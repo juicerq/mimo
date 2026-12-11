@@ -18,7 +18,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Approvals from "./approvals.ts";
-import * as Archive from "./archive.ts";
 import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Facts from "./facts.ts";
@@ -121,7 +120,6 @@ const broken = (error: Records.Failed) => new Conversation.Broken({ reason: erro
 
 const make = Effect.gen(function* () {
 	const records = yield* Records.Service;
-	const archive = yield* Archive.Service;
 	const digest = yield* Digest.Digest;
 	const bots = yield* Bots.Service;
 	const providers = yield* Providers.Service;
@@ -166,7 +164,7 @@ const make = Effect.gen(function* () {
 		});
 	});
 
-	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window, review: History.Review) {
+	const compact = Effect.fn("Conversations.compact")(function* (chat: Chat, turnId: string, model: Model.Model, instructions: string, window: Records.Window) {
 		const estimated = Passage.windowTokens(window.summary, window.rows) + Passage.tokens(instructions);
 		const used = Math.max(estimated, yield* Ref.get(chat.usage));
 		if (used < model.contextWindow * Passage.COMPACT_AT) {
@@ -177,24 +175,21 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		const earlier = Transcript.ordered(window.rows.filter((row) => row.seq < keepFrom.value));
-		const merging = yield* archive.merging(chat.key).pipe(Effect.catchTag("Records.Failed", (error) =>
-			Effect.logWarning("archive.merge_failed").pipe(Effect.annotateLogs({ cause: error.cause }), Effect.as([])),
-		));
 		const text = yield* providers.place(model.account).pipe(
 			Effect.flatMap((place) => providers.get(model.provider).complete({
 				place,
 				model,
-				...Passage.summaryRequest(merging, window.summary, earlier, review),
+				instructions: Passage.SUMMARY_PROMPT,
+				prompt: Passage.render(window.summary, earlier),
 			})),
 			Effect.filterOrFail((summary) => summary.length > 0, () => "o modelo não devolveu um resumo"),
 			Effect.mapError((error) => typeof error === "string" ? error : error.message),
 		);
-		const compacted = Passage.summarized(text, merging.length);
-		const summary = `Resumo da conversa anterior, compactada para caber no contexto:\n\n${compacted.summary}`;
+		const summary = `Resumo da conversa anterior, compactada para caber no contexto:\n\n${text}`;
 		if (Passage.tokens(summary) >= earlier.reduce((total, item) => total + Transcript.estimateTokens(item), 0)) {
 			return yield* Effect.fail("o resumo ficou maior que a conversa que ele substitui");
 		}
-		yield* records.compact(chat.key, summary, keepFrom.value, compacted.titles);
+		yield* records.compact(chat.key, summary, keepFrom.value);
 		yield* Ref.set(chat.usage, 0);
 		yield* Option.match(Passage.crowded(model.contextWindow, instructions), {
 			onNone: () => Effect.void,
@@ -413,24 +408,15 @@ const make = Effect.gen(function* () {
 		return Prompt.directory(candidates.filter((other) => sources.has(other.id)));
 	});
 
-	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[], review: History.Review) {
+	const requestText = Effect.fnUntraced(function* (botId: Bot.Id, entry: Transcript.Entry, videos: readonly string[]) {
 		const references = entry.kind === "ask" && (entry.recall !== undefined || entry.direct)
-			? History.recall(yield* records.spoken(botId), entry.recall, entry.text, review)
+			? History.recall(yield* records.spoken(botId), entry.recall, entry.text)
 			: [];
 		const directory = entry.kind === "user" ? yield* directoryFor(botId) : [];
 		const direct = entry.kind === "ask" && entry.direct
 			? ["Sua Fala final vai direto para a pessoa. Responda a ela em segunda pessoa, com o resultado pronto e só o necessário. Não mencione o repasse. Se faltar um dado indispensável, pergunte com ask_user."]
 			: [];
 		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
-	});
-
-	const experiencesFor = Effect.fnUntraced(function* (key: string, entry: Transcript.Entry, window: Records.Window, fresh: boolean, review: History.Review) {
-		if (Option.isNone(window.summary) || entry.kind !== "user") {
-			return "";
-		}
-		return yield* archive.recall(key, entry.text, fresh, review).pipe(Effect.catchTag("Records.Failed", (error) =>
-			Effect.logWarning("archive.recall_failed").pipe(Effect.annotateLogs({ cause: error.cause }), Effect.as("")),
-		));
 	});
 
 	const runModel = Effect.fn("Conversations.runModel")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
@@ -449,10 +435,10 @@ const make = Effect.gen(function* () {
 			return Option.some(located.failure.reason);
 		}
 		const place = located.success;
+		const memories = yield* memory.turn(bot.id, { skills: entry.kind === "user" || entry.kind === "routine" });
 		const instructions = yield* instructionsFor(bot);
-		const memories = yield* memory.turn(bot.id, Transcript.entryText(entry), entry.kind === "user" || entry.kind === "routine");
 		const currentWindow = yield* records.window(chat.key);
-		const window = (yield* compact(chat, turnId, described, instructions, currentWindow, memories.review)) ?? currentWindow;
+		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;
 		const active = yield* records.active(chat.key);
 		if (Option.isNone(active) || (yield* Deferred.isDone(stopped))) {
 			return Option.none<string>();
@@ -493,18 +479,15 @@ const make = Effect.gen(function* () {
 		const attached = Transcript.entryImages(entry);
 		const pictures = yield* images.pictures(bot.id, attached);
 		const videos = yield* images.videos(bot.id, attached);
-		const requestBody = yield* requestText(bot.id, entry, videos, memories.review);
-		const recurring = History.recurring(earlier, entry, memories.review);
+		const body = yield* requestText(bot.id, entry, videos);
 		const memoryHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(memories.context));
-		const start = Effect.fnUntraced(function* (session: Option.Option<Records.Session>) {
-			const experiences = yield* experiencesFor(chat.key, entry, window, Option.isNone(session), memories.review);
-			const recalled = Option.exists(session, (current) => current.memoryHash === memoryHash) ? "" : memories.context;
-			const text = [recalled, recurring, experiences, "Pedido atual", requestBody].filter(Boolean).join("\n\n");
+		const start = (session: Option.Option<Records.Session>) => {
+			const text = Option.exists(session, (current) => current.memoryHash === memoryHash) ? body : `${memories.context}\n\nPedido atual\n${body}`;
 			const context = Option.match(session, {
-				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier), memories.review),
-				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), memories.review, "missed"),
+				onNone: () => Passage.render(window.summary, Transcript.ordered(earlier)),
+				onSome: (current) => Passage.render(Option.none(), Transcript.ordered(earlier.filter((row) => row.seq > current.covered)), "missed"),
 			});
-			const stream = providers.get(bot.model.provider).turn({
+			return providers.get(bot.model.provider).turn({
 				place,
 				model: bot.model,
 				instructions,
@@ -514,13 +497,12 @@ const make = Effect.gen(function* () {
 				tools,
 				cwd: home.user(),
 			});
-			return yield* conversation(stream, chat, turnId, bot.model, turn.original);
-		});
-		let outcome = yield* start(resumable);
+		};
+		let outcome = yield* conversation(start(resumable), chat, turnId, bot.model, turn.original);
 		const stale = Exit.isFailure(outcome.exit) ? !outcome.seen : !outcome.acted;
 		if (stale && Option.isSome(resumable) && !(yield* Deferred.isDone(stopped))) {
 			yield* records.dropSession(chat.key);
-			outcome = yield* start(Option.none());
+			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model, turn.original);
 		}
 		return yield* settle(chat, turnId, bot.model, { instructionsHash, memoryHash }, outcome);
 	}, Effect.scoped);

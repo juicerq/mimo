@@ -20,7 +20,6 @@ const Editor = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("closed") }),
 	Schema.Struct({ kind: Schema.Literal("edit"), previous: Schema.NullOr(Bot.Memory), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("remove"), previous: Bot.Memory }),
-	Schema.Struct({ kind: Schema.Literal("restore"), previous: Bot.Memory }),
 ]);
 type Editor = typeof Editor.Type;
 
@@ -34,7 +33,6 @@ const Message = UiSchema.TaggedEnum({
 	Back: {},
 	Edit: { previous: Schema.NullOr(Bot.Memory) },
 	Remove: { previous: Bot.Memory },
-	Restore: { previous: Bot.Memory },
 	Search: { query: Schema.String },
 	More: {},
 	Input: { text: Schema.String },
@@ -58,9 +56,7 @@ const form = (h: Tags, model: Model, editor: Exclude<Editor, { kind: "closed" }>
 				.on("keydown", ({ key, composing }) => key === "Escape" && !composing ? Message.Cancel() : undefined, { preventDefault: true })
 			: h.div.class("space-y-2").children(
 				h.p.class("text-sm wrap-anywhere").children(editor.previous.text),
-				h.p.class("text-xs text-muted-foreground").children(editor.kind === "restore"
-					? "Desfazer a última mudança e voltar à versão anterior?"
-					: "Remover da memória? As mensagens antigas continuam na conversa."),
+				h.p.class("text-xs text-muted-foreground").children("Remover da memória? As mensagens antigas continuam na conversa."),
 			),
 		model.error !== null && h.p.attr("role", "alert").class("text-xs text-destructive wrap-anywhere").children(model.error),
 		h.div.class("flex items-center justify-end gap-1").children(
@@ -68,7 +64,7 @@ const form = (h: Tags, model: Model, editor: Exclude<Editor, { kind: "closed" }>
 			Button(h, { size: "sm", variant: editor.kind === "remove" ? "destructive" : "default" })
 				.attr("type", "submit")
 				.disabled(model.saving || (editor.kind === "edit" && !editor.text.trim()))
-				.children(({ edit: "Salvar", restore: "Restaurar", remove: "Remover" })[editor.kind]),
+				.children(({ edit: "Salvar", remove: "Remover" })[editor.kind]),
 		),
 	);
 
@@ -89,7 +85,6 @@ const list = (h: Tags, model: Model, items: readonly Bot.Memory[]) => {
 				h.p.class("text-sm leading-relaxed wrap-anywhere").children(item.text),
 				h.div.class("-ml-2 flex flex-wrap items-center gap-1 text-muted-foreground").children(
 					Button(h, { variant: "ghost", size: "xs" }).on("click", Message.Edit({ previous: item })).children("Editar"),
-					item.version > 0 && Button(h, { variant: "ghost", size: "xs" }).on("click", Message.Restore({ previous: item })).children("Desfazer alteração"),
 					Button(h, { variant: "ghost", size: "xs" }).on("click", Message.Remove({ previous: item })).children("Remover"),
 				),
 			),
@@ -110,7 +105,6 @@ export const Memories = Html.component({
 	update: {
 		Back: ($) => $.emit(Events.Closed()),
 		Edit: ($, { previous }) => $.evolve({ editor: { kind: "edit", previous, text: previous?.text ?? "" } }),
-		Restore: ($, { previous }) => $.evolve({ editor: { kind: "restore", previous } }),
 		Search: ($, { query }) => $.evolve({ query, limit: PAGE }),
 		More: ($) => $.evolve({ limit: $.model.limit + PAGE }),
 		Remove: ($, { previous }) => $.evolve({ editor: { kind: "remove", previous } }),

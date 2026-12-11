@@ -19,7 +19,8 @@ const LABELS = new Map<string, string>([
 	["search_memory", "Consultou a memória"],
 	["remove_memory", "Tirou da memória"],
 	["search_history", "Procurou no que já foi dito"],
-	["zoom_history", "Reviu um período da conversa"],
+	["zoom_memory", "Consultou a memória"],
+	["summarize_memory", "Resumiu memórias"],
 	["read_history", "Releu o que já foi dito"],
 	["browse", "Usou o navegador"],
 	["list_bots", "Viu os outros bots"],
@@ -79,7 +80,8 @@ const DOING = new Map<string, string>([
 	["create_draft", "Escrevendo um rascunho"],
 	["ask_user", "Esperando sua resposta"],
 	["search_history", "Procurando no que já foi dito"],
-	["zoom_history", "Revendo um período da conversa"],
+	["zoom_memory", "Consultando a memória"],
+	["summarize_memory", "Resumindo memórias"],
 	["read_history", "Relendo o que já foi dito"],
 ]);
 

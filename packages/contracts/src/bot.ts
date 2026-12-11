@@ -38,13 +38,11 @@ export const Memory = Schema.Struct({
 	index: Schema.Int,
 	text: Schema.String,
 	skill: Schema.NullOr(SkillName),
-	version: Schema.Int,
 });
 export type Memory = typeof Memory.Type;
 export const MemoryChange = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("save"), previous: Schema.NullOr(Memory), text: Schema.String }),
 	Schema.Struct({ kind: Schema.Literal("remove"), previous: Memory }),
-	Schema.Struct({ kind: Schema.Literal("restore"), previous: Memory }),
 ]);
 
 export const Purpose = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4_000));
