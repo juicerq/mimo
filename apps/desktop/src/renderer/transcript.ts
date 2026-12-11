@@ -346,7 +346,7 @@ const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Pla
 	}
 	const reason = handoffReason(row);
 	if (reason !== null && row.kind === "tool") {
-		return lane(h, bubble, Handoff(h, { props: { botId: scope.botId, reason, result: row.result } })).key(key);
+		return lane(h, bubble, Handoff(h, { key: row.id, props: { botId: scope.botId, reason, result: row.result } })).key(key);
 	}
 	return h.lazy(plainRow, row, index, scope.level, scope.botId, place.joined, place.face, scope.name, scope.busy, isFound(row, scope.found) ? (scope.found?.nonce ?? null) : null);
 };

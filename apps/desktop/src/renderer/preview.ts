@@ -27,7 +27,7 @@ const caption = (page: { readonly url: string; readonly title: string; readonly 
 
 const Photo = <M>(h: Html.H<M>, photo: string | null) => {
 	if (photo === null) {
-		return h.div.class("aspect-16/10 animate-pulse bg-muted");
+		return h.div.class("flex aspect-16/10 items-center justify-center bg-muted text-xs text-muted-foreground").children("Abrir o navegador");
 	}
 	return h.img.attr("src", photo).attr("alt", "").class("block w-full");
 };

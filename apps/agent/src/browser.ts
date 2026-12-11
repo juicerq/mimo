@@ -30,12 +30,6 @@ interface Page {
 	readonly profile?: string;
 }
 
-interface Shot {
-	readonly url: string;
-	readonly title: string;
-	readonly photo: string | null;
-}
-
 export class Failed extends Schema.TaggedError<Failed>()("Browser.Failed", {
 	reason: Schema.String,
 }) {
@@ -50,8 +44,7 @@ export interface View {
 	readonly fill: (ref: string, text: string) => Effect.Effect<void, Failed>;
 	readonly press: (key: Key) => Effect.Effect<void, Failed>;
 	readonly scroll: (direction: Direction) => Effect.Effect<void, Failed>;
-	readonly read: Effect.Effect<Page, Failed>;
-	readonly shot: Effect.Effect<Shot>;
+	readonly read: Effect.Effect<{ readonly page: Page; readonly photo: string | null }, Failed>;
 	readonly present: (open: boolean, asking: boolean) => Effect.Effect<void>;
 }
 
@@ -78,7 +71,6 @@ interface Session {
 	readonly scope: Scope.Closeable;
 	readonly last: string;
 	readonly shown: boolean;
-	readonly asking: string | null;
 	readonly waiting: Option.Option<Deferred.Deferred<boolean>>;
 	readonly past: readonly BrowserContract.Event[];
 }
@@ -102,6 +94,7 @@ const make = Effect.gen(function* () {
 	const profiles = yield* Profiles.Service;
 	const scope = yield* Effect.scope;
 	const sessions = yield* Ref.make(new Map<Bot.Id, Session>());
+	const busy = yield* Ref.make<readonly Bot.Id[]>([]);
 	const activity = yield* PubSub.unbounded<BrowserContract.Activity>();
 
 	const session = (botId: Bot.Id) => Ref.get(sessions).pipe(Effect.map((map) => Option.fromNullishOr(map.get(botId))));
@@ -169,17 +162,16 @@ const make = Effect.gen(function* () {
 			Scope.provide(owned),
 			Effect.onError(() => Scope.close(owned, Exit.void)),
 		);
-		const created: Session = { profile, view, scope: owned, last: "", shown: false, asking: null, waiting: Option.none(), past: [] };
+		const created: Session = { profile, view, scope: owned, last: "", shown: false, waiting: Option.none(), past: [] };
 		yield* Ref.update(sessions, (map) => new Map(map).set(botId, created));
 		return created;
 	});
 
 	const look = Effect.fn("Browser.look")(function* (botId: Bot.Id) {
 		const current = yield* started(botId);
-		const page = yield* current.view.read;
-		const shot = yield* current.view.shot;
+		const { page, photo } = yield* current.view.read;
 		const profile = yield* label(botId, current);
-		yield* emit(botId, { type: "page", ...shot, profile });
+		yield* emit(botId, { type: "page", url: page.url, title: page.title, photo, profile });
 		const named = profile === null ? page : { ...page, profile };
 		if (page.snapshot === current.last) {
 			return { ...named, snapshot: SAME_PAGE };
@@ -189,22 +181,18 @@ const make = Effect.gen(function* () {
 	});
 
 	const present = Effect.fn("Browser.present")(function* (botId: Bot.Id, open: boolean) {
-		const current = yield* session(botId);
-		if (Option.isNone(current) || current.value.shown === open) {
+		const current = yield* Ref.modify(sessions, (map) => {
+			const page = map.get(botId);
+			if (!page || (open && [...map.values()].some((other) => other !== page && other.shown))) {
+				return [Option.none<Session>(), map];
+			}
+			return [Option.some(page), new Map(map).set(botId, { ...page, shown: open })];
+		});
+		if (Option.isNone(current)) {
 			return;
 		}
-		yield* change(botId, (state) => ({ ...state, shown: open }));
-		yield* current.value.view.present(open, current.value.asking !== null);
+		yield* current.value.view.present(open, Option.isSome(current.value.waiting));
 		yield* emit(botId, { type: "showing", open });
-	});
-
-	const ask = Effect.fn("Browser.ask")(function* (botId: Bot.Id, reason: string | null) {
-		yield* change(botId, (state) => ({ ...state, asking: reason }));
-		const current = yield* session(botId);
-		if (Option.isSome(current) && current.value.shown) {
-			yield* current.value.view.present(true, reason !== null);
-		}
-		yield* emit(botId, { type: "asking", reason });
 	});
 
 	const answer = Effect.fn("Browser.answer")(function* (botId: Bot.Id, helped: boolean) {
@@ -212,19 +200,28 @@ const make = Effect.gen(function* () {
 		if (Option.isNone(current) || Option.isNone(current.value.waiting)) {
 			return;
 		}
-		yield* change(botId, (state) => ({ ...state, waiting: Option.none() }));
 		yield* Deferred.succeed(current.value.waiting.value, helped);
 	});
 
 	const handoff = Effect.fn("Browser.handoff")(function* (botId: Bot.Id, reason: string) {
-		yield* started(botId);
 		const waiting = yield* Deferred.make<boolean>();
-		yield* change(botId, (state) => ({ ...state, waiting: Option.some(waiting) }));
-		yield* ask(botId, reason);
-		yield* present(botId, true);
-		const helped = yield* Deferred.await(waiting).pipe(
-			Effect.ensuring(Effect.andThen(present(botId, false), ask(botId, null))),
-			Effect.onInterrupt(() => answer(botId, false)),
+		const helped = yield* Effect.acquireUseRelease(
+			change(botId, (state) => ({ ...state, waiting: Option.some(waiting), last: "" })),
+			() => Effect.gen(function* () {
+				yield* started(botId);
+				yield* emit(botId, { type: "asking", reason });
+				yield* present(botId, true);
+				return yield* Deferred.await(waiting);
+			}),
+			() => Effect.gen(function* () {
+				const current = yield* session(botId);
+				if (Option.isNone(current) || !Option.contains(current.value.waiting, waiting)) {
+					return;
+				}
+				yield* present(botId, false);
+				yield* change(botId, (state) => ({ ...state, waiting: Option.none() }));
+				yield* emit(botId, { type: "asking", reason: null });
+			}),
 		);
 		if (!helped) {
 			return { helped: false } as const;
@@ -233,16 +230,17 @@ const make = Effect.gen(function* () {
 	});
 
 	const close = Effect.fn("Browser.close")(function* (botId: Bot.Id) {
-		const current = yield* session(botId);
+		const current = yield* Ref.modify(sessions, (map) => {
+			const next = new Map(map);
+			next.delete(botId);
+			return [Option.fromNullishOr(map.get(botId)), next];
+		});
 		if (Option.isNone(current)) {
 			return;
 		}
-		yield* answer(botId, false);
-		yield* Ref.update(sessions, (map) => {
-			const next = new Map(map);
-			next.delete(botId);
-			return next;
-		});
+		if (Option.isSome(current.value.waiting)) {
+			yield* Deferred.succeed(current.value.waiting.value, false);
+		}
 		yield* Scope.close(current.value.scope, Exit.void);
 		yield* PubSub.publish(activity, { botId, event: { type: "closed" } });
 	});
@@ -261,7 +259,7 @@ const make = Effect.gen(function* () {
 		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
 	});
 
-	const browse = Effect.fn("Browser.browse")(function* (botId: Bot.Id, action: Action) {
+	const act = Effect.fnUntraced(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
 			case "open": {
 				const current = yield* opened(botId, yield* choose(botId, action.profile));
@@ -293,6 +291,14 @@ const make = Effect.gen(function* () {
 			case "look":
 				return yield* look(botId);
 		}
+	});
+
+	const browse = Effect.fn("Browser.browse")(function* (botId: Bot.Id, action: Action) {
+		return yield* Effect.acquireUseRelease(
+			Ref.modify(busy, (ids) => ids.includes(botId) ? [false, ids] : [true, [...ids, botId]]),
+			(acquired) => acquired ? act(botId, action) : Effect.fail(new Failed({ reason: "O navegador está ocupado. Espere a ação atual terminar." })),
+			(acquired) => acquired ? Ref.update(busy, (ids) => ids.filter((id) => id !== botId)) : Effect.void,
+		);
 	});
 
 	const watch = Stream.unwrap(Effect.gen(function* () {

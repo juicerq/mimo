@@ -2,6 +2,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 const HOT = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "tab", "menuitem", "option", "switch", "slider", "spinbutton"]);
+const FIELDS = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 const MUTE = new Set([
 	"none",
 	"presentation",
@@ -34,6 +35,7 @@ const Node = Schema.Struct({
 	role: Schema.optionalKey(Property),
 	name: Schema.optionalKey(Property),
 	value: Schema.optionalKey(Property),
+	properties: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
 });
 type Node = typeof Node.Type;
 
@@ -51,7 +53,7 @@ function words(property: Property | undefined, limit: number): string {
 	return property.value.replaceAll(/\s+/gu, " ").trim().slice(0, limit);
 }
 
-function describe(node: Node, depth: number): Option.Option<Line> {
+function describe(node: Node, depth: number, concealed: boolean): Option.Option<Line> {
 	const role = words(node.role, NAME_LIMIT);
 	const name = words(node.name, NAME_LIMIT);
 	const acts = HOT.has(role) && node.backendDOMNodeId !== undefined;
@@ -61,20 +63,26 @@ function describe(node: Node, depth: number): Option.Option<Line> {
 	const indent = "  ".repeat(depth);
 	const label = role === "StaticText" ? `text: ${name}` : `${role}${name ? ` "${name}"` : ""}`;
 	const ref = acts ? ` [ref=e${String(node.backendDOMNodeId)}]` : "";
-	const value = words(node.value, VALUE_LIMIT);
+	const value = concealed ? "" : words(node.value, VALUE_LIMIT);
 	const shown = value && value !== name ? ` value="${value}"` : "";
 	return Option.some({ text: `${indent}- ${label}${ref}${shown}`, acts });
 }
 
-function collect(nodes: readonly Node[]): readonly Line[] {
+function collect(nodes: readonly Node[], manual: boolean) {
 	const byId = new Map(nodes.map((node) => [node.nodeId, node]));
 	const lines: Line[] = [];
+	let allowPhoto = true;
 
 	function walk(node: Node, depth: number, said: string): void {
 		const name = words(node.name, NAME_LIMIT);
-		const line = name && said.includes(name) ? Option.none<Line>() : describe(node, depth);
+		const concealed = manual && (FIELDS.has(words(node.role, NAME_LIMIT)) || node.properties?.some((property) => property.name === "editable") === true);
+		const line = name && said.includes(name) ? Option.none<Line>() : describe(node, depth, concealed);
 		if (Option.isSome(line)) {
 			lines.push(line.value);
+		}
+		if (concealed) {
+			allowPhoto = false;
+			return;
 		}
 		for (const id of node.childIds ?? []) {
 			const child = byId.get(id);
@@ -89,7 +97,7 @@ function collect(nodes: readonly Node[]): readonly Line[] {
 			walk(node, 0, "");
 		}
 	}
-	return lines;
+	return { snapshot: fit(lines), allowPhoto };
 }
 
 function fit(lines: readonly Line[]): string {
@@ -109,6 +117,6 @@ function fit(lines: readonly Line[]): string {
 	return `${kept.join("\n")}${CUT}`;
 }
 
-export function read(tree: unknown): Option.Option<string> {
-	return Option.map(decodeTree(tree), (decoded) => fit(collect(decoded.nodes)));
+export function read(tree: unknown, manual: boolean) {
+	return Option.map(decodeTree(tree), (decoded) => collect(decoded.nodes, manual));
 }

@@ -56,7 +56,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 	const preferences = pageOf(profile);
 	const view = new WebContentsView({ webPreferences: preferences });
 	const wired = new WeakSet<WebContents>();
-	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false };
+	const state = { popup: Option.none<WebContentsView>(), shown: false, asking: false, manual: false };
 
 	const contents = () => Option.match(state.popup, { onNone: () => view.webContents, onSome: (popup) => popup.webContents });
 
@@ -173,15 +173,32 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		view.webContents.close();
 	});
 
+	const photo = Effect.gen(function* () {
+		const image = yield* Effect.tryPromise({ try: () => contents().capturePage(undefined, { stayHidden: true }), catch: () => failed("A foto da página falhou.") }).pipe(
+			Effect.timeoutOption(SHOT_WAIT),
+			Effect.orElseSucceed(() => Option.none()),
+		);
+		if (Option.isNone(image) || image.value.isEmpty()) {
+			return null;
+		}
+		const jpeg = image.value.resize({ width: PHOTO_WIDTH }).toJPEG(PHOTO_QUALITY);
+		return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+	});
+
 	const opened: Browser.View = {
 		open: (url) => Effect.tryPromise({
 			try: () => contents().loadURL(url),
 			catch: (error) => failed(`A página não abriu: ${error instanceof Error ? error.message : String(error)}`),
 		}).pipe(Effect.andThen(settle(AFTER_LOAD))),
-		read: send("Accessibility.getFullAXTree").pipe(Effect.flatMap((tree) => Option.match(Snapshot.read(tree), {
-			onNone: () => Effect.fail(failed("A página veio num formato que o mimo não entende.")),
-			onSome: (snapshot) => Effect.succeed({ url: contents().getURL(), title: contents().getTitle(), snapshot }),
-		}))),
+		read: Effect.gen(function* () {
+			const result = Snapshot.read(yield* send("Accessibility.getFullAXTree"), state.manual);
+			if (Option.isNone(result)) {
+				return yield* failed("A página veio num formato que o mimo não entende.");
+			}
+			const { snapshot, allowPhoto } = result.value;
+			const page = { url: contents().getURL(), title: contents().getTitle(), snapshot };
+			return { page, photo: allowPhoto ? yield* photo : null };
+		}),
 		click,
 		fill: Effect.fn("Page.fill")(function* (ref: string, text: string) {
 			yield* click(ref);
@@ -202,23 +219,12 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 			deltaX: 0,
 			deltaY: direction === "down" ? SCROLL_STEP : -SCROLL_STEP,
 		}).pipe(Effect.andThen(settle(AFTER_ACT))),
-		shot: Effect.gen(function* () {
-			const head = { url: contents().getURL(), title: contents().getTitle() };
-			const image = yield* Effect.tryPromise({ try: () => contents().capturePage(undefined, { stayHidden: true }), catch: () => failed("A foto da página falhou.") }).pipe(
-				Effect.timeoutOption(SHOT_WAIT),
-				Effect.orElseSucceed(() => Option.none()),
-			);
-			if (Option.isNone(image) || image.value.isEmpty()) {
-				return { ...head, photo: null };
-			}
-			const jpeg = image.value.resize({ width: PHOTO_WIDTH }).toJPEG(PHOTO_QUALITY);
-			return { ...head, photo: `data:image/jpeg;base64,${jpeg.toString("base64")}` };
-		}),
 		present: (open, asking) => Effect.sync(() => {
 			state.shown = open;
 			state.asking = asking;
 			place();
 			if (open) {
+				state.manual = true;
 				contents().focus();
 				return;
 			}
