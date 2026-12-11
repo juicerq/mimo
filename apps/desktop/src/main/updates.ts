@@ -13,7 +13,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { app } from "electron";
-import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -102,7 +101,7 @@ export const handlers = UpdateRpcs.toLayer(Effect.gen(function* () {
 		yield* SubscriptionRef.set(state, { kind: "restarting" });
 		yield* Effect.sync(() => {
 			const args = process.argv.slice(1).filter((arg) => resolve(arg) !== ENTRY);
-			spawn("sh", ["-c", SWAP, "mimo-update", String(process.pid), ROOT, NEXT, ...args], { detached: true, stdio: "ignore" }).unref();
+			app.relaunch({ execPath: "/bin/sh", args: ["-c", SWAP, "mimo-update", String(process.pid), ROOT, NEXT, ...args] });
 			app.quit();
 		});
 	}));
