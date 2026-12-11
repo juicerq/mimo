@@ -66,3 +66,6 @@ export type Account = typeof Account.Type;
 export const ACCOUNT_LABEL_LIMIT = 40;
 
 export const nameOf = (account: Pick<Account, "label" | "email">): string | null => account.label ?? account.email;
+
+export const badgeOf = (account: Pick<Account, "provider" | "label" | "email">): string =>
+	(nameOf(account) ?? PROVIDER_NAMES[account.provider]).trim().slice(0, 2).toUpperCase();

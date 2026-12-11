@@ -48,6 +48,9 @@ const STARS = [
 
 const PICKER = "relative flex h-86 w-90 max-w-(--available-width) flex-row overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
 const RAIL = "flex w-11 shrink-0 flex-col gap-1 overflow-y-auto bg-muted/30 p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+const BADGE = "absolute z-10 grid h-[10px] min-w-[10px] place-items-center rounded-full bg-muted px-[2.5px] text-[6px] leading-none font-semibold tracking-tight text-foreground/70 ring-1 ring-popover";
+const RAIL_BADGE = "right-0 bottom-0";
+const ROW_BADGE = "-right-[10px] -bottom-[4px]";
 const RAIL_BUTTON = "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:bg-background";
 const PANE = "flex min-h-0 min-w-0 flex-1 flex-col border-l border-border/70 bg-muted/40";
 const SEARCH = "m-1.5 mb-0 flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input/30 bg-input/30 px-2 text-muted-foreground transition-colors focus-within:border-ring/60";
@@ -56,6 +59,7 @@ const LIST = "min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-1.
 const ROW = "group/row flex items-center rounded-md hover:bg-accent has-[:focus-visible]:bg-accent";
 const ROW_PICK = "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1.5 pr-1 pl-2 text-left text-sm outline-none";
 const STAR = "mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50";
+const HEADING = "truncate px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground";
 const EMPTY = "px-2 py-6 text-center text-sm text-muted-foreground";
 const SEARCH_ID = "model-search";
 
@@ -215,8 +219,6 @@ const committed = (value: number | readonly number[]): AboutMessage | undefined 
 const connectedOf = (accounts: readonly Model.Account[]): readonly Model.Account[] =>
 	accounts.filter((account) => account.status === "connected");
 
-const initialOf = (account: Model.Account): string => (Model.nameOf(account) ?? account.provider).slice(0, 1).toUpperCase();
-
 const accountName = (account: Pick<Model.Account, "provider" | "email" | "label">): string => {
 	const name = Model.nameOf(account);
 	if (name === null) {
@@ -253,20 +255,40 @@ const railButton = (h: Html.H<AboutMessage>, options: {
 		.class(RAIL_BUTTON)
 		.on("click", AboutMessage.ClickedRail({ rail: options.rail }))
 		.children(
-			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-5"),
-			options.badge !== undefined && h.span.class("absolute right-0 bottom-0 z-10 grid h-3 min-w-3 place-items-center rounded-full bg-muted px-0.5 text-[0.55rem] leading-none font-semibold text-muted-foreground ring-1 ring-background").children(options.badge),
+			options.provider === undefined ? Icon(h, Star, "size-5 fill-current") : Mark(h, options.provider, "size-3.5"),
+			options.badge !== undefined && h.span.class(cx(BADGE, RAIL_BADGE)).children(options.badge),
 			options.pressed && h.span.class("pointer-events-none absolute top-1/2 -right-1 h-5 w-0.75 -translate-y-1/2 rounded-full bg-primary").attr("aria-hidden", "true"),
 		);
 
-const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boolean, favorite: boolean) =>
-	h.div.key(keyOf(option)).class(ROW).children(
+const headingOf = (searching: boolean, rail: string, accounts: readonly Model.Account[]): string | null => {
+	if (searching) {
+		return null;
+	}
+	if (rail === FAVORITES) {
+		return "Favoritos";
+	}
+	const account = accounts.find((entry) => entry.id === rail);
+	if (account === undefined) {
+		return null;
+	}
+	return accountName(account);
+};
+
+const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boolean, favorite: boolean, owner: Model.Account | null) => {
+	const provider = Model.PROVIDER_NAMES[option.provider];
+	const name = owner === null ? null : Model.nameOf(owner);
+	return h.div.key(keyOf(option)).class(ROW).children(
 		h.button
-			.attrs({ type: "button", "aria-label": `${option.name}, ${Model.PROVIDER_NAMES[option.provider]}` })
+			.attrs({ type: "button", "aria-label": name === null ? `${option.name}, ${provider}` : `${option.name}, ${provider}, ${name}` })
+			.attr("title", name ?? "")
 			.class(ROW_PICK)
 			.on("click", AboutMessage.PickedModel({ key: keyOf(option) }))
 			.children(
-				Mark(h, option.provider, "size-4 shrink-0"),
-				h.span.class("min-w-0 truncate leading-snug").children(option.name),
+				h.span.class("relative isolate mr-[11px] size-3.5 shrink-0").children(
+					Mark(h, option.provider, "size-3.5"),
+					owner !== null && h.span.class(cx(BADGE, ROW_BADGE)).children(Model.badgeOf(owner)),
+				),
+				h.span.class("min-w-0 flex-1 truncate leading-snug").children(option.name),
 				selected && Icon(h, Check, "size-3.5 shrink-0"),
 			),
 		h.button
@@ -275,6 +297,7 @@ const modelRow = (h: Html.H<AboutMessage>, option: Model.Option, selected: boole
 			.on("click", AboutMessage.ToggledFavorite({ key: keyOf(option) }))
 			.children(Icon(h, Star, cx("size-3.5", favorite ? "fill-current text-warning" : "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100"))),
 	);
+};
 
 const ModelPicker = (
 	h: Html.H<AboutMessage>,
@@ -291,6 +314,8 @@ const ModelPicker = (
 	const hasFavorites = options.some((option) => favorites.includes(keyOf(option)));
 	const rail = model.rail ?? (rails.some((account) => account.id === selection.account) ? selection.account : rails[0]?.id ?? FAVORITES);
 	const searching = model.text.trim() !== "";
+	const mixed = searching || rail === FAVORITES;
+	const heading = headingOf(searching, rail, accounts);
 	const shown = options.filter((option) => {
 		if (searching) {
 			return matches(option, model.text);
@@ -338,7 +363,7 @@ const ModelPicker = (
 										label: accountName(account),
 										pressed: !searching && rail === account.id,
 										provider: account.provider,
-										badge: same.length > 1 ? initialOf(account) : undefined,
+										badge: same.length > 1 ? Model.badgeOf(account) : undefined,
 									});
 								}),
 							),
@@ -352,7 +377,16 @@ const ModelPicker = (
 										.on("input", ({ value }) => AboutMessage.UpdatedModelSearch({ text: value })),
 								),
 								h.div.attr("role", "list").class(LIST).children(
-									shown.map((option) => modelRow(h, option, keyOf(option) === keyOf(selection), favorites.includes(keyOf(option)))),
+									heading !== null && h.p.key("heading").attr("title", heading).class(HEADING).children(heading),
+									shown.map((option) =>
+											modelRow(
+												h,
+												option,
+												keyOf(option) === keyOf(selection),
+												favorites.includes(keyOf(option)),
+												mixed ? accounts.find((account) => account.id === option.account) ?? null : null,
+											)
+										),
 									shown.length === 0 && h.p.class(EMPTY).children(emptyText({ loading, searching, favorites: rail === FAVORITES, hasFavorites })),
 								),
 							),
