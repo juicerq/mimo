@@ -14,6 +14,7 @@ const PAGE_POLICY = "sandbox allow-scripts; default-src 'none'; script-src 'unsa
 const PAGE_HEAD = `<style>
 :root{color-scheme:light dark}
 html,body{margin:0;background:transparent}
+html{scrollbar-width:thin;scrollbar-gutter:stable}
 body{padding:14px 16px;color:var(--mimo-foreground,CanvasText);font:13px/1.55 var(--mimo-font,system-ui,sans-serif);font-variant-numeric:tabular-nums}
 table{border-collapse:collapse}
 th,td{border-bottom:1px solid var(--mimo-border,#8884);padding:6px 16px 6px 0;text-align:left}

@@ -34,6 +34,7 @@ const sourceOf = (botId: Bot.Id, name: string): string => `${SCHEME}://${botId}/
 const themeOf = () => {
 	const root = getComputedStyle(document.documentElement);
 	const tokens: Record<string, string> = Object.fromEntries(TOKENS.map((name) => [name, root.getPropertyValue(`--${name}`).trim()]));
+	tokens.muted = `color-mix(in oklab, ${tokens.foreground ?? "currentColor"} 18%, transparent)`;
 	tokens.font = getComputedStyle(document.body).fontFamily;
 	return { type: "mimo:theme", tokens, scheme: document.documentElement.classList.contains("dark") ? "dark" : "light" };
 };
