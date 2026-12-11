@@ -13,7 +13,6 @@ import { ContextMenu } from "effect/ui/kit/ContextMenu";
 import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
 import { Avatar, STATE_LABELS } from "./avatar.ts";
-import { watchSidebar } from "./face.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { SearchDialog } from "./search.ts";
 import { Settings } from "./settings.ts";
@@ -76,13 +75,6 @@ type Message = typeof BarMessage.Type;
 type View = Html.H<Message>;
 
 const Removal = Schema.Struct({ id: Bot.Id, name: Schema.String });
-
-const WatchSidebar = Mount.make("WatchSidebar", {}, (aside: HTMLElement) =>
-	Effect.acquireRelease(
-		Effect.sync(() => watchSidebar(aside)),
-		(stop) => Effect.sync(stop),
-	).pipe(Effect.andThen(Effect.never), Effect.scoped, Effect.as(Component.noop)),
-);
 
 const FocusDraft = Mount.make("FocusDraft", {}, (input: HTMLInputElement) =>
 	Effect.sync(() => input.focus()).pipe(Effect.as(Component.noop)),
@@ -401,7 +393,6 @@ export const Bar = Html
 			return h.aside
 				.attr("aria-label", "Bots")
 				.class("flex shrink-0 flex-col border-r surface-sidebar", rail ? "w-18" : "w-66")
-				.onMount(WatchSidebar())
 				.children(
 					h.header
 						.class("drag flex shrink-0 items-center gap-1", rail ? "flex-col pt-3 pb-1" : "h-bar justify-end px-3")

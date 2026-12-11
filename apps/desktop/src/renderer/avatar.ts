@@ -20,15 +20,30 @@ const MOODS: Record<State, typeof Mood.Type> = { idle: "idle", working: "thinkin
 
 const hex = (channel: number): string => channel.toString(16).padStart(2, "0");
 
+let probe: CanvasRenderingContext2D | null | undefined;
+
+const surfaces = new Map<string, string>();
+
 const surfaceOf = (node: HTMLElement): string | undefined => {
 	const value = getComputedStyle(node).getPropertyValue("--surface").trim();
-	const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-	if (value === "" || context === null) {
+	if (value === "") {
 		return undefined;
 	}
-	context.fillStyle = value;
-	context.fillRect(0, 0, 1, 1);
-	return `#${Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3), hex).join("")}`;
+	const known = surfaces.get(value);
+	if (known !== undefined) {
+		return known;
+	}
+	probe ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+	if (probe === null) {
+		return undefined;
+	}
+	probe.clearRect(0, 0, 1, 1);
+	probe.fillStyle = "#000000";
+	probe.fillStyle = value;
+	probe.fillRect(0, 0, 1, 1);
+	const resolved = `#${Array.from(probe.getImageData(0, 0, 1, 1).data.slice(0, 3), hex).join("")}`;
+	surfaces.set(value, resolved);
+	return resolved;
 };
 
 const AttachCat = Mount.make(

@@ -574,21 +574,16 @@ type Unseen = typeof Unseen.Type;
 
 const unseen = (seq: number, since: Unseen): boolean => seq > since.from && seq <= since.to;
 
+const MARKED: ReadonlySet<Feed.Row["kind"]> = new Set(["reply", "routine", "approval", "tool"]);
+
 const newSince = (row: Feed.Row | undefined, since: Unseen | null): boolean => {
 	if (since === null || row === undefined) {
 		return false;
 	}
-	switch (row.kind) {
-		case "reply":
-		case "routine":
-		case "approval":
-		case "tool":
-			return unseen(row.seq, since);
-		case "you":
-			return row.from !== null && unseen(row.seq, since);
-		default:
-			return false;
+	if (row.kind === "you") {
+		return row.from !== null && unseen(row.seq, since);
 	}
+	return MARKED.has(row.kind) && "seq" in row && unseen(row.seq, since);
 };
 
 const pageNames = (rows: readonly Feed.Row[]): readonly string[] => rows.flatMap((row) => (row.kind === "reply" ? row.media.filter(Conversation.isPageName) : []));

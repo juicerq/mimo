@@ -19,7 +19,7 @@ O documento nasceu como plano e agora descreve o que foi feito. Onde o código s
 | Busca na web | A busca nativa do provedor. A Exa saiu | `claude.ts` (`WebSearch`, `WebFetch`), `codex.ts` (`webSearch`) |
 | Banco | `effect/sql` com `@effect/sql-sqlite-node`; Drizzle, better-sqlite3 e o `electron-rebuild` saíram | `database.ts`, `migrations.ts` |
 | Validação | `Schema` em todo lugar; zod saiu | |
-| Lint | `.oxlintrc.json` proíbe importar o que saiu, com a mensagem de qual é o substituto | `.oxlintrc.json` |
+| Lint | `.oxlintrc.json` proíbe importar o que saiu, com a mensagem de qual é o substituto; `checks/lint.js` guarda as fronteiras entre as três partes, o núcleo puro e a forma das tags e dos logs | `.oxlintrc.json`, `checks/lint.js` |
 
 ## As três partes
 

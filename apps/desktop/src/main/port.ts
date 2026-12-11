@@ -44,7 +44,7 @@ export const layer = Layer.effect(SocketServer.SocketServer, Effect.gen(function
 				const port = yield* Queue.take(ports);
 				yield* Socket.fromWebSocket(Effect.succeed(socketOf(port)), { disableReconnects: true }).pipe(
 					Effect.flatMap(handler),
-					Effect.catchCause((cause) => Effect.logError("Renderer connection failed", cause)),
+					Effect.catchCause((cause) => Effect.logError("renderer.connection_failed", cause)),
 					Effect.scoped,
 					Effect.forkIn(scope),
 				);

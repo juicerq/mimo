@@ -1,6 +1,6 @@
 # Padrões de código
 
-O lint, o typecheck com o language service do Effect e o `bun run check` cobram o que é mecânico; este arquivo guarda o que eles não conseguem checar. As regras vêm do arbor, adaptadas ao mimo. O desenho do app está em [docs/arquitetura-effect.md](docs/arquitetura-effect.md).
+O lint, o typecheck com o language service do Effect e o resto do `bun run check` cobram o que é mecânico, e cada erro deles aponta a seção daqui que explica o porquê. O que este arquivo diz e nenhum check cobra é julgamento: vale do mesmo jeito. As regras vêm do arbor, adaptadas ao mimo. O desenho do app está em [docs/arquitetura-effect.md](docs/arquitetura-effect.md).
 
 Tire a forma de cada API do Effect do pacote instalado, não da memória: leia `node_modules/effect/AGENTS.md`, `node_modules/effect/ai-docs/` e, quando não bastar, `node_modules/effect/src/`. O mimo usa Effect 4, em que muitos nomes do Effect 3 mudaram ou sumiram. Onde os exemplos do pacote divergem deste arquivo, este arquivo decide o estilo.
 
@@ -134,3 +134,4 @@ export const layer = Layer.effect(Service, make);
 - Omita argumentos finais e campos ausentes em vez de passar `undefined`.
 - Passe o objeto que você já tem, estreitado ao que a função lê, como `Pick<Bot.Bot, "id" | "name">`.
 - Ao renomear algo ou mudar um formato, atualize quem chama e apague o antigo. Compatibilidade só com o que está guardado em `~/.mimo`.
+- Sem comentários no código. O nome, o tipo e a forma dizem o que o código faz; o porquê vai no commit, aqui ou no `CONTEXT.md`. Uma diretiva que desliga um check (`@ts-expect-error`, a de desligar o oxlint) também não entra: a exceção mora na configuração, onde aparece no diff das regras.

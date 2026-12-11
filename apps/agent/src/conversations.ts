@@ -444,8 +444,8 @@ const make = Effect.gen(function* () {
 		const fiber = yield* Deferred.await(ready).pipe(
 			Effect.andThen(run(chat, turnId, entry, stopped)),
 			Effect.catchTag("Records.Failed", (error) => Ref.set(chat.fault, Option.some(error.operation)).pipe(Effect.as(Option.some(`Não foi possível salvar a conversa: ${error.operation}.`)))),
-			Effect.catchDefect((defect) => Effect.logError("Turn failed", defect).pipe(Effect.as(Option.some("O turno falhou por um erro interno.")))),
-			Effect.catch((error) => Effect.logError("Turn failed", error).pipe(Effect.as(Option.some(error.message)))),
+			Effect.catchDefect((defect) => Effect.logError("turn.failed", defect).pipe(Effect.as(Option.some("O turno falhou por um erro interno.")))),
+			Effect.catch((error) => Effect.logError("turn.failed", error).pipe(Effect.as(Option.some(error.message)))),
 			Effect.onExit((exit) => {
 				const failure = Exit.isSuccess(exit) ? exit.value : Option.none<string>();
 				return records.finish(chat.key, turnId, failure).pipe(
