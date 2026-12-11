@@ -1,4 +1,6 @@
 import * as Agent from "@agent/agent.ts";
+import * as Claude from "@agent/claude.ts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -9,6 +11,8 @@ import * as Pictures from "./pictures.ts";
 import * as Server from "./server.ts";
 import * as Updates from "./updates.ts";
 import * as Window from "./window.ts";
+
+const LEAVE_WAIT = Duration.sum(Claude.RELEASE_WAIT, Duration.seconds(1));
 
 const agent = Agent.layer.pipe(Layer.provide(Page.layer));
 
@@ -27,7 +31,14 @@ const state = { leaving: false };
 
 const leave = () => {
 	state.leaving = true;
-	void runtime.dispose().finally(() => app.quit());
+	const deadline = Promise.withResolvers<void>();
+	const timer = setTimeout(deadline.resolve, Duration.toMillis(LEAVE_WAIT));
+	void Promise.race([runtime.dispose(), deadline.promise])
+		.catch((error: unknown) => console.error(String(error)))
+		.finally(() => {
+			clearTimeout(timer);
+			app.quit();
+		});
 };
 
 app.on("before-quit", (event) => {
