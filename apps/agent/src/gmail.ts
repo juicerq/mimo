@@ -53,6 +53,13 @@ const List = Schema.Struct({
 	resultSizeEstimate: Schema.optionalKey(Schema.Number),
 });
 
+const Metadata = Schema.Struct({
+	messages: Schema.NonEmptyArray(Schema.Struct({
+		id: Schema.NonEmptyString,
+		labelIds: Schema.Array(Schema.String),
+		internalDate: Schema.NumberFromString,
+	})),
+});
 const Thread = Schema.Struct({ id: Schema.String, messages: Schema.optionalKey(Schema.Array(Mail.Message)) });
 
 const Receipt = Schema.Struct({ id: Schema.String, threadId: Schema.optionalKey(Schema.String) });
@@ -131,6 +138,7 @@ export interface Interface {
 	readonly resolve: (query: Option.Option<string>) => Effect.Effect<string, Failed>;
 	readonly disconnect: (query: Option.Option<string>) => Effect.Effect<{ readonly email: string; readonly revoked: boolean }, Failed>;
 	readonly unread: (account: string, limit: number) => Effect.Effect<Unread, Failed>;
+	readonly incoming: (account: string, threadId: string, since: number) => Effect.Effect<readonly string[], Failed>;
 	readonly thread: (account: string, threadId: string) => Effect.Effect<Conversation, Failed>;
 	readonly draft: (account: string, letter: Letter) => Effect.Effect<Drafted, Failed>;
 	readonly send: (account: string, letter: Letter & { readonly to: string; readonly subject: string }) => Effect.Effect<Sent, Failed>;
@@ -340,6 +348,14 @@ const make = Effect.gen(function* () {
 		return { account, estimatedTotal: list.resultSizeEstimate ?? null, emails };
 	});
 
+	const incoming = Effect.fn("Gmail.incoming")(function* (account: string, threadId: string, since: number) {
+		const connected = yield* resolve(Option.some(account));
+		const found = yield* gmail(connected, HttpClientRequest.get(`/threads/${encodeURIComponent(threadId)}`).pipe(
+			HttpClientRequest.setUrlParams({ format: "metadata", fields: "messages(id,labelIds,internalDate)" }),
+		), Metadata).pipe(Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.fail(new Failed({ reason: "O Gmail demorou demais para responder." })) }));
+		return found.messages.filter((item) => item.internalDate >= since && !item.labelIds.includes("SENT") && !item.labelIds.includes("DRAFT")).map((item) => item.id);
+	});
+
 	const thread = Effect.fn("Gmail.thread")(function* (account: string, threadId: string) {
 		const found = yield* gmail(account, HttpClientRequest.get(`/threads/${encodeURIComponent(threadId)}`).pipe(HttpClientRequest.setUrlParams({ format: "full" })), Thread);
 		const messages = found.messages ?? [];
@@ -465,7 +481,7 @@ const make = Effect.gen(function* () {
 		return profile.emailAddress;
 	}, Effect.scoped);
 
-	return Service.of({ accounts, resolve, disconnect, unread, thread, draft, send, connect });
+	return Service.of({ accounts, resolve, disconnect, unread, incoming, thread, draft, send, connect });
 });
 
 export const layer = Layer.effect(Service, make);

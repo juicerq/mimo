@@ -12,6 +12,25 @@ export const Name = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(
 export const Prompt = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8_000));
 export const Minutes = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_080 }));
 
+export const Mail = Schema.Struct({
+	account: Schema.NonEmptyString,
+	threads: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{8,32}$/iu))).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+	notifyOnly: Schema.Boolean,
+});
+type Mail = typeof Mail.Type;
+const Watch = Schema.fromJsonString(Schema.Struct({ ...Mail.fields, seen: Schema.Array(Schema.String) }));
+const encodeWatch = Schema.encodeEffect(Watch);
+const asMail = Schema.decodeUnknownOption(Mail);
+
+const legacy = (prompt: string) => {
+	const first = /^No Gmail (\S+@\S+) confira com read_thread as conversas ([^.]+)\./iu.exec(prompt);
+	if (!first?.[2] || !prompt.includes("só se houver resposta nova") || !prompt.includes("Sem novidade fique em silêncio.") || !prompt.includes("Não responda,")) {
+		return null;
+	}
+	const threads = first[2].match(/\b[a-f0-9]{16}\b/giu);
+	return Option.getOrNull(asMail({ account: first[1], threads, notifyOnly: true }));
+};
+
 const RoutineRow = Schema.Struct({
 	id: Schema.String,
 	botId: Bot.Id,
@@ -23,6 +42,7 @@ const RoutineRow = Schema.Struct({
 	lastRunAt: Schema.NullOr(Schema.String),
 	lastError: Schema.NullOr(Schema.String),
 	enabled: Schema.BooleanFromBit,
+	watch: Schema.NullOr(Watch),
 });
 export type Routine = typeof RoutineRow.Type;
 
@@ -32,6 +52,7 @@ interface Draft {
 	readonly name: string;
 	readonly prompt: string;
 	readonly everyMinutes: number;
+	readonly gmail?: Mail;
 	readonly startInMinutes: number;
 }
 
@@ -40,6 +61,7 @@ interface Patch {
 	readonly prompt?: string;
 	readonly everyMinutes?: number;
 	readonly enabled?: boolean;
+	readonly gmail?: Mail | null;
 }
 
 class Missing extends Schema.TaggedError<Missing>()("Routines.Missing", {
@@ -60,8 +82,26 @@ class Taken extends Schema.TaggedError<Taken>()("Routines.Taken", {
 
 export function view(routine: Routine) {
 	const { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled } = routine;
-	return { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled };
+	return { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled, gmail: routine.watch };
 }
+
+export function watching(routine: Routine) {
+	if (routine.watch) {
+		return routine.watch;
+	}
+	const inferred = legacy(routine.prompt);
+	if (!inferred) {
+		return null;
+	}
+	return { ...inferred, seen: [] };
+}
+
+const stored = (routine: Routine) => {
+	if (!routine.watch) {
+		return Effect.succeed(null);
+	}
+	return encodeWatch(routine.watch).pipe(Effect.orDie);
+};
 
 function later(now: DateTime.Utc, minutes: number): string {
 	return DateTime.formatIso(DateTime.add(now, { minutes }));
@@ -78,8 +118,9 @@ export interface Interface {
 	readonly update: (botId: Bot.Id, name: string, patch: Patch) => Effect.Effect<Routine, Missing | Taken>;
 	readonly remove: (botId: Bot.Id, name: string) => Effect.Effect<void, Missing>;
 	readonly due: Effect.Effect<readonly Routine[]>;
-	readonly complete: (id: string) => Effect.Effect<void>;
-	readonly fail: (id: string, error: string) => Effect.Effect<void>;
+	readonly current: (routine: Routine) => Effect.Effect<boolean>;
+	readonly complete: (routine: Routine, checked?: NonNullable<Routine["watch"]>) => Effect.Effect<void>;
+	readonly fail: (routine: Routine, error: string) => Effect.Effect<void>;
 }
 
 export class Service extends Context.Service<Service, Interface>()("Routines.Service") {}
@@ -118,8 +159,9 @@ const make = Effect.gen(function* () {
 			lastRunAt: null,
 			lastError: null,
 			enabled: true,
+			watch: draft.gmail ? { ...draft.gmail, seen: [] } : null,
 		};
-		yield* sql`INSERT INTO routines ${sql.insert({ ...routine, enabled: 1 })}`.pipe(Effect.orDie);
+		yield* sql`INSERT INTO routines ${sql.insert({ ...routine, watch: yield* stored(routine), enabled: 1 })}`.pipe(Effect.orDie);
 		return routine;
 	});
 
@@ -134,6 +176,8 @@ const make = Effect.gen(function* () {
 		const now = yield* DateTime.now;
 		const routine: Routine = {
 			...existing.value,
+			...patch.prompt !== undefined && { watch: null },
+			...patch.gmail !== undefined && { watch: patch.gmail ? { ...patch.gmail, seen: [] } : null },
 			...patch.name !== undefined && { name: patch.name },
 			...patch.prompt !== undefined && { prompt: patch.prompt },
 			...patch.enabled !== undefined && { enabled: patch.enabled },
@@ -141,6 +185,7 @@ const make = Effect.gen(function* () {
 		};
 		yield* sql`UPDATE routines SET ${sql.update({
 			name: routine.name,
+			watch: yield* stored(routine),
 			prompt: routine.prompt,
 			everyMinutes: routine.everyMinutes,
 			nextRunAt: routine.nextRunAt,
@@ -162,24 +207,35 @@ const make = Effect.gen(function* () {
 		return rows.filter((routine) => isDue(routine, now));
 	}).pipe(Effect.withSpan("Routines.due"));
 
-	const reschedule = (id: string, fields: (routine: Routine, now: DateTime.Utc) => Readonly<Record<string, string | null>>) => Effect.gen(function* () {
-		const routine = yield* byId(id);
-		if (Option.isNone(routine)) {
-			return;
+	const current = Effect.fn("Routines.current")(function* (routine: Routine) {
+		const row = yield* byId(routine.id);
+		if (Option.isNone(row)) {
+			return false;
 		}
+		const other = row.value;
+		return other.enabled && other.nextRunAt === routine.nextRunAt && other.prompt === routine.prompt && other.name === routine.name && (yield* stored(other)) === (yield* stored(routine));
+	}, Effect.orDie);
+
+	const reschedule = (routine: Routine, error: string | null, checked?: NonNullable<Routine["watch"]>) => Effect.gen(function* () {
 		const now = yield* DateTime.now;
-		yield* sql`UPDATE routines SET ${sql.update({ ...fields(routine.value, now), nextRunAt: later(now, routine.value.everyMinutes) })} WHERE id = ${id}`;
+		const changes = {
+			nextRunAt: later(now, routine.everyMinutes),
+			lastError: error,
+			...error === null && { lastRunAt: DateTime.formatIso(now), watch: yield* stored({ ...routine, watch: checked ?? routine.watch }) },
+		};
+		yield* sql`UPDATE routines SET ${sql.update(changes)} WHERE id = ${routine.id} AND nextRunAt = ${routine.nextRunAt}
+			AND watch IS ${yield* stored(routine)} AND enabled = 1 AND name = ${routine.name} AND prompt = ${routine.prompt}`;
 	}).pipe(Effect.orDie);
 
-	const complete = Effect.fn("Routines.complete")(function* (id: string) {
-		yield* reschedule(id, (_, now) => ({ lastRunAt: DateTime.formatIso(now), lastError: null }));
+	const complete = Effect.fn("Routines.complete")(function* (routine: Routine, checked?: NonNullable<Routine["watch"]>) {
+		yield* reschedule(routine, null, checked);
 	});
 
-	const fail = Effect.fn("Routines.fail")(function* (id: string, error: string) {
-		yield* reschedule(id, () => ({ lastError: error }));
+	const fail = Effect.fn("Routines.fail")(function* (routine: Routine, error: string) {
+		yield* reschedule(routine, error);
 	});
 
-	return Service.of({ list, create, update, remove, due, complete, fail });
+	return Service.of({ list, create, update, remove, due, current, complete, fail });
 });
 
 export const layer = Layer.effect(Service, make);

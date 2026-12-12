@@ -449,6 +449,11 @@ const notebook = Effect.gen(function* () {
 	)`;
 });
 
+const mailWatch = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE routines ADD watch text`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -466,4 +471,5 @@ export const all = {
 	"14_browser_sites": browserSites,
 	"15_shared_profiles": sharedProfiles,
 	"19_notebook": notebook,
+	"20_mail_watch": mailWatch,
 };

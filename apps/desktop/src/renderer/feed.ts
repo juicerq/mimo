@@ -183,7 +183,7 @@ const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed
 		if (event.type === "reply" && turnId === awaiting) {
 			awaiting = null;
 		}
-		routine = routine || event.type === "routine";
+		routine = routine || (event.type === "routine" && !event.checked);
 		changed = edit(rows, event.type, event, { seq, at, routine }) || changed;
 		turn = turnAfter(turn, event);
 		if (event.type === "turn-started" || event.type === "approval-resolved") {

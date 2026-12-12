@@ -49,6 +49,7 @@ export interface Interface {
 	readonly place: (account: Model.AccountId) => Effect.Effect<Provider.Place, Unavailable>;
 	readonly catalog: Effect.Effect<Model.Catalog>;
 	readonly refresh: (account: Model.AccountId) => Effect.Effect<void>;
+	readonly economical: (selection: Model.Selection) => Effect.Effect<Model.Selection>;
 	readonly describe: (selection: Model.Selection) => Effect.Effect<Model.Model, Unavailable>;
 	readonly initial: Effect.Effect<Model.Selection, Unavailable>;
 	readonly accounts: Effect.Effect<readonly Model.Account[]>;
@@ -252,6 +253,17 @@ const make = Effect.gen(function* () {
 		return found;
 	});
 
+	const economical = Effect.fn("Providers.economical")(function* (selection: Model.Selection) {
+		const listing = yield* Cache.get(listings, selection.account);
+		const small = listing.models.find((model) => model.provider === selection.provider && model.account === selection.account &&
+			(model.id === "haiku" || /^gpt-[0-9.]+-(luna|mini)$/u.test(model.id)));
+		if (!small) {
+			return selection;
+		}
+		const effort = small.efforts.includes("low") ? "low" : small.defaultEffort;
+		return { ...selection, id: small.id, effort };
+	});
+
 	const describe = Effect.fn("Providers.describe")(function* (selection: Model.Selection) {
 		const found = yield* option(selection);
 		if (!found.efforts.includes(selection.effort)) {
@@ -318,7 +330,7 @@ const make = Effect.gen(function* () {
 
 	yield* startup.after(initial.pipe(Effect.ignore, Effect.andThen(catalog))).pipe(Effect.forkScoped);
 
-	return Service.of({ get, place, catalog, refresh, describe, initial, accounts, limits, add, disconnect, rename });
+	return Service.of({ get, place, catalog, refresh, economical, describe, initial, accounts, limits, add, disconnect, rename });
 });
 
 export const layer = Layer.effect(Service, make);

@@ -86,6 +86,7 @@ interface Chat {
 }
 
 interface Routine {
+	readonly simple?: boolean;
 	readonly id: string;
 	readonly name: string;
 	readonly prompt: string;
@@ -428,12 +429,19 @@ const make = Effect.gen(function* () {
 		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 	});
 
+	const forEntry = Effect.fnUntraced(function* (bot: Bot.Bot, entry: Transcript.Entry) {
+		if (entry.kind !== "routine" || !entry.simple) {
+			return bot;
+		}
+		return { ...bot, model: yield* providers.economical(bot.model) };
+	});
+
 	const runModel = Effect.fn("Conversations.runModel")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
 		const found = yield* bots.read(chat.chat.botId);
 		if (Option.isNone(found)) {
 			return Option.some("Este bot não existe mais.");
 		}
-		const bot = found.value;
+		const bot = yield* forEntry(found.value, entry);
 		const model = yield* providers.describe(bot.model).pipe(Effect.result);
 		if (model._tag === "Failure") {
 			return Option.some(model.failure.reason);
@@ -733,7 +741,7 @@ const make = Effect.gen(function* () {
 
 	const routine = Effect.fn("Conversations.routine")(function* (botId: Bot.Id, input: Routine) {
 		const chat = yield* main(botId);
-		const turnId = yield* submit(chat, { id: input.id, entry: { kind: "routine", name: input.name, text: input.prompt } });
+		const turnId = yield* submit(chat, { id: input.id, entry: { kind: "routine", name: input.name, text: input.prompt, ...input.simple && { simple: true } } });
 		if (Option.isNone(turnId)) {
 			return false;
 		}

@@ -182,8 +182,10 @@ const CancelReminder = make("cancel_reminder", "Cancela um lembrete pendente des
 	id: described(Schema.NonEmptyString, "O id devolvido por list_reminders ou set_reminder."),
 });
 
+const MailWatch = described(Routines.Mail, "Só para acompanhar respostas: account é o e-mail conectado, threads são os threadIds. notifyOnly=true para classificar, resumir e avisar sem tomar decisões.");
 const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot de tempos em tempos; o resultado chega nesta conversa.", {
 	name: RoutineName,
+	gmail: Schema.optionalKey(MailWatch),
 	prompt: described(Routines.Prompt, "O que o bot deve fazer em cada disparo."),
 	everyMinutes: described(Routines.Minutes, "Intervalo entre disparos, em minutos."),
 	startInMinutes: Schema.optionalKey(described(Limited(0, 10_080), "Minutos até o primeiro disparo. Sem isso, usa o intervalo.")),
@@ -192,6 +194,7 @@ const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot 
 const ListRoutines = makeEmpty("list_routines", "Lista as rotinas, com nome, intervalo, próximo disparo, último disparo e último erro.");
 
 const UpdateRoutine = make("update_routine", "Edita o nome, o prompt, o intervalo ou o estado de uma rotina existente.", {
+	gmail: Schema.optionalKey(MailWatch),
 	routine: described(Routines.Name, "O nome da rotina."),
 	name: Schema.optionalKey(described(Routines.Name, "Novo nome da rotina.")),
 	prompt: Schema.optionalKey(described(Routines.Prompt, "Novo texto do que o bot deve fazer.")),
@@ -428,6 +431,9 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		create_routine: Effect.fn("Toolkit.create_routine")(function* (input) {
 			const turn = yield* Turn;
+			if (input.gmail) {
+				yield* account(input.gmail.account);
+			}
 			const created = yield* routines.create(turn.chat.botId, { ...input, startInMinutes: input.startInMinutes ?? input.everyMinutes }).pipe(Effect.mapError(reason));
 			return yield* json(Routines.view(created));
 		}),
@@ -438,6 +444,9 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		update_routine: Effect.fn("Toolkit.update_routine")(function* ({ routine, ...patch }) {
 			const turn = yield* Turn;
+			if (patch.gmail) {
+				yield* account(patch.gmail.account);
+			}
 			const updated = yield* routines.update(turn.chat.botId, routine, patch).pipe(Effect.mapError(reason));
 			return yield* json(Routines.view(updated));
 		}),

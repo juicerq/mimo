@@ -99,7 +99,7 @@ Uma mensagem que o Bot prepara para aparecer uma vez na conversa com a pessoa. U
 _Dono_: `apps/agent/src/reminders.ts` (`Reminders.Service`, tabela `reminders`), `apps/agent/src/toolkit.ts` (`SetReminder`, `ListReminders`, `CancelReminder`), `packages/contracts/src/conversation.ts` (`reminderAt`) e `apps/desktop/src/renderer/transcript.ts` (`replyView`)
 
 **Rotina**:
-Um trabalho de um Bot, executado numa frequência escolhida enquanto o app está aberto e entregue em seu Registro. Tem um nome curto e único dentro do Bot, que as tools usam para tratá-la. O disparo só aparece na conversa com “Mostrar detalhes” ligado, nunca como entrega da pessoa. Uma verificação sem novidades pode terminar sem Fala. Continua pertencendo ao mesmo Bot depois de uma Compactação.
+Um trabalho de um Bot, executado numa frequência escolhida enquanto o app está aberto e entregue em seu Registro. Tem um nome curto e único dentro do Bot, que as tools usam para tratá-la. O disparo só aparece na conversa com “Mostrar detalhes” ligado, nunca como entrega da pessoa. Uma verificação sem novidades pode terminar sem Fala. Para acompanhar respostas do Gmail, o disparo compara IDs recebidos com os já processados, sem Turno na ausência de novidades. Para avisos simples usa um modelo leve disponível na mesma Conta, sem mudar a escolha do Bot. Continua pertencendo ao mesmo Bot depois de uma Compactação.
 _Evitar_: Agendamento, cron job, automação
 _Dono_: `apps/agent/src/routines.ts` (`Routines.Service`, `isDue`, `later`); o disparo, `apps/agent/src/dispatcher.ts`; a entrega no Registro, `apps/agent/src/conversations.ts` (`routine`); a marca `[rotina: <nome>]`, `apps/agent/src/transcript.ts`
 

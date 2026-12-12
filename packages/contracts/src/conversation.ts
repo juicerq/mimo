@@ -55,7 +55,7 @@ export const Event = Schema.Union([
 	Schema.Struct({ type: Schema.Literal("external"), from: Schema.String, text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal("summary"), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("warning"), text: Schema.String }),
-	Schema.Struct({ type: Schema.Literal("routine"), name: Schema.String, prompt: Schema.String }),
+	Schema.Struct({ type: Schema.Literal("routine"), checked: Schema.optionalKey(Schema.Boolean), name: Schema.String, prompt: Schema.String }),
 	Schema.Struct({ type: Schema.Literal("resumed") }),
 	Schema.Struct({ type: Schema.Literal("reply"), text: Schema.String, media: Names, files: Names, reminderAt: Schema.optionalKey(Schema.Int), alert: Schema.optionalKey(Alert) }),
 	Schema.Struct({ type: Schema.Literal("tool"), id: Schema.String, toolName: Schema.String, input: Schema.Unknown }),
