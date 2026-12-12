@@ -37,7 +37,6 @@ import type * as Toolkit from "./toolkit.ts";
 import * as Transcript from "./transcript.ts";
 
 const CHAIN_LIMIT = 3;
-const NO_FINAL = "O bot terminou sem enviar uma resposta final.";
 const CANCELLED = "O envio foi cancelado antes de começar.";
 const STOPPED = "O trabalho foi parado.";
 
@@ -54,6 +53,7 @@ interface Outcome {
 	readonly session: Option.Option<string>;
 	readonly seen: boolean;
 	readonly acted: boolean;
+	readonly checked: boolean;
 }
 
 interface Preparing {
@@ -210,6 +210,7 @@ const make = Effect.gen(function* () {
 		const seen = yield* Ref.make(false);
 		const acted = yield* Ref.make(false);
 		let preview: boolean | undefined;
+		const completed = new Set<string>();
 
 		const handle = Effect.fnUntraced(function* (event: Provider.Event) {
 			yield* Ref.set(seen, true);
@@ -264,7 +265,11 @@ const make = Effect.gen(function* () {
 					if (rowId === undefined) {
 						return;
 					}
-					yield* records.result(chat.key, Transcript.resultId(rowId, 0), { kind: "result", callId: event.id, name: Provider.toolName(event.name), output: event.output, failed: event.failed, at });
+					const name = Provider.toolName(event.name);
+					yield* records.result(chat.key, Transcript.resultId(rowId, 0), { kind: "result", callId: event.id, name, output: event.output, failed: event.failed, at });
+					if (!event.failed && name !== Facts.SPEAK) {
+						completed.add(event.id);
+					}
 					return;
 				}
 			}
@@ -274,7 +279,8 @@ const make = Effect.gen(function* () {
 			Effect.scoped,
 			Effect.exit,
 		);
-		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted) };
+		const checked = completed.size > 0 && completed.size === (yield* Ref.get(calls)).size;
+		return { exit, draft: yield* Ref.get(draft), session: yield* Ref.get(session), seen: yield* Ref.get(seen), acted: yield* Ref.get(acted), checked };
 	});
 
 	const ask = Effect.fn("Conversations.ask")(function* (chat: Chat, input: Toolkit.AskInput) {
@@ -373,7 +379,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (running) => Fiber.await(running.fiber).pipe(Effect.asVoid) })),
 	);
 
-	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, hashes: Pick<Records.Session, "instructionsHash" | "memoryHash">, outcome: Outcome) {
+	const settle = Effect.fn("Conversations.settle")(function* (chat: Chat, turnId: string, model: Model.Selection, hashes: Pick<Records.Session, "instructionsHash" | "memoryHash">, entry: Transcript.Entry, outcome: Outcome) {
 		if (Exit.isFailure(outcome.exit)) {
 			const failure = Exit.findErrorOption(outcome.exit);
 			if (Option.isNone(failure)) {
@@ -383,12 +389,15 @@ const make = Effect.gen(function* () {
 			return Option.some(failure.value.message);
 		}
 		const spoke = Option.exists(yield* records.active(chat.key), (turn) => turn.id === turnId && turn.finalSpeech !== null);
-		if (!spoke) {
-			const trailing = outcome.draft.trim();
-			if (!trailing) {
-				yield* records.dropSession(chat.key);
-				return Option.some(NO_FINAL);
+		const trailing = outcome.draft.trim();
+		if (!spoke && !trailing && !(entry.kind === "routine" && outcome.checked)) {
+			yield* records.dropSession(chat.key);
+			if (entry.kind === "routine") {
+				return Option.some(`Não consegui confirmar se a rotina “${entry.name}” terminou.`);
 			}
+			return Option.some(Conversation.NO_FINAL);
+		}
+		if (!spoke && trailing) {
 			yield* records.speak(chat.key, turnId, { id: `final:${turnId}`, text: trailing, done: true, media: [], files: [] }).pipe(
 				Effect.catchTag("Records.Refused", () => Effect.void),
 			);
@@ -504,7 +513,7 @@ const make = Effect.gen(function* () {
 			yield* records.dropSession(chat.key);
 			outcome = yield* conversation(start(Option.none()), chat, turnId, bot.model, turn.original);
 		}
-		return yield* settle(chat, turnId, bot.model, { instructionsHash, memoryHash }, outcome);
+		return yield* settle(chat, turnId, bot.model, { instructionsHash, memoryHash }, entry, outcome);
 	}, Effect.scoped);
 
 	const run = Effect.fn("Conversations.run")(function* (chat: Chat, turnId: string, entry: Transcript.Entry, stopped: Deferred.Deferred<void>) {
@@ -519,7 +528,7 @@ const make = Effect.gen(function* () {
 				if ("sent" in answer.success) {
 					return Option.none<string>();
 				}
-				return Option.some(NO_FINAL);
+				return Option.some(Conversation.NO_FINAL);
 			}
 		}
 		return yield* runModel(chat, turnId, entry, stopped);

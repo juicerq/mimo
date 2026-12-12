@@ -159,7 +159,27 @@ const handoffReason = (row: Feed.Row): string | null => {
 	return Option.match(decodeHandoff(row.input), { onNone: () => null, onSome: ({ reason }) => reason });
 };
 
-const verbose = (row: Feed.Row): boolean => row.kind === "tool" && row.name !== CONNECT_GMAIL && handoffReason(row) === null;
+const verbose = (row: Feed.Row): boolean => {
+	switch (row.kind) {
+		case "tool":
+			return row.name !== CONNECT_GMAIL && handoffReason(row) === null;
+		case "summary":
+		case "resumed":
+		case "routine":
+		case "asked":
+			return true;
+		case "answered":
+			return !row.failed;
+		case "error":
+			return row.detail === true;
+		case "you":
+		case "reply":
+		case "approval":
+		case "warning":
+		case "stopped":
+			return false;
+	}
+};
 
 interface LineOptions<R> {
 	readonly tone: Tone | null;
@@ -329,11 +349,8 @@ const summaryView = (h: Tags, row: Kind<"summary">) =>
 		h.p.class("mt-2 whitespace-pre-wrap text-muted-foreground").children(row.text),
 	);
 
-const routineView = (h: Tags, row: Kind<"routine">, level: Detail) => {
+const routineView = (h: Tags, row: Kind<"routine">) => {
 	const head = h.span.children("Rotina ", h.strong.children(row.name), ` · ${HOURS.format(row.at)}`);
-	if (level !== "full") {
-		return eventLine(h, { tone: null, icon: "recent", head: [head], peer: null, body: null });
-	}
 	return h.details
 		.attr("data-event", "")
 		.class("group/routine mx-auto mt-4 max-w-4/5 text-center text-xs text-muted-foreground [[data-event]+&]:mt-1 [&_strong]:font-medium [&_strong]:text-foreground")
@@ -345,11 +362,11 @@ const routineView = (h: Tags, row: Kind<"routine">, level: Detail) => {
 		);
 };
 
-const askedView = (h: Tags, row: Kind<"asked">, level: Detail) =>
+const askedView = (h: Tags, row: Kind<"asked">) =>
 	eventLine(h, {
 		tone: null,
 		icon: "send",
-		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), level === "full" && h.span.class(GIST).children(Tools.oneLine(row.prompt))],
+		head: [h.span.class(LABEL).children("Perguntou para ", h.strong.children(row.peer)), h.span.class(GIST).children(Tools.oneLine(row.prompt))],
 		peer: row.peer,
 		body: null,
 	});
@@ -369,11 +386,11 @@ const answeredView = (h: Tags, row: Kind<"answered">, level: Detail) =>
 const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "answered" | "warning" | "error" | "stopped">, level: Detail) => {
 	switch (row.kind) {
 		case "routine":
-			return routineView(h, row, level);
+			return routineView(h, row);
 		case "resumed":
 			return eventLine(h, { tone: null, icon: "reset", head: [h.span.children("Retomou o trabalho depois que o mimo abriu de novo")], peer: null, body: null });
 		case "asked":
-			return askedView(h, row, level);
+			return askedView(h, row);
 		case "answered":
 			return answeredView(h, row, level);
 		case "warning":
@@ -731,7 +748,7 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, shif
 		entries,
 		cut: fresh === -1 ? entries.length : fresh,
 		entryView,
-		activity: viewing.level === "brief" && working ? briefActivity(rows, preparing) : null,
+		activity: viewing.level === "brief" && working && !feed.routine ? briefActivity(rows, preparing) : null,
 		thinking: viewing.level === "full" && working && entries.at(-1)?.kind !== "work" && (preparing !== null || !quiet(lastRowOf(entries.at(-1)))),
 	};
 };

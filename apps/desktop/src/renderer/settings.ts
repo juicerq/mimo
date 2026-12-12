@@ -85,8 +85,8 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 					}),
 					Setting(h, {
 						key: "level",
-						label: "Detalhe",
-						hint: "Completo mostra o que o bot está fazendo e cada passo do trabalho.",
+						label: "Mostrar detalhes",
+						hint: "Mostra as etapas do trabalho, as rotinas e as conversas entre bots.",
 						group: LevelGroup,
 						value: preferences.level,
 						items: Detail.literals,

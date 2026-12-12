@@ -35,7 +35,7 @@ export const Row = Schema.Union([
 	}),
 	Schema.Struct({ kind: Schema.Literal("approval"), seq: Schema.Number, approval: Conversation.Approval, outcome: Schema.NullOr(Outcome) }),
 	Schema.Struct({ kind: Schema.Literal("warning"), text: Schema.String }),
-	Schema.Struct({ kind: Schema.Literal("error"), text: Schema.String }),
+	Schema.Struct({ kind: Schema.Literal("error"), text: Schema.String, detail: Schema.optionalKey(Schema.Boolean) }),
 	Schema.Struct({ kind: Schema.Literal("stopped") }),
 ]);
 export type Row = typeof Row.Type;
@@ -51,6 +51,7 @@ export const schema = Schema.Struct({
 	earlier: Schema.Boolean,
 	rows: Schema.Array(Row),
 	turn: Turn,
+	routine: Schema.Boolean,
 	awaiting: Schema.NullOr(Schema.String),
 	startedAt: Schema.NullOr(Schema.Number),
 });
@@ -67,11 +68,12 @@ export type Earlier = typeof Earlier.Type;
 export const Failure = Schema.Struct({ at: Schema.Int, text: Schema.String });
 export type Failure = typeof Failure.Type;
 
-export const empty: Feed = { ready: false, priorAlert: null, cursor: 0, oldest: 0, earlier: false, rows: [], turn: "idle", awaiting: null, startedAt: null };
+export const empty: Feed = { ready: false, priorAlert: null, cursor: 0, oldest: 0, earlier: false, rows: [], turn: "idle", routine: false, awaiting: null, startedAt: null };
 
 type Type = Conversation.Event["type"];
 type Of<T extends Type> = Extract<Conversation.Event, { type: T }>;
 interface Stamp {
+	readonly routine: boolean;
 	readonly seq: number;
 	readonly at: number;
 }
@@ -137,7 +139,12 @@ const EDITS: Edits = {
 	usage: unchanged,
 	"turn-started": unchanged,
 	"turn-finished": unchanged,
-	"turn-failed": adds((event) => ({ kind: "error", text: event.message })),
+	"turn-failed": (rows, event, { routine }) => {
+		const legacy = routine && event.message === Conversation.NO_FINAL;
+		const calls = legacy ? rows.slice(rows.findLastIndex((row) => row.kind === "routine") + 1).filter((row) => row.kind === "tool") : [];
+		rows.push({ kind: "error", text: event.message, detail: calls.length > 0 && calls.every((call) => call.result?.failed === false) });
+		return true;
+	},
 	"turn-cancelled": adds((event) => (event.reason === "user" ? { kind: "stopped" } : null)),
 };
 
@@ -166,6 +173,7 @@ const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed
 	const rows = [...feed.rows];
 	let changed = false;
 	let turn = feed.turn;
+	let routine = feed.routine;
 	let startedAt = feed.startedAt;
 	let awaiting = feed.awaiting;
 	for (const { seq, at, event, turnId } of events) {
@@ -175,20 +183,22 @@ const applyEvents = (feed: Feed, events: readonly Conversation.Recorded[]): Feed
 		if (event.type === "reply" && turnId === awaiting) {
 			awaiting = null;
 		}
-		changed = edit(rows, event.type, event, { seq, at }) || changed;
+		routine = routine || event.type === "routine";
+		changed = edit(rows, event.type, event, { seq, at, routine }) || changed;
 		turn = turnAfter(turn, event);
 		if (event.type === "turn-started" || event.type === "approval-resolved") {
 			startedAt = at;
 		}
 		if (turn === "idle") {
+			routine = false;
 			awaiting = null;
 			startedAt = null;
 		}
 	}
 	if (changed) {
-		return { ...feed, ready: true, rows, turn, startedAt, awaiting };
+		return { ...feed, ready: true, rows, turn, routine, startedAt, awaiting };
 	}
-	return { ...feed, ready: true, turn, startedAt, awaiting };
+	return { ...feed, ready: true, turn, routine, startedAt, awaiting };
 };
 
 export const apply = (feed: Feed, batch: Conversation.Batch): Feed => {

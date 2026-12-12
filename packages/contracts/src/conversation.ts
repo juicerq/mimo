@@ -8,6 +8,8 @@ export const Chat = Schema.Struct({
 });
 export type Chat = typeof Chat.Type;
 
+export const NO_FINAL = "O bot terminou sem enviar uma resposta final.";
+
 export const Interruption = Schema.Literals(["user", "message", "closed", "shutdown"]);
 export type Interruption = typeof Interruption.Type;
 
