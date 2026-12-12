@@ -417,7 +417,6 @@ export const Bar = Html
 						.class("min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3")
 						.children(
 							pinnedBots.length > 0 && pinnedGrid(h, pinnedBots, selected, model.menu, rail),
-							pinnedBots.length > 0 && bots.length > 0 && h.div.class("mx-1 border-t").attr("aria-hidden", "true"),
 							model.adding && draftRow(h, draft, model.name, model.failure, model.creating),
 							bots.map((bot) => botRow(h, bot, bot.id === selected, model.menu, rail)),
 							Option.match(loadFailure, {

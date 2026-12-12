@@ -58,6 +58,7 @@ const state: { window: BrowserWindow | undefined; deliver: ((port: MessagePortMa
 
 const open = (): BrowserWindow => {
 	const window = new BrowserWindow({
+		show: false,
 		width: 1100,
 		height: 720,
 		minWidth: 720,
@@ -68,6 +69,8 @@ const open = (): BrowserWindow => {
 		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
 		webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), v8CacheOptions: "bypassHeatCheck" },
 	});
+	window.maximize();
+	window.show();
 	window.webContents.on("will-navigate", (event) => event.preventDefault());
 	window.webContents.setWindowOpenHandler(({ url }) => {
 		if (/^https?:\/\//u.test(url)) {
