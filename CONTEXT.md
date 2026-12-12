@@ -147,8 +147,8 @@ _Evitar_: Contexto, histórico
 _Dono_: `apps/agent/src/memory.ts` (`Memory.Service`, `turn`, `change`), `packages/contracts/src/bot.ts` (`Memory`, `MemoryChange`), `apps/agent/src/toolkit.ts` (`SaveMemory`, `SearchMemory`, `RemoveMemory`) e `apps/desktop/src/renderer/memories.ts` (`Memories`)
 
 **Habilidade**:
-Uma nota com nome que descreve quando usar um método, os passos e como conferir o resultado. O próprio Bot decide quando guardar ou aperfeiçoar o que a pessoa ensinou ou o que deu certo e vale repetir. A Habilidade serve de referência para um pedido ou uma Rotina. Ela nunca inicia trabalho nem dá autorização para agir.
-_Dono_: `apps/agent/src/memory.ts` (`save`), `apps/agent/src/instructions/base.md`, `apps/agent/src/toolkit.ts` (`SaveSkill`) e `apps/desktop/src/renderer/memories.ts` (`Memories`)
+Uma nota com nome que descreve quando usar um método, os passos e como conferir o resultado. O próprio Bot decide quando guardar ou aperfeiçoar o que a pessoa ensinou ou o que deu certo e vale repetir. A Habilidade serve de referência para um pedido ou uma Rotina. Se o texto cita pelo nome uma Habilidade que ficou fora das notas recentes, o mimo prioriza a mais específica dentro do mesmo limite de memória. Ela nunca inicia trabalho nem dá autorização para agir.
+_Dono_: `apps/agent/src/memory.ts` (`save`, `named`), `apps/agent/src/instructions/base.md`, `apps/agent/src/toolkit.ts` (`SaveSkill`) e `apps/desktop/src/renderer/memories.ts` (`Memories`)
 
 **Mapa da Memória**:
 Os títulos que ajudam o Bot a encontrar notas antigas. Cada grupo de oito posições forma uma página. Duas páginas consecutivas formam um par, dois pares formam outro e assim por diante. O Bot escreve os títulos ao guardar notas. Pode abrir cada intervalo em duas metades até ler as notas originais. Corrigir ou remover uma nota invalida os títulos do caminho dela. A busca nas notas funciona mesmo quando faltam títulos.

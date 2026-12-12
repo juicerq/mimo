@@ -467,7 +467,7 @@ const make = Effect.gen(function* () {
 			return Option.some(located.failure.reason);
 		}
 		const place = located.success;
-		const memories = yield* memory.turn(bot.id, { skills: entry.kind === "user" || entry.kind === "routine" });
+		const memories = yield* memory.turn(bot.id, entry.kind === "user" || entry.kind === "routine" ? entry.text : null);
 		const instructions = yield* instructionsFor(bot);
 		const currentWindow = yield* records.window(chat.key);
 		const window = (yield* compact(chat, turnId, described, instructions, currentWindow)) ?? currentWindow;

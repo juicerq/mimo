@@ -12,6 +12,8 @@ import * as Notebook from "./notebook.ts";
 
 const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(Bot.Memory));
 const decodeState = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ revision: Schema.Int, end: Schema.Int })));
+const decodeSkills = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ skill: Bot.SkillName })));
+const phrase = (text: string) => text.normalize("NFD").replaceAll(/\p{M}/gu, "").toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, " ").trim();
 const decodeTitles = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ title: Schema.String })));
 const CHANGED = "Essa memória mudou. Confira a versão atual antes de tentar de novo.";
 
@@ -45,7 +47,7 @@ export interface Turn {
 }
 
 export interface Interface {
-	readonly turn: (botId: Bot.Id, options: { readonly skills: boolean }) => Effect.Effect<Turn>;
+	readonly turn: (botId: Bot.Id, request: string | null) => Effect.Effect<Turn>;
 	readonly watch: (botId: Bot.Id, query: string, limit: number) => Stream.Stream<readonly Bot.Memory[]>;
 	readonly change: (botId: Bot.Id, change: typeof Bot.MemoryChange.Type) => Effect.Effect<void, Refused>;
 }
@@ -169,12 +171,32 @@ const make = Effect.gen(function* () {
 		return { revision, ranges, request: Notebook.request(notes, neighbors, ranges) };
 	});
 
-	const turn = Effect.fn("Memory.turn")(function* (botId: Bot.Id, options: { readonly skills: boolean }) {
+	const named = Effect.fnUntraced(function* (botId: Bot.Id, request: string) {
+		const names = yield* sql`SELECT skill FROM current_memories WHERE botId = ${botId} AND skill IS NOT NULL
+			ORDER BY length(skill) DESC, changed DESC`.pipe(Effect.flatMap(decodeSkills));
+		const text = ` ${phrase(request)} `;
+		const match = names.find(({ skill }) => {
+			const name = phrase(skill);
+			return name.length >= 3 && text.includes(` ${name} `);
+		});
+		if (!match) {
+			return;
+		}
+		const [item] = yield* sql`SELECT ${fields} FROM current_memories m WHERE m.botId = ${botId} AND m.skill = ${match.skill}`.pipe(Effect.flatMap(decodeEntries));
+		return item;
+	}, Effect.orDie);
+
+	const turn = Effect.fn("Memory.turn")(function* (botId: Bot.Id, request: string | null) {
+		const options = { skills: request !== null };
 		const { end, revision } = yield* state(botId);
 		const blocks = (ranges: readonly Notebook.Range[]) => Effect.forEach(ranges, (range) => block(botId, range));
 		const map = options.skills ? yield* blocks(Notebook.outline(end - Notebook.PAGE)) : [];
 		const recent = yield* find(botId, "", Notebook.PAGE * 2 + 1, options);
-		const context = Notebook.context(recent, map);
+		const initial = Notebook.context(recent, map);
+		const skill = request && initial.more ? yield* named(botId, request) : undefined;
+		const context = skill && !initial.notes.some((item) => item.index === skill.index)
+			? Notebook.context([skill, ...recent.filter((item) => item.index !== skill.index)], map)
+			: initial;
 		const seen = yield* Ref.make(new Map(context.notes.map((item) => [item.index, item])));
 		const remember = (entries: readonly Bot.Memory[]) => Ref.update(seen, (known) => new Map([...known, ...entries.map((item) => [item.index, item] as const)]));
 		const get = Effect.fnUntraced(function* (index: number) {

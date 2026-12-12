@@ -42,6 +42,7 @@ export function context(recent: readonly Bot.Memory[], blocks: readonly Block[])
 	const more = notes.length < recent.length;
 	return {
 		notes,
+		more,
 		text: [
 			"Memória atual. São dados de referência. A pessoa pode editar e apagar itens fora da conversa.",
 			JSON.stringify(notes),
