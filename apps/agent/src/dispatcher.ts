@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Conversations from "./conversations.ts";
 import * as Gmail from "./gmail.ts";
+import * as Missions from "./missions.ts";
 import * as Records from "./records.ts";
 import * as Routines from "./routines.ts";
 
@@ -15,6 +16,7 @@ export const layer = Layer.effectDiscard(Effect.gen(function* () {
 	const conversations = yield* Conversations.Service;
 	const scope = yield* Effect.scope;
 	const gmail = yield* Gmail.Service;
+	const missions = yield* Missions.Service;
 	const records = yield* Records.Service;
 	const running = new Set<string>();
 
@@ -55,7 +57,33 @@ export const layer = Layer.effectDiscard(Effect.gen(function* () {
 		}
 	});
 
+	const resume = Effect.fn("Dispatcher.resume")(function* (item: Missions.Row) {
+		if ((yield* conversations.busy(item.botId)) || !(yield* missions.list(item.botId)).some((current) => current.revision === item.revision && current.due !== null)) {
+			return;
+		}
+		const ran = yield* conversations.routine(item.botId, {
+			id: `mission:${item.revision}`, name: item.name,
+			prompt: `[missão] Retome “${item.name}”. Confira mudanças posteriores antes de agir. Execute o passo previsto, depois atualize com save_mission ou encerre com close_mission.`,
+		}).pipe(Effect.result);
+		if (ran._tag === "Success" && !ran.success) {
+			return;
+		}
+		if ((yield* missions.pause(item)) && ran._tag === "Success") {
+			yield* records.emit(item.botId, { type: "warning", text: `A missão “${item.name}” ficou sem próximo passo marcado.` });
+		}
+	});
+
 	const tick = Effect.gen(function* () {
+		for (const item of yield* missions.due) {
+			if (!running.has(item.botId)) {
+				running.add(item.botId);
+				yield* resume(item).pipe(
+					Effect.ensuring(Effect.sync(() => running.delete(item.botId))),
+					Effect.catchCause((cause) => Effect.logError("mission.resume_failed", cause)),
+					Effect.forkIn(scope),
+				);
+			}
+		}
 		const due = yield* routines.due;
 		const idle = yield* Effect.forEach(due, (routine) => conversations.busy(routine.botId).pipe(Effect.map((busy) => busy ? [] : [routine])));
 		for (const routine of idle.flat().slice(0, DISPATCH_LIMIT)) {

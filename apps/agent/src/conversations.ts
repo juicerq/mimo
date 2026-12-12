@@ -32,6 +32,7 @@ import * as Profiles from "./profiles.ts";
 import * as Prompt from "./prompt.ts";
 import * as Provider from "./provider.ts";
 import * as Providers from "./providers.ts";
+import * as Missions from "./missions.ts";
 import * as Records from "./records.ts";
 import * as Rules from "./rules.ts";
 import type * as Toolkit from "./toolkit.ts";
@@ -80,6 +81,7 @@ interface Chat {
 	readonly fault: Ref.Ref<Option.Option<string>>;
 	readonly host: Ref.Ref<Option.Option<Chat>>;
 	readonly chain: Ref.Ref<readonly Bot.Id[]>;
+	readonly relaying: Ref.Ref<number>;
 	readonly peers: Ref.Ref<readonly { readonly peer: Chat; readonly turnId: string }[]>;
 	readonly accepting: Semaphore.Semaphore;
 	readonly usage: Ref.Ref<number>;
@@ -121,6 +123,7 @@ export class Service extends Context.Service<Service, Interface>()("Conversation
 const broken = (error: Records.Failed) => new Conversation.Broken({ reason: error.operation });
 
 const make = Effect.gen(function* () {
+	const missions = yield* Missions.Service;
 	const records = yield* Records.Service;
 	const digest = yield* Digest.Digest;
 	const bots = yield* Bots.Service;
@@ -311,6 +314,7 @@ const make = Effect.gen(function* () {
 			text: input.prompt,
 			...input.recall !== undefined && { recall: input.recall },
 			...input.mode === "direct" && { direct: true },
+			...input.mode === "later" && !chat.chat.askedBy && { source: sourceTurn.value },
 		};
 		const turnId = yield* submit(peer, { id, entry }).pipe(Effect.mapError((error) => error.message));
 		if (Option.isNone(turnId)) {
@@ -342,7 +346,7 @@ const make = Effect.gen(function* () {
 			}
 			return { bot: target.name, reply } satisfies ToolResults.AskReply;
 		}
-		yield* relay(chat, { answer, id, name: target.name, sourceTurn: sourceTurn.value }).pipe(Effect.forkIn(chat.scope));
+		yield* follow(chat, { answer, id, name: target.name, sourceTurn: sourceTurn.value });
 		return { bot: target.name, status: "perguntei" } satisfies ToolResults.AskReply;
 	});
 
@@ -360,6 +364,14 @@ const make = Effect.gen(function* () {
 				return;
 			}
 		}
+	});
+
+	const follow = Effect.fnUntraced(function* (chat: Chat, input: Parameters<typeof relay>[1]) {
+		yield* Ref.update(chat.relaying, (count) => count + 1);
+		yield* relay(chat, input).pipe(
+			Effect.ensuring(Ref.update(chat.relaying, (count) => count - 1)),
+			Effect.forkIn(chat.scope),
+		);
 	});
 
 	const settled = (chat: Chat, id: string) => records.changes(chat.key).pipe(
@@ -427,7 +439,9 @@ const make = Effect.gen(function* () {
 		const direct = entry.kind === "ask" && entry.direct
 			? ["Sua Fala final vai direto para a pessoa. Responda a ela em segunda pessoa, com o resultado pronto e só o necessário. Não mencione o repasse. Se faltar um dado indispensável, pergunte com ask_user."]
 			: [];
-		return [...directory, ...references, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
+		const responsibilities = entry.kind === "ask" ? [] : (yield* missions.list(botId)).map((item) =>
+			`[Missão aberta: ${item.name}] Meta: ${item.goal}. Progresso: ${item.progress}. Próximo passo: ${item.next}. Retomada: ${item.due ?? "sem horário"}.`);
+		return [...directory, ...references, ...responsibilities, Transcript.entryText(entry), ...direct, ...videos.map((path) => `[vídeo anexado: ${path}]`)].join("\n");
 	});
 
 	const forEntry = Effect.fnUntraced(function* (bot: Bot.Bot, entry: Transcript.Entry) {
@@ -678,6 +692,7 @@ const make = Effect.gen(function* () {
 			fault: yield* Ref.make(Option.none<string>()),
 			host: yield* Ref.make(Option.none<Chat>()),
 			chain: yield* Ref.make<readonly Bot.Id[]>([]),
+			relaying: yield* Ref.make(0),
 			peers: yield* Ref.make<readonly { readonly peer: Chat; readonly turnId: string }[]>([]),
 			accepting: yield* Semaphore.make(1),
 			usage: yield* Ref.make(0),
@@ -793,8 +808,12 @@ const make = Effect.gen(function* () {
 	});
 
 	const busy = Effect.fn("Conversations.busy")(function* (botId: Bot.Id) {
-		if (!(yield* Ref.get(chats)).has(botId)) {
+		const chat = (yield* Ref.get(chats)).get(botId);
+		if (!chat) {
 			return false;
+		}
+		if ((yield* Ref.get(chat.relaying)) > 0) {
+			return true;
 		}
 		const active = yield* records.active(botId).pipe(Effect.orDie);
 		return Option.isSome(active);
@@ -867,6 +886,16 @@ const make = Effect.gen(function* () {
 	yield* Effect.addFinalizer(() => Ref.get(chats).pipe(
 		Effect.flatMap((map) => Effect.forEach([...map.values()], (chat) => close(chat, "shutdown"), { concurrency: "unbounded", discard: true })),
 	));
+
+	yield* records.delegations.pipe(
+		Effect.flatMap((pending) => Effect.forEach(pending, (item) => Effect.gen(function* () {
+			const chat = yield* main(item.botId);
+			const peer = yield* open({ botId: item.peer, askedBy: item.botId });
+			yield* Ref.set(chat.request, Option.some(item.source));
+			yield* follow(chat, { answer: waitFor(peer, item.id), id: item.id, name: item.name, sourceTurn: item.source });
+		}), { discard: true })),
+		Effect.catch((error) => Effect.logWarning("conversation.delegation_failed", error)),
+	);
 
 	yield* records.unfinished.pipe(
 		Effect.flatMap((cuts) => Effect.forEach(cuts, resume, { concurrency: "unbounded", discard: true })),

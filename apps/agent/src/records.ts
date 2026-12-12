@@ -113,7 +113,11 @@ export function key(chat: Conversation.Chat): string {
 	return chat.botId;
 }
 
+const Delegation = Schema.Struct({ botId: Bot.Id, peer: Bot.Id, name: Schema.String, id: Schema.String, source: Schema.String });
+const decodeDelegations = Schema.decodeUnknownEffect(Schema.Array(Delegation));
+
 export interface Interface {
+	readonly delegations: Effect.Effect<readonly (typeof Delegation.Type)[], Failed>;
 	readonly open: (chat: Conversation.Chat) => Effect.Effect<void, Failed>;
 	readonly active: (key: string) => Effect.Effect<Option.Option<Turn>, Failed>;
 	readonly lastTurns: Effect.Effect<ReadonlyMap<Bot.Id, Turn>, Failed>;
@@ -665,6 +669,16 @@ const make = Effect.gen(function* () {
 		})));
 	}, failing("recover"));
 
+	const delegations = sql`
+		SELECT c.askedBy AS botId, c.botId AS peer, b.name, d.id, t.id AS source
+		FROM conversations c JOIN bots b ON b.id = c.botId JOIN deliveries d ON d.conversationId = c.id
+		JOIN turns t ON t.id = json_extract(d.entry, '$.source') AND t.conversationId = c.askedBy
+		WHERE c.askedBy IS NOT NULL AND t.status = 'finished'
+			AND NOT EXISTS (SELECT 1 FROM deliveries a WHERE a.conversationId = c.askedBy AND a.id = 'answer:' || d.id)
+			AND NOT EXISTS (SELECT 1 FROM turns n JOIN deliveries x ON x.turnId = n.id
+				WHERE n.conversationId = c.askedBy AND n.seq > t.seq AND json_extract(x.entry, '$.kind') <> 'answer')
+		ORDER BY d.seq`.pipe(Effect.flatMap(decodeDelegations), failing("unfinished"));
+
 	const unfinished = sql`
 			SELECT c.botId AS botId, t.id AS turnId, d.entry AS entry FROM conversations c
 			JOIN turns t ON t.seq = (SELECT max(seq) FROM turns WHERE conversationId = c.id)
@@ -726,7 +740,7 @@ const make = Effect.gen(function* () {
 
 	return Service.of({
 		open, active, latest, lastTurns, window, archive, compact, lastMessage, lastMessages, sources, spoken, watch, earlier, changes, emit, accepted, start,
-		speak, assistant, result, seal, cancel, finish, recover, unfinished, spend, spent, answerFor, session, keepSession, dropSession,
+		speak, assistant, result, seal, cancel, finish, recover, unfinished, delegations, spend, spent, answerFor, session, keepSession, dropSession,
 	});
 });
 

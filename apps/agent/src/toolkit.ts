@@ -18,6 +18,7 @@ import type * as Interactions from "./interactions.ts";
 import * as Logins from "./logins.ts";
 import type * as Memory from "./memory.ts";
 import * as Profiles from "./profiles.ts";
+import * as Missions from "./missions.ts";
 import * as Records from "./records.ts";
 import * as Reminders from "./reminders.ts";
 import * as Routines from "./routines.ts";
@@ -187,6 +188,10 @@ const CancelReminder = make("cancel_reminder", "Cancela um lembrete pendente des
 	id: described(Schema.NonEmptyString, "O id devolvido por list_reminders ou set_reminder."),
 });
 
+const SaveMission = make("save_mission", "Assume ou atualiza uma responsabilidade contínua. Mesmo name substitui tudo. goal inclui condição de conclusão, progress resume o feito, next indica ação ou dependência. at: instante ISO com fuso para trabalhar uma vez; omita ao aguardar um evento. Nunca use como lembrete.", Missions.Draft.fields);
+const CloseMission = make("close_mission", "Encerra a missão concluída ou cancelada e remove seu próximo disparo. Encerre também rotinas que não sejam mais necessárias.", { name: Missions.Name });
+const ListMissions = makeEmpty("list_missions", "Lista responsabilidades abertas, próximos passos e prazos.");
+
 const MailWatch = described(Routines.Mail, "Só para acompanhar respostas: account é o e-mail conectado, threads são os threadIds. notifyOnly=true para classificar, resumir e avisar sem tomar decisões.");
 const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot de tempos em tempos; o resultado chega nesta conversa.", {
 	name: RoutineName,
@@ -263,6 +268,9 @@ export const Tools = Toolkit.make(
 	SetReminder,
 	ListReminders,
 	CancelReminder,
+	SaveMission,
+	CloseMission,
+	ListMissions,
 	CreateRoutine,
 	ListRoutines,
 	UpdateRoutine,
@@ -283,6 +291,7 @@ const reason = (error: { readonly message: string }) => error.message;
 const need = <A>(value: A | undefined, missing: string): Effect.Effect<A, string> => value === undefined ? Effect.fail(`Faltou ${missing} nesta ação.`) : Effect.succeed(value);
 
 export const handlers = Tools.toLayer(Effect.gen(function* () {
+	const missions = yield* Missions.Service;
 	const records = yield* Records.Service;
 	const gmail = yield* Gmail.Service;
 	const logins = yield* Logins.Service;
@@ -467,6 +476,24 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		cancel_reminder: Effect.fn("Toolkit.cancel_reminder")(function* ({ id }) {
 			const turn = yield* Turn;
 			return yield* json({ cancelled: yield* reminders.cancel(turn.chat.botId, id) });
+		}),
+		save_mission: Effect.fn("Toolkit.save_mission")(function* (draft) {
+			const turn = yield* Turn;
+			if (turn.chat.askedBy !== undefined) {
+				return yield* Effect.fail("Quem delegou acompanha a missão.");
+			}
+			return yield* json(yield* missions.save(turn.chat.botId, draft));
+		}),
+		close_mission: Effect.fn("Toolkit.close_mission")(function* ({ name }) {
+			const turn = yield* Turn;
+			if (turn.chat.askedBy !== undefined) {
+				return yield* Effect.fail("Quem delegou encerra a missão.");
+			}
+			return yield* json({ closed: yield* missions.close(turn.chat.botId, name) });
+		}),
+		list_missions: Effect.fn("Toolkit.list_missions")(function* () {
+			const turn = yield* Turn;
+			return yield* json({ missions: yield* missions.list(turn.chat.botId) });
 		}),
 		create_routine: Effect.fn("Toolkit.create_routine")(function* (input) {
 			const turn = yield* Turn;

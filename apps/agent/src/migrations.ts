@@ -465,6 +465,20 @@ const siteAccounts = Effect.gen(function* () {
 		AND EXISTS (SELECT 1 FROM browser_sites WHERE profileId = browser_profiles.id)`;
 });
 
+const missions = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE missions (
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		name text NOT NULL COLLATE NOCASE,
+		goal text NOT NULL,
+		progress text NOT NULL,
+		next text NOT NULL,
+		due text,
+		revision text NOT NULL,
+		PRIMARY KEY (botId, name)
+	)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -484,4 +498,5 @@ export const all = {
 	"19_notebook": notebook,
 	"20_mail_watch": mailWatch,
 	"21_site_accounts": siteAccounts,
+	"22_missions": missions,
 };

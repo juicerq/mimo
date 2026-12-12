@@ -22,6 +22,7 @@ import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
 import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
+import * as Missions from "./missions.ts";
 import * as Records from "./records.ts";
 import * as Reminders from "./reminders.ts";
 import * as Routines from "./routines.ts";
@@ -47,6 +48,7 @@ const data = Layer.mergeAll(
 	Profiles.layer,
 	Records.layer,
 	Memory.layer,
+	Missions.layer,
 	Routines.layer,
 	Images.layer,
 	Rules.layer,
