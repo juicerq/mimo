@@ -38,6 +38,7 @@ const pageOf = (profile: BrowserContract.ProfileId) => ({
 	contextIsolation: true,
 	nodeIntegration: false,
 	backgroundThrottling: false,
+	disableBlinkFeatures: "FedCm",
 }) as const;
 
 const decodeBox = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.Struct({ content: Schema.Array(Schema.Number).check(Schema.isMinLength(8)) }) }));
@@ -156,8 +157,20 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 			resume(Effect.void);
 			return;
 		}
-		current.once("did-stop-loading", () => resume(Effect.void));
+		const done = () => {
+			cleanup();
+			resume(Effect.void);
+		};
+		const cleanup = () => {
+			current.off("did-stop-loading", done);
+			current.off("destroyed", done);
+		};
+		current.once("did-stop-loading", done);
+		current.once("destroyed", done);
+		return Effect.sync(cleanup);
 	}).pipe(Effect.andThen(Effect.sleep(pause)));
+
+	const settleLogin = settle(AFTER_LOAD).pipe(Effect.timeoutOption("8 seconds"));
 
 	const spot = Effect.fn("Page.spot")(function* (ref: string) {
 		const backendNodeId = yield* nodeId(ref);
@@ -178,6 +191,9 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 		current.sendInputEvent({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
 		current.sendInputEvent({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
 		yield* settle(AFTER_ACT);
+		if (contents() !== current) {
+			yield* settleLogin;
+		}
 	});
 
 	const save = () => {
@@ -253,7 +269,7 @@ const make = (window: BrowserWindow, profile: BrowserContract.ProfileId): { read
 			return yield* new Browser.Failed({ reason: "Confira se os dados correspondem ao formulário e às regras de senha do site.", unsent: true });
 		}
 		if (intent !== "fill") {
-			yield* settle(AFTER_LOAD).pipe(Effect.timeoutOption("8 seconds"));
+			yield* settleLogin;
 		}
 	});
 
