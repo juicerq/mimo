@@ -19,7 +19,7 @@ function profilesPart(profiles: readonly string[]): readonly string[] {
 	if (profiles.length < 2) {
 		return [];
 	}
-	return [`Seus perfis do navegador: ${profiles.join(", ")}. Cada um guarda os próprios logins, então dois perfis podem estar em contas diferentes do mesmo site. Passe o nome em profile no open. Use Principal para navegação comum e o perfil específico para cada conta. Só pergunte se houver ambiguidade entre contas.`];
+	return [`Seus perfis do navegador: ${profiles.join(", ")}. Cada um guarda os próprios logins, então dois perfis podem estar em contas diferentes do mesmo site. Use account no open para localizar uma conta já identificada, profile para escolher um perfil conhecido. Sem ambos o mimo tenta o site e depois o Principal. Só pergunte se houver ambiguidade entre contas.`];
 }
 
 const DIRECTORY_SIZE = 8;

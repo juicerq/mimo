@@ -14,8 +14,10 @@ import * as Bots from "./bots.ts";
 import * as Browser from "./browser.ts";
 import * as Gmail from "./gmail.ts";
 import * as History from "./history.ts";
+import type * as Interactions from "./interactions.ts";
 import * as Logins from "./logins.ts";
 import type * as Memory from "./memory.ts";
+import * as Profiles from "./profiles.ts";
 import * as Records from "./records.ts";
 import * as Reminders from "./reminders.ts";
 import * as Routines from "./routines.ts";
@@ -49,8 +51,11 @@ export class Turn extends Context.Service<Turn, {
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
 	readonly approve: (toolName: string, input: unknown, message: string) => Effect.Effect<boolean>;
+	readonly hold: Interactions.Hold;
 	readonly inquire: (form: Conversation.Form) => Effect.Effect<Inquiry>;
 }>()("Toolkit.Turn") {}
+
+const interactive = (name: string) => <R>(effect: Effect.Effect<string, string, R>) => Turn.use((turn) => turn.hold(name, effect));
 
 const described = <S extends Schema.Top>(schema: S, description: string) => schema.annotate({ description });
 
@@ -206,10 +211,16 @@ const DeleteRoutine = make("delete_routine", "Apaga uma rotina.", {
 	routine: described(Routines.Name, "O nome da rotina."),
 });
 
+const target = (input: { readonly profile?: string; readonly account?: string }) => ({
+	...input.profile !== undefined && { profile: input.profile },
+	...input.account !== undefined && { account: input.account },
+});
+
 const Browse = make("browse", "Use list_profiles para consultar seus perfis e create_profile para criar um perfil separado, sem abrir um site. Cada ação de navegação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. No formulário de entrada, use login uma vez. Ele usa o acesso autorizado ou pede ajuda à pessoa. Para criar uma conta a pedido da pessoa, use signup no formulário de cadastro. O mimo pede os dados e a confirmação. Para código ou captcha, use handoff.", {
-	action: described(Schema.Literals(["list_profiles", "create_profile", "open", "look", "click", "fill", "press", "scroll", "login", "signup", "handoff", "close"]), "O que fazer na página."),
+	action: described(Schema.Literals(["list_profiles", "create_profile", "open", "identify", "look", "click", "fill", "press", "scroll", "login", "signup", "handoff", "close"]), "O que fazer na página."),
 	url: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^https?:\/\//u)), "Para open: o endereço completo, com https://.")),
-	profile: Schema.optionalKey(described(BrowserContract.ProfileName, "Para create_profile: nome do novo perfil. Para open: nome do perfil a usar, obrigatório se houver mais de um.")),
+	profile: Schema.optionalKey(described(BrowserContract.ProfileName, "Para create_profile: nome do novo perfil. Para open: perfil explícito, se conhecido.")),
+	account: Schema.optionalKey(described(BrowserContract.ProfileName, "Para identify: nome público da conta confirmada na página HTTPS. Para open: conta a localizar neste site.")),
 	ref: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^e\d+$/u, { message: "Use um ref como e12, copiado do último look." })), "Para click e fill: o ref do elemento, como e12.")),
 	text: Schema.optionalKey(described(Schema.String.check(Schema.isMaxLength(20_000)), "Para fill: o texto que entra no campo, no lugar do que estiver lá.")),
 	key: Schema.optionalKey(described(Browser.Key, "Para press: a tecla.")),
@@ -278,6 +289,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	const routines = yield* Routines.Service;
 	const reminders = yield* Reminders.Service;
 	const browser = yield* Browser.Service;
+	const profiles = yield* Profiles.Service;
 	const bots = yield* Bots.Service;
 	const actions = yield* Actions.Service;
 	const secrets = yield* Secrets.Service;
@@ -320,6 +332,33 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 	});
 
 	const account = (query: string | undefined) => gmail.resolve(Option.fromNullishOr(query)).pipe(Effect.mapError(reason));
+
+	const recover = Effect.fnUntraced(function* (turn: Turn["Service"], reasonText: string) {
+		const id = turn.chat.botId;
+		const page = yield* browser.browse(id, { action: "look" }).pipe(Effect.mapError(reason));
+		if (!("url" in page)) {
+			return null;
+		}
+		const origin = BrowserContract.originOf(page.url);
+		if (!origin?.startsWith("https://")) {
+			return null;
+		}
+		const previous = yield* profiles.previous(id, origin);
+		if (Option.isNone(previous)) {
+			return null;
+		}
+		const profile = previous.value;
+		const reply = yield* turn.inquire({
+			title: reasonText,
+			fields: [{ kind: "confirm", name: "restore", label: `Encontrei ${origin} no perfil “${profile.name}”. Dar a este bot acesso a todos os sites e logins desse perfil?` }],
+		});
+		if (!reply.approved || reply.answers["restore"] !== "yes") {
+			yield* profiles.dismiss(profile.id);
+			return { helped: false };
+		}
+		yield* profiles.access(id, profile.id, true).pipe(Effect.mapError(reason));
+		return { restored: profile.name, instruction: "Abra novamente o endereço original nesse perfil e confira a conta antes de agir." };
+	});
 
 	return Tools.of({
 		send_message: Effect.fn("Toolkit.send_message")(function* ({ text, done, attachments, alert }) {
@@ -383,7 +422,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 				Effect.mapError(reason),
 			);
 			return yield* json(connected);
-		}),
+		}, interactive("connect_gmail")),
 		disconnect_gmail: Effect.fn("Toolkit.disconnect_gmail")(function* (input) {
 			return yield* json(yield* gmail.disconnect(Option.fromNullishOr(input.account)).pipe(Effect.mapError(reason)));
 		}),
@@ -413,7 +452,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			);
 			yield* actions.record({ ...action, detail: { messageId: sent.messageId, ...sent.threadId !== null && { threadId: sent.threadId } } }, { result: "ok" });
 			return yield* json(sent);
-		}),
+		}, interactive("send_email")),
 		set_reminder: Effect.fn("Toolkit.set_reminder")(function* (input) {
 			const turn = yield* Turn;
 			if (turn.chat.askedBy !== undefined) {
@@ -468,8 +507,10 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 						return { action: "list_profiles" };
 					case "create_profile":
 						return { action: "create_profile", profile: yield* need(input.profile, "profile") };
+					case "identify":
+						return { action: "identify", account: yield* need(input.account, "account") };
 					case "open":
-						return { action: "open", url: yield* need(input.url, "url"), ...input.profile !== undefined && { profile: input.profile } };
+						return { action: "open", url: yield* need(input.url, "url"), ...target(input) };
 					case "click":
 						return { action: "click", ref: yield* need(input.ref, "ref") };
 					case "fill":
@@ -488,8 +529,14 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 						return { action: "look" };
 				}
 			});
+			if (action.action === "login") {
+				const restored = yield* recover(turn, action.reason);
+				if (restored) {
+					return yield* json(restored);
+				}
+			}
 			return yield* json(yield* browser.browse(turn.chat.botId, action).pipe(Effect.mapError(reason)));
-		}),
+		}, interactive("browse")),
 		list_bots: Effect.fn("Toolkit.list_bots")(function* () {
 			const turn = yield* Turn;
 			const listed = yield* bots.list;
@@ -514,7 +561,7 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 				return yield* Effect.fail("Envie a pergunta completa em prompt.");
 			}
 			return yield* json(yield* turn.ask({ ...question, mode, prompt }));
-		}),
+		}, interactive("ask_bot")),
 		ask_user: Effect.fn("Toolkit.ask_user")(function* (form) {
 			const turn = yield* Turn;
 			const names = form.fields.map((field) => field.name);
@@ -535,6 +582,6 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			}
 			const answers = yield* Effect.forEach(form.fields, (field) => answered(turn.chat.botId, field, reply.answers[field.name]));
 			return yield* json({ answers: Object.fromEntries(answers) });
-		}),
+		}, interactive("ask_user")),
 	});
 }));

@@ -65,7 +65,8 @@ export class Views extends Context.Service<Views, {
 export type Action =
 	| { readonly action: "list_profiles" }
 	| { readonly action: "create_profile"; readonly profile: string }
-	| { readonly action: "open"; readonly url: string; readonly profile?: string }
+	| { readonly action: "open"; readonly url: string; readonly profile?: string; readonly account?: string }
+	| { readonly action: "identify"; readonly account: string }
 	| { readonly action: "look" }
 	| { readonly action: "login"; readonly reason: string }
 	| { readonly action: "signup"; readonly reason: string }
@@ -141,7 +142,8 @@ const make = Effect.gen(function* () {
 		return current.value;
 	});
 
-	const choose = Effect.fn("Browser.choose")(function* (botId: Bot.Id, name: string | undefined) {
+	const choose = Effect.fn("Browser.choose")(function* (botId: Bot.Id, action: Extract<Action, { action: "open" }>) {
+		const { profile: name, account } = action;
 		const all = yield* profiles.list(botId);
 		const names = all.map((profile) => profile.name).join(", ");
 		if (name !== undefined) {
@@ -151,9 +153,25 @@ const make = Effect.gen(function* () {
 			}
 			return found.value;
 		}
-		const current = yield* session(botId);
-		if (Option.isSome(current)) {
-			return current.value.profile;
+		const origin = BrowserContract.originOf(action.url);
+		const sites = origin ? yield* profiles.sites(botId, origin) : [];
+		if (account) {
+			const known = sites.filter((site) => site.account?.toLowerCase() === account.toLowerCase());
+			if (known.length === 1 && known[0]) {
+				return known[0];
+			}
+			const named = Profiles.find(all, account);
+			if (!known.length && Option.isSome(named)) {
+				return named.value;
+			}
+			return yield* new Failed({ reason: `Conta sem perfil único. Confira a conta antes de agir. Perfis: ${names}.` });
+		}
+		if (sites.length === 1 && sites[0]) {
+			return sites[0];
+		}
+		const main = Profiles.find(all, "Principal");
+		if (!sites.length && Option.isSome(main)) {
+			return main.value;
 		}
 		const [only, ...others] = all;
 		if (only === undefined || others.length > 0) {
@@ -333,6 +351,29 @@ const make = Effect.gen(function* () {
 		return { helped: true as const, ...yield* look(botId) };
 	});
 
+	const identify = Effect.fnUntraced(function* (botId: Bot.Id, action: Extract<Action, { action: "identify" }>) {
+		const current = yield* started(botId);
+		const { page } = yield* current.view.read;
+		const origin = BrowserContract.originOf(page.url);
+		if (!origin?.startsWith("https://")) {
+			return yield* new Failed({ reason: "Confira a conta em uma página HTTPS." });
+		}
+		yield* profiles.identify(current.profile.id, origin, action.account);
+		return page;
+	});
+
+	const signup = Effect.fnUntraced(function* (botId: Bot.Id, action: Extract<Action, { action: "signup" }>) {
+		const current = yield* started(botId);
+		const registration = yield* current.view.registration;
+		if (!registration) {
+			return yield* handoff(botId, action.reason);
+		}
+		if (Option.isSome(yield* profiles.login(current.profile.id, registration.origin))) {
+			return yield* new Failed({ reason: "Já existe um login neste perfil. Use outro perfil para uma nova conta." });
+		}
+		return yield* handoff(botId, action.reason, true);
+	});
+
 	const act = Effect.fnUntraced(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
 			case "list_profiles":
@@ -341,8 +382,10 @@ const make = Effect.gen(function* () {
 				const created = yield* profiles.create(botId, action.profile).pipe(Effect.mapError((error) => new Failed({ reason: error.message })));
 				return { created: created.name };
 			}
+			case "identify":
+				return yield* identify(botId, action);
 			case "open": {
-				const current = yield* opened(botId, yield* choose(botId, action.profile), false);
+				const current = yield* opened(botId, yield* choose(botId, action), false);
 				yield* current.view.open(action.url);
 				return yield* look(botId);
 			}
@@ -364,17 +407,8 @@ const make = Effect.gen(function* () {
 			}
 			case "login":
 				return yield* login(botId, action.reason);
-			case "signup": {
-				const current = yield* started(botId);
-				const registration = yield* current.view.registration;
-				if (!registration) {
-					return yield* handoff(botId, action.reason);
-				}
-				if (Option.isSome(yield* profiles.login(current.profile.id, registration.origin))) {
-					return yield* new Failed({ reason: "Já existe um login neste perfil. Use outro perfil para uma nova conta." });
-				}
-				return yield* handoff(botId, action.reason, true);
-			}
+			case "signup":
+				return yield* signup(botId, action);
 			case "handoff":
 				return yield* handoff(botId, action.reason);
 			case "close": {

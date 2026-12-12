@@ -454,6 +454,17 @@ const mailWatch = Effect.gen(function* () {
 	yield* sql`ALTER TABLE routines ADD watch text`;
 });
 
+const siteAccounts = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`ALTER TABLE browser_sites ADD account text`;
+	yield* sql`ALTER TABLE browser_profiles ADD recoverable integer NOT NULL DEFAULT 0`;
+	yield* sql`UPDATE browser_profiles SET recoverable = 1, name = 'Anterior · ' || substr(source, 1, 18) || ' · ' || substr(id, 1, 6)
+		WHERE name = 'Principal' AND source IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM browser_access WHERE profileId = browser_profiles.id)
+		AND NOT EXISTS (SELECT 1 FROM browser_default WHERE profileId = browser_profiles.id)
+		AND EXISTS (SELECT 1 FROM browser_sites WHERE profileId = browser_profiles.id)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -472,4 +483,5 @@ export const all = {
 	"15_shared_profiles": sharedProfiles,
 	"19_notebook": notebook,
 	"20_mail_watch": mailWatch,
+	"21_site_accounts": siteAccounts,
 };

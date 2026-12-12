@@ -36,6 +36,9 @@ class Missing extends Schema.TaggedError<Missing>()("Profiles.Missing", {
 const readLogin = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ sealed: Schema.String })));
 const Row = Schema.Struct({ id: Browser.ProfileId, name: Schema.String });
 
+const Site = Schema.Struct({ ...Row.fields, account: Schema.NullOr(Schema.String) });
+const decodeSites = Schema.decodeUnknownEffect(Schema.Array(Site));
+
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 
 const decodeCatalog = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
@@ -69,6 +72,10 @@ export interface Interface {
 	readonly initialize: (inspect: Inspect) => Effect.Effect<void>;
 	readonly list: (botId: Bot.Id) => Effect.Effect<readonly Browser.Profile[]>;
 	readonly login: (id: Browser.ProfileId, origin: string) => Effect.Effect<Option.Option<string>>;
+	readonly sites: (botId: Bot.Id, origin: string) => Effect.Effect<readonly (typeof Site.Type)[]>;
+	readonly previous: (botId: Bot.Id, origin: string) => Effect.Effect<Option.Option<Browser.Profile>>;
+	readonly dismiss: (id: Browser.ProfileId) => Effect.Effect<void>;
+	readonly identify: (id: Browser.ProfileId, origin: string, account: string) => Effect.Effect<void>;
 	readonly remember: (id: Browser.ProfileId, origin: string) => Effect.Effect<void>;
 	readonly clear: (id: Browser.ProfileId) => Effect.Effect<void>;
 	readonly allowed: (botId: Bot.Id, id: Browser.ProfileId) => Effect.Effect<boolean>;
@@ -145,6 +152,9 @@ const make = Effect.gen(function* () {
 		}
 		const id = yield* principal(inspect);
 		yield* sql`INSERT INTO browser_default VALUES (1, ${id})`;
+		yield* sql`UPDATE browser_profiles SET name = 'Anterior · ' || substr(source, 1, 18) || ' · ' || substr(id, 1, 6)
+			WHERE name = ${FIRST} AND id <> ${id} AND source IS NOT NULL
+			AND EXISTS (SELECT 1 FROM browser_sites WHERE profileId = browser_profiles.id)`;
 		yield* sql`DELETE FROM browser_access WHERE profileId IN (SELECT id FROM browser_profiles WHERE name = ${FIRST})`;
 		yield* sql`INSERT INTO browser_access (botId, profileId)
 			SELECT b.id, ${id} FROM bots b WHERE
@@ -172,11 +182,15 @@ const make = Effect.gen(function* () {
 		return yield* insert(botId, name);
 	}, sql.withTransaction, Effect.catchTag("SqlError", Effect.die));
 
+	const dismiss = (id: Browser.ProfileId) =>
+		sql`UPDATE browser_profiles SET recoverable = 0 WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie);
+
 	const access = Effect.fn("Profiles.access")(function* (botId: Bot.Id, id: Browser.ProfileId, allow: boolean) {
 		const profile = yield* lookup(id);
 		if (profile.bots.includes(botId) === allow) {
 			return;
 		}
+		yield* dismiss(id);
 		if (!allow) {
 			yield* sql`DELETE FROM browser_access WHERE botId = ${botId} AND profileId = ${id}`;
 			return;
@@ -223,6 +237,21 @@ const make = Effect.gen(function* () {
 			Effect.orDie,
 		);
 
+	const sites = (botId: Bot.Id, origin: string) =>
+		sql`SELECT p.id, p.name, s.account FROM browser_profiles p JOIN browser_access a ON a.profileId = p.id
+			JOIN browser_sites s ON s.profileId = p.id WHERE a.botId = ${botId} AND s.origin = ${origin}`.pipe(Effect.flatMap(decodeSites), Effect.orDie);
+
+	const previous = (botId: Bot.Id, origin: string) =>
+		sql`SELECT p.id, p.name FROM browser_profiles p JOIN browser_sites s ON s.profileId = p.id
+			WHERE p.recoverable = 1 AND s.origin = ${origin} AND p.source = (SELECT name FROM bots WHERE id = ${botId})
+			AND NOT EXISTS (SELECT 1 FROM browser_access WHERE profileId = p.id)`.pipe(
+			Effect.flatMap(decodeRows), Effect.map((rows) => Option.fromNullishOr(rows[0])), Effect.orDie,
+		);
+
+	const identify = (id: Browser.ProfileId, origin: string, account: string) =>
+		sql`INSERT INTO browser_sites (profileId, origin, account) VALUES (${id}, ${origin}, ${account})
+			ON CONFLICT(profileId, origin) DO UPDATE SET account = excluded.account`.pipe(Effect.asVoid, Effect.orDie);
+
 	const remember = (id: Browser.ProfileId, origin: string) =>
 		sql`INSERT OR IGNORE INTO browser_sites (profileId, origin) SELECT id, ${origin} FROM browser_profiles WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie);
 
@@ -230,7 +259,7 @@ const make = Effect.gen(function* () {
 
 	const allowed = (botId: Bot.Id, id: Browser.ProfileId) => stored(botId).pipe(Effect.map((rows) => rows.some((profile) => profile.id === id)));
 
-	return Service.of({ initialize, allowed, catalog, lookup, access, setDefault, list, create, rename, remove, login, remember, clear });
+	return Service.of({ initialize, allowed, catalog, lookup, access, setDefault, list, create, rename, remove, login, sites, previous, identify, dismiss, remember, clear });
 });
 
 export const layer = Layer.effect(Service, make);
