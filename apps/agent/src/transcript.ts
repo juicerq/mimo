@@ -166,10 +166,18 @@ export function callKeyOf(resultId: string): string {
 	return resultId.slice(RESULT_PREFIX.length);
 }
 
-export function unanswered(rows: readonly Row[], reason: Conversation.Interruption | null): readonly { id: string; item: Result }[] {
-	const output = JSON.stringify(reason === "message"
-		? { interrupted: "Uma nova mensagem interrompeu a ação antes do resultado. Ela pode ou não ter acontecido." }
-		: { warning: CUT });
+const outputFor = (reason: Conversation.Interruption | "dropped" | null) => {
+	if (reason === "message") {
+		return { interrupted: "Uma nova mensagem interrompeu a ação antes do resultado. Ela pode ou não ter acontecido." };
+	}
+	if (reason === "dropped") {
+		return { interrupted: "A conexão com o modelo caiu antes do resultado desta ação. Ela pode ou não ter acontecido; confira antes de repetir." };
+	}
+	return { warning: CUT };
+};
+
+export function unanswered(rows: readonly Row[], reason: Conversation.Interruption | "dropped" | null): readonly { id: string; item: Result }[] {
+	const output = JSON.stringify(outputFor(reason));
 	const answered = new Set(rows.map((row) => row.id));
 	return rows.flatMap((row) => {
 		if (row.item.kind !== "assistant" || row.item.cut) {

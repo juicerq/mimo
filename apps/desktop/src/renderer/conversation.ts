@@ -23,6 +23,7 @@ const ConversationEvents = UiSchema.TaggedEnum({
 	OpenedPeer: { peer: Schema.String },
 	OpenedVisual: { name: Schema.String, mode: Mode },
 	Followed: { name: Schema.String },
+	OpenedAccounts: {},
 	Saw: { seq: Schema.Number },
 	Dismissed: { seq: Schema.Number },
 });
@@ -30,6 +31,7 @@ const ConversationEvents = UiSchema.TaggedEnum({
 const ConversationMessage = UiSchema.TaggedEnum({
 	FailedComposer: { message: Schema.String },
 	OpenedPeer: { peer: Schema.String },
+	OpenedAccounts: {},
 	Painted: {},
 	OpenedVisual: { name: Schema.String, mode: Mode },
 	Followed: { name: Schema.String },
@@ -132,6 +134,7 @@ export const Conversation = Html.component({
 			return $.evolve({ failures: (failures) => [...failures, { at: feed.rows.length, text: message }] });
 		},
 		OpenedPeer: ($, { peer }) => $.emit(ConversationEvents.OpenedPeer({ peer })),
+		OpenedAccounts: ($) => $.emit(ConversationEvents.OpenedAccounts()),
 		Painted: ($) => $.emit(ConversationEvents.Painted()),
 		OpenedVisual: ($, { name, mode }) => $.emit(ConversationEvents.OpenedVisual({ name, mode })),
 		Followed: ($, { name }) => $.emit(ConversationEvents.Followed({ name })),
@@ -195,6 +198,7 @@ export const Conversation = Html.component({
 					OpenedPeer: ({ peer }) => ConversationMessage.OpenedPeer({ peer }),
 					OpenedVisual: ({ name: page, mode }) => ConversationMessage.OpenedVisual({ name: page, mode }),
 					Followed: ({ name: page }) => ConversationMessage.Followed({ name: page }),
+					OpenedAccounts: () => ConversationMessage.OpenedAccounts(),
 				},
 			}),
 		);

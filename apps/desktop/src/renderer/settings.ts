@@ -25,6 +25,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	RequestedOpenSettingsTip: {},
 	RequestedCloseSettingsTip: {},
 	ClickedPaneButton: { pane: Pane },
+	AskedForAccounts: {},
 	ToggledThemeGroup: { value: Schema.Array(Theme) },
 	ToggledLevelGroup: { value: Schema.Array(Detail) },
 	ToggledWidthGroup: { value: Schema.Array(Width) },
@@ -117,14 +118,16 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 
 export const Settings = Html.component({
 	name: "Settings",
-	props: Schema.Struct({ theme: Theme, level: Detail, width: Width }),
+	props: Schema.Struct({ theme: Theme, level: Detail, width: Width, accounts: Schema.Number }),
 	model: Schema.Struct({ open: Schema.Boolean, tip: Schema.Boolean, pane: Pane }),
 	message: SettingsMessage,
 	events: SettingsEvents,
 }).make({
 	init: () => ({ open: false, tip: false, pane: "general" }),
+	onPropsChange: (props, previous) => props.accounts > previous.accounts ? SettingsMessage.AskedForAccounts() : undefined,
 	update: {
 		RequestedOpenSettingsDialog: ($) => $.evolve({ open: true, tip: false }),
+		AskedForAccounts: ($) => $.evolve({ open: true, tip: false, pane: "accounts" }),
 		RequestedCloseSettingsDialog: ($) => $.evolve({ open: false }),
 		RequestedOpenSettingsTip: ($) => $.evolve({ tip: true }),
 		RequestedCloseSettingsTip: ($) => $.evolve({ tip: false }),

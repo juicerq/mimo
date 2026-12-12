@@ -55,6 +55,7 @@ const ShellModel = Schema.Struct({
 	dismissed: Schema.Record(Schema.String, Schema.Number),
 	beside: Schema.NullOr(Shown),
 	full: Schema.NullOr(Shown),
+	accounts: Schema.Number,
 });
 type ShellModel = typeof ShellModel.Type;
 
@@ -83,6 +84,7 @@ const ShellMessage = UiSchema.TaggedEnum({
 	ClosedFull: {},
 	Saw: { botId: Bot.Id, seq: Schema.Number },
 	Dismissed: { botId: Bot.Id, seq: Schema.Number },
+	OpenedAccounts: {},
 });
 type ShellMessage = typeof ShellMessage.Type;
 
@@ -161,6 +163,7 @@ const conversationView = (
 				Followed: () => {},
 				Saw: () => {},
 				Dismissed: () => {},
+				OpenedAccounts: () => ShellMessage.OpenedAccounts(),
 			},
 		});
 	}
@@ -185,6 +188,7 @@ const conversationView = (
 				Followed: ({ name }) => ShellMessage.Followed({ botId: bot.id, name }),
 				Saw: ({ seq }) => ShellMessage.Saw({ botId: bot.id, seq }),
 				Dismissed: ({ seq }) => ShellMessage.Dismissed({ botId: bot.id, seq }),
+				OpenedAccounts: () => ShellMessage.OpenedAccounts(),
 			},
 		});
 	}
@@ -227,9 +231,11 @@ const Shell = Html.component({
 		dismissed: $.props.preferences["mimo:dismissed"] ?? {},
 		beside: null,
 		full: null,
+		accounts: 0,
 	}),
 	update: {
 		Starting: ($) => $.evolve({ starting: true }),
+		OpenedAccounts: ($) => $.evolve({ accounts: (asked) => asked + 1 }),
 		SelectedBot: ($, { botId }) => {
 			const next = { ...$.model, starting: false, chosen: botId, thread: null, found: null };
 			return $.set(next).run(save(next));
@@ -327,7 +333,7 @@ const Shell = Html.component({
 		const open = beside === null && (model.overlay ? model.overlaid : model.docked);
 		return h.div.class("flex h-screen", WIDTH_CLASSES[model.width]).children(
 			Bar(h, {
-				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned, rail: model.tight && beside !== null },
+				props: { selected: bot?.id ?? null, theme: themeOf(model), level: model.level, width: model.width, pinned: model.pinned, rail: model.tight && beside !== null, accounts: model.accounts },
 				onEmit: {
 					Selected: ({ botId }) => ShellMessage.SelectedBot({ botId }),
 					Created: ({ botId }) => ShellMessage.SelectedBot({ botId }),

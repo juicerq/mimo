@@ -10,6 +10,10 @@ export type Chat = typeof Chat.Type;
 
 export const NO_FINAL = "O bot terminou sem enviar uma resposta final.";
 
+const RELOGIN = "Entre de novo na conta em Configurações, Contas.";
+export const relogin = (service: string): string => `Perdi o acesso ao ${service}. ${RELOGIN}`;
+export const asksRelogin = (message: string): boolean => message.endsWith(RELOGIN);
+
 export const Interruption = Schema.Literals(["user", "message", "closed", "shutdown"]);
 export type Interruption = typeof Interruption.Type;
 

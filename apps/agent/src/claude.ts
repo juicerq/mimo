@@ -209,7 +209,7 @@ function close(run: Query) {
 }
 
 const releaseTurn = Effect.fnUntraced(function* (run: Query, exit: Exit.Exit<unknown, unknown>) {
-	if (Exit.hasInterrupts(exit)) {
+	if (Exit.isFailure(exit)) {
 		yield* releaseStep("interrupt", INTERRUPT_WAIT, () => run.interrupt());
 	}
 	yield* releaseStep("return", RETURN_WAIT, () => run.return());
@@ -383,7 +383,9 @@ const make = Effect.gen(function* () {
 		return Option.fromNullishOr(connected.email);
 	})).pipe(Effect.mapError((error) => error._tag === "Provider.Failed" ? error : failed(error.message)));
 
-	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout });
+	const reconnect = () => Effect.void;
+
+	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout, reconnect });
 });
 
 export const layer = Layer.effect(Service, make);

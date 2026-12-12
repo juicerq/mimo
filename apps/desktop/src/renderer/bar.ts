@@ -299,7 +299,7 @@ const barDivider = (h: View, empty: boolean, rail: boolean) => !empty && !rail &
 export const Bar = Html
 	.component({
 		name: "Bar",
-		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail, width: Width, pinned: Schema.Array(Schema.String), rail: Schema.Boolean }),
+		props: Schema.Struct({ selected: Schema.NullOr(Bot.Id), theme: Theme, level: Detail, width: Width, pinned: Schema.Array(Schema.String), rail: Schema.Boolean, accounts: Schema.Number }),
 		model: Schema.Struct({
 			adding: Schema.Boolean,
 			name: Schema.String,
@@ -428,7 +428,7 @@ export const Bar = Html
 						.class("flex shrink-0 gap-1 pt-2 pb-3", rail ? "flex-col items-center" : "px-3")
 						.children(
 							Settings(h, {
-								props: { theme: h.props.theme, level: h.props.level, width: h.props.width },
+								props: { theme: h.props.theme, level: h.props.level, width: h.props.width, accounts: h.props.accounts },
 								onEmit: {
 									ChangedTheme: ({ theme }) => BarMessage.ChangedTheme({ theme }),
 									ChangedLevel: ({ level }) => BarMessage.ChangedLevel({ level }),

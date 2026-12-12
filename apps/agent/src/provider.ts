@@ -78,6 +78,26 @@ export interface Interface {
 	readonly complete: (input: Completion) => Effect.Effect<string, Failed>;
 	readonly login: (place: Place, interaction: Interaction) => Effect.Effect<Option.Option<string>, Failed>;
 	readonly logout: (place: Place) => Effect.Effect<void, Failed>;
+	readonly reconnect: (place: Place) => Effect.Effect<void, Failed>;
+}
+
+export type Trouble = "auth" | "transient" | "other";
+
+const EXHAUSTED = /usage limit|limit reached|quota|insufficient|billing|credit balance/iu;
+const AUTH = /\b401\b|unauthori[sz]ed|token_revoked|invalidated oauth|invalid (?:oauth|access|bearer|api) ?(?:token|key)|oauth token has expired|authentication_error|not logged in|please run \/login/iu;
+const TRANSIENT = /\b(?:408|429|500|502|503|504|520|522|524|529)\b|overloaded|rate.?limit|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|socket hang up|network|connection (?:error|reset|closed|refused|lost)|stream (?:disconnected|closed|error|ended)|fetch failed|bad gateway|service unavailable|internal server error|server error|temporarily unavailable/iu;
+
+export const troubleOf = (reason: string): Trouble => {
+	if (EXHAUSTED.test(reason)) {
+		return "other";
+	}
+	if (AUTH.test(reason)) {
+		return "auth";
+	}
+	if (TRANSIENT.test(reason)) {
+		return "transient";
+	}
+	return "other";
 }
 
 export const toolName = (name: string): string => {

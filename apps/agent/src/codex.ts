@@ -467,7 +467,14 @@ const make = Effect.gen(function* () {
 		yield* RcMap.invalidate(servers, ownHome(place));
 	})).pipe(Effect.withSpan("Codex.logout"));
 
-	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout });
+	const reconnect = Effect.fn("Codex.reconnect")(function* (place: Provider.Place) {
+		if (ownHome(place) === home.data("codex")) {
+			yield* refreshed;
+		}
+		yield* RcMap.invalidate(servers, ownHome(place));
+	});
+
+	return Service.of({ provider: PROVIDER, models, account, limits, turn, complete, login, logout, reconnect });
 });
 
 export const layer = Layer.effect(Service, make);

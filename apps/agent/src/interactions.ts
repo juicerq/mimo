@@ -8,6 +8,12 @@ interface Pending {
 	readonly task: Fiber.Fiber<string, string>;
 }
 
+export interface Late {
+	readonly name: string;
+	readonly output: string;
+	readonly failed: boolean;
+}
+
 export type Hold = <R>(name: string, effect: Effect.Effect<string, string, R>) => Effect.Effect<string, string, R>;
 
 export const make = Effect.fnUntraced(function* () {
@@ -20,7 +26,7 @@ export const make = Effect.fnUntraced(function* () {
 		return yield* Fiber.join(task).pipe(Effect.onExit((exit) => Exit.hasInterrupts(exit) ? Effect.void : Ref.update(pending, (items) => items.filter((other) => other !== item))));
 	});
 
-	const finish = Effect.gen(function* () {
+	const finish: Effect.Effect<readonly Late[]> = Effect.gen(function* () {
 		const outstanding = yield* Ref.get(pending);
 		yield* Ref.set(pending, []);
 		return yield* Effect.forEach(outstanding, ({ name, task }) => Fiber.join(task).pipe(

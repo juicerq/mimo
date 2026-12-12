@@ -26,7 +26,7 @@ import { Painted } from "./paint.ts";
 import { Prose, sections } from "./prose.ts";
 import { lasted, Progress } from "./status.ts";
 import * as Tools from "./tools.ts";
-import { cx, Icon } from "./ui.ts";
+import { Button, cx, Icon } from "./ui.ts";
 import { Frame, Mode } from "./visual.ts";
 import { chatOf, Preparing, Watch } from "./watch.ts";
 import type { IconName } from "@wonder-design/icons";
@@ -73,12 +73,14 @@ const TranscriptMessage = UiSchema.TaggedEnum({
 	ChangedFeed: {},
 	ChangedPreparing: {},
 	OpenedVisual: { name: Schema.String, mode: Mode },
+	ClickedRelogin: {},
 });
 const TranscriptEvents = UiSchema.TaggedEnum({
 	Painted: {},
 	OpenedPeer: { peer: Schema.String },
 	OpenedVisual: { name: Schema.String, mode: Mode },
 	Followed: { name: Schema.String },
+	OpenedAccounts: {},
 });
 
 type Message = typeof TranscriptMessage.Type;
@@ -396,7 +398,15 @@ const happeningView = (h: Tags, row: Kind<"routine" | "resumed" | "asked" | "ans
 		case "warning":
 			return eventLine(h, { tone: "warn", icon: "warning", head: [h.span.children(row.text)], peer: null, body: null });
 		case "error":
-			return eventLine(h, { tone: "err", icon: "circle-cross", head: [h.span.children(row.text)], peer: null, body: null });
+			return eventLine(h, {
+				tone: "err",
+				icon: "circle-cross",
+				head: [h.span.children(row.text)],
+				peer: null,
+				body: Conversation.asksRelogin(row.text)
+					? h.div.class("mt-2").children(Button(h, { variant: "outline", size: "xs" }).on("click", TranscriptMessage.ClickedRelogin()).children("Abrir Contas"))
+					: null,
+			});
 		case "stopped":
 			return eventLine(h, { tone: null, icon: "square", head: [h.span.children("Você parou")], peer: null, body: null });
 	}
@@ -832,6 +842,7 @@ export const Transcript = Html.component({
 		ClickedPeer: ($, { peer }) => $.emit(TranscriptEvents.OpenedPeer({ peer })),
 		Painted: ($) => $.emit(TranscriptEvents.Painted()),
 		OpenedVisual: ($, { name, mode }) => $.emit(TranscriptEvents.OpenedVisual({ name, mode })),
+		ClickedRelogin: ($) => $.emit(TranscriptEvents.OpenedAccounts()),
 		ChangedPreparing: ($) => {
 			const live = AsyncResult.getOrElse($.queries.preparing, () => null);
 			if (live === null) {
