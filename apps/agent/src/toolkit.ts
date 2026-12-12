@@ -203,9 +203,11 @@ const SaveMission = make("save_mission", "Assume ou atualiza uma responsabilidad
 const CloseMission = make("close_mission", "Encerra a missão concluída ou cancelada e remove seu próximo disparo. Encerre também rotinas que não sejam mais necessárias.", { name: Missions.Name });
 const ListMissions = makeEmpty("list_missions", "Lista responsabilidades abertas, próximos passos e prazos.");
 
+const FileWatch = described(Schema.NonEmptyString, "Caminho absoluto de um arquivo existente. Só dispara quando ele muda. Não combine com gmail.");
 const MailWatch = described(Routines.Mail, "Só para acompanhar respostas: account é o e-mail conectado, threads são os threadIds. notifyOnly=true para classificar, resumir e avisar sem tomar decisões.");
 const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot de tempos em tempos; o resultado chega nesta conversa.", {
 	name: RoutineName,
+	file: Schema.optionalKey(FileWatch),
 	gmail: Schema.optionalKey(MailWatch),
 	prompt: described(Routines.Prompt, "O que o bot deve fazer em cada disparo."),
 	everyMinutes: described(Routines.Minutes, "Intervalo entre disparos, em minutos."),
@@ -215,6 +217,7 @@ const CreateRoutine = make("create_routine", "Cria uma rotina que dispara o bot 
 const ListRoutines = makeEmpty("list_routines", "Lista as rotinas, com nome, intervalo, próximo disparo, último disparo e último erro.");
 
 const UpdateRoutine = make("update_routine", "Edita o nome, o prompt, o intervalo ou o estado de uma rotina existente.", {
+	file: Schema.optionalKey(FileWatch),
 	gmail: Schema.optionalKey(MailWatch),
 	routine: described(Routines.Name, "O nome da rotina."),
 	name: Schema.optionalKey(described(Routines.Name, "Novo nome da rotina.")),

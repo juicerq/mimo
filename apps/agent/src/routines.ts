@@ -2,6 +2,8 @@ import * as Bot from "@mimo/contracts/bot";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,7 +20,10 @@ export const Mail = Schema.Struct({
 	notifyOnly: Schema.Boolean,
 });
 type Mail = typeof Mail.Type;
-const Watch = Schema.fromJsonString(Schema.Struct({ ...Mail.fields, seen: Schema.Array(Schema.String) }));
+const Watch = Schema.fromJsonString(Schema.Union([
+	Schema.Struct({ ...Mail.fields, seen: Schema.Array(Schema.String) }),
+	Schema.Struct({ file: Schema.NonEmptyString, stamp: Schema.NonEmptyString }),
+]));
 const encodeWatch = Schema.encodeEffect(Watch);
 const asMail = Schema.decodeUnknownOption(Mail);
 
@@ -48,20 +53,31 @@ export type Routine = typeof RoutineRow.Type;
 
 const decodeRoutines = Schema.decodeUnknownEffect(Schema.Array(RoutineRow));
 
-interface Draft {
+interface Filter {
+	readonly gmail?: Mail;
+	readonly file?: string;
+}
+
+interface Draft extends Filter {
 	readonly name: string;
 	readonly prompt: string;
 	readonly everyMinutes: number;
-	readonly gmail?: Mail;
 	readonly startInMinutes: number;
 }
 
-interface Patch {
+interface Patch extends Filter {
 	readonly name?: string;
 	readonly prompt?: string;
 	readonly everyMinutes?: number;
 	readonly enabled?: boolean;
-	readonly gmail?: Mail | null;
+}
+
+class Invalid extends Schema.TaggedError<Invalid>()("Routines.Invalid", {
+	reason: Schema.String,
+}) {
+	override get message(): string {
+		return this.reason;
+	}
 }
 
 class Missing extends Schema.TaggedError<Missing>()("Routines.Missing", {
@@ -82,7 +98,13 @@ class Taken extends Schema.TaggedError<Taken>()("Routines.Taken", {
 
 export function view(routine: Routine) {
 	const { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled } = routine;
-	return { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled, gmail: routine.watch };
+	const filter = watching(routine);
+	const status = { name, prompt, everyMinutes, nextRunAt, lastRunAt, lastError, enabled };
+	if (!filter || "file" in filter) {
+		return { ...status, file: filter?.file ?? null };
+	}
+	const { account, threads, notifyOnly } = filter;
+	return { ...status, gmail: { account, threads, notifyOnly } };
 }
 
 export function watching(routine: Routine) {
@@ -113,9 +135,10 @@ function isDue(routine: Routine, now: DateTime.Utc): boolean {
 
 
 export interface Interface {
+	readonly snapshot: (file: string) => Effect.Effect<{ readonly file: string; readonly stamp: string }, Invalid>;
 	readonly list: (botId: Bot.Id) => Effect.Effect<readonly Routine[]>;
-	readonly create: (botId: Bot.Id, draft: Draft) => Effect.Effect<Routine, Taken>;
-	readonly update: (botId: Bot.Id, name: string, patch: Patch) => Effect.Effect<Routine, Missing | Taken>;
+	readonly create: (botId: Bot.Id, draft: Draft) => Effect.Effect<Routine, Taken | Invalid>;
+	readonly update: (botId: Bot.Id, name: string, patch: Patch) => Effect.Effect<Routine, Missing | Taken | Invalid>;
 	readonly remove: (botId: Bot.Id, name: string) => Effect.Effect<void, Missing>;
 	readonly due: Effect.Effect<readonly Routine[]>;
 	readonly current: (routine: Routine) => Effect.Effect<boolean>;
@@ -128,6 +151,37 @@ export class Service extends Context.Service<Service, Interface>()("Routines.Ser
 const make = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const random = yield* SecureRandom.SecureRandom;
+
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+
+	const snapshot = Effect.fn("Routines.snapshot")(function* (file: string) {
+		if (!path.isAbsolute(file)) {
+			return yield* new Invalid({ reason: "Use o caminho absoluto do arquivo." });
+		}
+		const info = yield* fs.stat(file).pipe(Effect.mapError(() => new Invalid({ reason: `Não consegui acessar o arquivo ${file}.` })));
+		if (info.type !== "File" || Option.isNone(info.mtime)) {
+			return yield* new Invalid({ reason: "Escolha um arquivo com data de modificação disponível." });
+		}
+		return { file, stamp: `${info.mtime.value.getTime()}:${info.size}:${Option.getOrNull(info.ino)}` };
+	});
+
+	const filter = Effect.fnUntraced(function* (input: Filter, previous: Routine["watch"]) {
+		if (input.file && input.gmail) {
+			return yield* new Invalid({ reason: "Acompanhe um arquivo ou o Gmail por rotina, não os dois." });
+		}
+		if (input.file) {
+			if (previous && "file" in previous && previous.file === input.file) {
+				return previous;
+			}
+			return yield* snapshot(input.file);
+		}
+		if (input.gmail) {
+			const seen = previous && "account" in previous && previous.account === input.gmail.account ? previous.seen : [];
+			return { ...input.gmail, seen };
+		}
+		return null;
+	});
 
 	const find = (botId: Bot.Id, name: string) => sql`SELECT * FROM routines WHERE botId = ${botId} AND name = ${name}`.pipe(
 		Effect.flatMap(decodeRoutines),
@@ -159,7 +213,7 @@ const make = Effect.gen(function* () {
 			lastRunAt: null,
 			lastError: null,
 			enabled: true,
-			watch: draft.gmail ? { ...draft.gmail, seen: [] } : null,
+			watch: yield* filter(draft, null),
 		};
 		yield* sql`INSERT INTO routines ${sql.insert({ ...routine, watch: yield* stored(routine), enabled: 1 })}`.pipe(Effect.orDie);
 		return routine;
@@ -176,8 +230,7 @@ const make = Effect.gen(function* () {
 		const now = yield* DateTime.now;
 		const routine: Routine = {
 			...existing.value,
-			...patch.prompt !== undefined && { watch: null },
-			...patch.gmail !== undefined && { watch: patch.gmail ? { ...patch.gmail, seen: [] } : null },
+			watch: patch.prompt !== undefined || patch.gmail || patch.file ? yield* filter(patch, existing.value.watch) : existing.value.watch,
 			...patch.name !== undefined && { name: patch.name },
 			...patch.prompt !== undefined && { prompt: patch.prompt },
 			...patch.enabled !== undefined && { enabled: patch.enabled },
@@ -235,7 +288,7 @@ const make = Effect.gen(function* () {
 		yield* reschedule(routine, error);
 	});
 
-	return Service.of({ list, create, update, remove, due, current, complete, fail });
+	return Service.of({ snapshot, list, create, update, remove, due, current, complete, fail });
 });
 
 export const layer = Layer.effect(Service, make);
