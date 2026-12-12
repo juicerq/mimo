@@ -495,7 +495,7 @@ const SignIn = Html.component({
 			h.div.class("flex flex-wrap items-center justify-end gap-1").children(
 				h.button.attr("type", "button").class(buttonClass("link", "sm", "mr-auto")).disabled(busy).on("click", SignInMessage.Open()).children("Abrir o navegador"),
 				h.button.attr("type", "button").class(buttonClass("ghost", "sm")).disabled(busy).on("click", SignInMessage.Cancel()).children("Cancelar"),
-				h.button.attr("type", "submit").class(buttonClass("default", "sm")).disabled(busy || !model.username.trim() || !model.password).children("Entrar"),
+				h.button.attr("type", "submit").class(buttonClass("default", "sm")).disabled(busy || !model.username.trim() || !model.password).children(model.submitting ? "Entrando…" : "Entrar"),
 			),
 		);
 	},

@@ -316,12 +316,14 @@ const make = Effect.gen(function* () {
 		if (!origin?.startsWith("https://")) {
 			return yield* handoff(botId, `Confira o endereço antes de entrar. ${reason}`);
 		}
+		if (!(yield* current.view.loginReady(origin))) {
+			return yield* handoff(botId, reason);
+		}
 		const saved = yield* profiles.login(current.profile.id, origin);
 		if (Option.isNone(saved)) {
-			const request = (yield* current.view.loginReady(origin))
-				? { request: yield* random.uuidV4(), origin, id: current.profile.id, profile: current.profile.name }
-				: null;
-			return yield* handoff(botId, reason, false, request);
+			return yield* handoff(botId, reason, false, {
+				request: yield* random.uuidV4(), origin, id: current.profile.id, profile: current.profile.name,
+			});
 		}
 		const sent = yield* current.view.login(origin, saved.value).pipe(Effect.isSuccess);
 		if (!sent) {

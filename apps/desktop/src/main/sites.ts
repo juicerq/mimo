@@ -81,7 +81,9 @@ export const handlers = SiteRpcs.toLayer(Effect.gen(function* () {
 		"Sites.signIn": Effect.fnUntraced(function* ({ botId, id, origin, request, username, password, remember }) {
 			yield* site(botId, id, origin);
 			const credential = { kind: "manual", username, password } as const;
-			const sealed = remember ? yield* Vault.seal(id, origin, null, credential) : null;
+			const sealed = remember ? yield* Vault.seal(id, origin, null, credential).pipe(
+				Effect.mapError(() => refused("Não consegui guardar o acesso. Desmarque “Lembrar acesso” para entrar sem salvar a senha.")),
+			) : null;
 			const pending = yield* browser.requested(botId, id, origin, request).pipe(Effect.mapError(failed));
 			yield* pending.view.enter(origin, credential, "login").pipe(Effect.mapError(failed));
 			if (sealed !== null) {
