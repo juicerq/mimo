@@ -55,15 +55,18 @@ export interface View {
 }
 
 export class Views extends Context.Service<Views, {
+	readonly inspect: (profile: BrowserContract.ProfileId) => Effect.Effect<Profiles.SessionHints>;
 	readonly make: (profile: BrowserContract.ProfileId) => Effect.Effect<View, Failed, Scope.Scope>;
 	readonly erase: (profile: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
 }>()("Browser.Views") {}
 
 export type Action =
+	| { readonly action: "list_profiles" }
+	| { readonly action: "create_profile"; readonly profile: string }
 	| { readonly action: "open"; readonly url: string; readonly profile?: string }
 	| { readonly action: "look" }
-	| { readonly action: "login" }
-	| { readonly action: "signup" }
+	| { readonly action: "login"; readonly reason: string }
+	| { readonly action: "signup"; readonly reason: string }
 	| { readonly action: "click"; readonly ref: string }
 	| { readonly action: "fill"; readonly ref: string; readonly text: string }
 	| { readonly action: "press"; readonly key: Key }
@@ -71,7 +74,7 @@ export type Action =
 	| { readonly action: "handoff"; readonly reason: string }
 	| { readonly action: "close" };
 
-type Result = Page | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
+type Result = Page | { readonly profiles: readonly string[] } | { readonly created: string } | { readonly helped: false } | ({ readonly helped: true } & Page) | { readonly closed: true };
 
 interface Session {
 	readonly profile: BrowserContract.Profile;
@@ -80,7 +83,7 @@ interface Session {
 	readonly last: string;
 	readonly shown: boolean;
 	readonly personal: boolean;
-	readonly waiting: Option.Option<Deferred.Deferred<boolean>>;
+	readonly waiting: Option.Option<{ readonly answer: Deferred.Deferred<boolean>; readonly editing: boolean }>;
 	readonly past: readonly BrowserContract.Event[];
 }
 
@@ -92,8 +95,8 @@ export interface Interface {
 	readonly close: (botId: Bot.Id) => Effect.Effect<void>;
 	readonly visit: (botId: Bot.Id, profile: BrowserContract.Profile, origin: string) => Effect.Effect<void, Failed>;
 	readonly visible: (botId: Bot.Id, profileId: BrowserContract.ProfileId) => Effect.Effect<View, Failed>;
-	readonly erase: (botId: Bot.Id, profileId: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
-	readonly forget: (botId: Bot.Id) => Effect.Effect<void, Failed>;
+	readonly erase: (profileId: BrowserContract.ProfileId, origin?: string) => Effect.Effect<void, Failed>;
+	readonly checkAccess: (botId: Bot.Id) => Effect.Effect<void>;
 	readonly watch: Stream.Stream<BrowserContract.Activity>;
 }
 
@@ -105,6 +108,7 @@ const make = Effect.gen(function* () {
 	const views = yield* Views;
 	const reactivity = yield* Reactivity.Reactivity;
 	const profiles = yield* Profiles.Service;
+	yield* profiles.initialize(views.inspect);
 	const scope = yield* Effect.scope;
 	const sessions = yield* Ref.make(new Map<Bot.Id, Session>());
 	const busy = yield* Ref.make<readonly Bot.Id[]>([]);
@@ -177,6 +181,10 @@ const make = Effect.gen(function* () {
 		);
 		const created: Session = { profile, personal, view, scope: owned, last: "", shown: false, waiting: Option.none(), past: [] };
 		yield* Ref.update(sessions, (map) => new Map(map).set(botId, created));
+		if (!(yield* profiles.allowed(botId, profile.id))) {
+			yield* close(botId);
+			return yield* new Failed({ reason: "Este bot não tem mais acesso ao perfil." });
+		}
 		yield* view.locations.pipe(
 			Stream.runForEach((origin) => emit(botId, { type: "location", id: profile.id, origin, personal })),
 			Effect.forkIn(owned),
@@ -212,7 +220,8 @@ const make = Effect.gen(function* () {
 			return yield* close(botId);
 		}
 		const asking = Option.isSome(current.value.waiting);
-		const form = editing && open && (current.value.personal || asking);
+		const signup = !current.value.shown && Option.exists(current.value.waiting, (request) => request.editing);
+		const form = open && (editing || signup) && (current.value.personal || asking);
 		const registration = form ? yield* current.value.view.registration : null;
 		yield* current.value.view.present(open, asking, form);
 		yield* emit(botId, { type: "showing", open, editing: form, registration });
@@ -230,19 +239,21 @@ const make = Effect.gen(function* () {
 		if (helped && origin) {
 			yield* profiles.remember(current.value.profile.id, origin);
 		}
-		yield* Deferred.succeed(current.value.waiting.value, helped);
+		yield* Deferred.succeed(current.value.waiting.value.answer, helped);
 	});
 
 	const handoff = Effect.fn("Browser.handoff")(function* (botId: Bot.Id, reason: string, editing = false) {
-		const waiting = yield* Deferred.make<boolean>();
+		const waiting = { answer: yield* Deferred.make<boolean>(), editing };
 		const helped = yield* Effect.acquireUseRelease(
 			change(botId, (state) => ({ ...state, waiting: Option.some(waiting), last: "" })),
 			() => Effect.gen(function* () {
-				yield* started(botId);
+				const current = yield* started(botId);
 				yield* reactivity.invalidate(["bots"]);
 				yield* emit(botId, { type: "asking", reason });
-				yield* present(botId, true, editing);
-				return yield* Deferred.await(waiting);
+				if (current.shown) {
+					yield* present(botId, true, editing);
+				}
+				return yield* Deferred.await(waiting.answer);
 			}),
 			() => Effect.gen(function* () {
 				const current = yield* session(botId);
@@ -271,41 +282,43 @@ const make = Effect.gen(function* () {
 			return;
 		}
 		if (Option.isSome(current.value.waiting)) {
-			yield* Deferred.succeed(current.value.waiting.value, false);
+			yield* Deferred.succeed(current.value.waiting.value.answer, false);
 			yield* reactivity.invalidate(["bots"]);
 		}
 		yield* Scope.close(current.value.scope, Exit.void);
 		yield* PubSub.publish(activity, { botId, event: { type: "closed" } });
 	});
 
-	const erase = Effect.fn("Browser.erase")(function* (botId: Bot.Id, profileId: BrowserContract.ProfileId, origin?: string) {
-		const current = yield* session(botId);
-		if (Option.exists(current, (open) => open.profile.id === profileId)) {
-			yield* close(botId);
+	const erase = Effect.fn("Browser.erase")(function* (profileId: BrowserContract.ProfileId, origin?: string) {
+		for (const [id, page] of yield* Ref.get(sessions)) {
+			if (page.profile.id === profileId) {
+				yield* close(id);
+			}
 		}
 		yield* views.erase(profileId, origin);
 	});
 
-	const forget = Effect.fn("Browser.forget")(function* (botId: Bot.Id) {
-		yield* close(botId);
-		const all = yield* profiles.list(botId);
-		yield* Effect.forEach(all, (profile) => views.erase(profile.id), { discard: true });
+	const checkAccess = Effect.fn("Browser.checkAccess")(function* (botId: Bot.Id) {
+		const current = yield* session(botId);
+		if (Option.isSome(current) && !(yield* profiles.allowed(botId, current.value.profile.id))) {
+			yield* close(botId);
+		}
 	});
 
-	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id) {
+	const login = Effect.fn("Browser.login")(function* (botId: Bot.Id, reason: string) {
 		const current = yield* started(botId);
 		const page = current.past.find((event) => event.type === "page");
 		const origin = page && BrowserContract.originOf(page.url);
 		if (!origin?.startsWith("https://")) {
-			return yield* handoff(botId, "Confira o endereço antes de entrar.");
+			return yield* handoff(botId, `Confira o endereço antes de entrar. ${reason}`);
 		}
 		const saved = yield* profiles.login(current.profile.id, origin);
 		if (Option.isNone(saved)) {
-			return yield* handoff(botId, "Entre no site ou salve o login para as próximas vezes.");
+			return yield* handoff(botId, reason);
 		}
 		const sent = yield* current.view.login(origin, saved.value).pipe(Effect.isSuccess);
 		if (!sent) {
-			return yield* handoff(botId, "Confira o formulário e conclua a entrada.");
+			return yield* handoff(botId, reason);
 		}
 		yield* change(botId, (state) => ({ ...state, last: "" }));
 		return { helped: true as const, ...yield* look(botId) };
@@ -313,6 +326,12 @@ const make = Effect.gen(function* () {
 
 	const act = Effect.fnUntraced(function* (botId: Bot.Id, action: Action) {
 		switch (action.action) {
+			case "list_profiles":
+				return { profiles: (yield* profiles.list(botId)).map((profile) => profile.name) };
+			case "create_profile": {
+				const created = yield* profiles.create(botId, action.profile).pipe(Effect.mapError((error) => new Failed({ reason: error.message })));
+				return { created: created.name };
+			}
 			case "open": {
 				const current = yield* opened(botId, yield* choose(botId, action.profile), false);
 				yield* current.view.open(action.url);
@@ -335,17 +354,17 @@ const make = Effect.gen(function* () {
 				return yield* look(botId);
 			}
 			case "login":
-				return yield* login(botId);
+				return yield* login(botId, action.reason);
 			case "signup": {
 				const current = yield* started(botId);
 				const registration = yield* current.view.registration;
 				if (!registration) {
-					return yield* handoff(botId, "Confira o cadastro e os campos que o site pede.");
+					return yield* handoff(botId, action.reason);
 				}
 				if (Option.isSome(yield* profiles.login(current.profile.id, registration.origin))) {
 					return yield* new Failed({ reason: "Já existe um login neste perfil. Use outro perfil para uma nova conta." });
 				}
-				return yield* handoff(botId, "Escolha os dados da nova conta e confirme o cadastro.", true);
+				return yield* handoff(botId, action.reason, true);
 			}
 			case "handoff":
 				return yield* handoff(botId, action.reason);
@@ -404,7 +423,7 @@ const make = Effect.gen(function* () {
 		Effect.flatMap((map) => Effect.forEach([...map.keys()], close, { discard: true })),
 	));
 
-	return Service.of({ browse, visit, visible, present, waiting, answer, close, erase, forget, watch });
+	return Service.of({ browse, visit, visible, present, waiting, answer, close, erase, checkAccess, watch });
 });
 
 export const layer = Layer.effect(Service, make);

@@ -20,6 +20,14 @@ export const Profile = Schema.Struct({
 });
 export type Profile = typeof Profile.Type;
 
+export const ManagedProfile = Schema.Struct({
+	...Profile.fields,
+	source: Schema.NullOr(Schema.String),
+	bots: Schema.Array(Bot.Id),
+	forNewBots: Schema.Boolean,
+});
+export type ManagedProfile = typeof ManagedProfile.Type;
+
 export const SignupField = Schema.Literals(["name", "first", "last", "handle"]);
 export type SignupField = typeof SignupField.Type;
 export const SignupData = Schema.Struct({ name: Schema.String, first: Schema.String, last: Schema.String, handle: Schema.String });

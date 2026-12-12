@@ -1,4 +1,5 @@
 import * as Bot from "@mimo/contracts/bot";
+import * as BrowserContract from "@mimo/contracts/browser";
 import * as Conversation from "@mimo/contracts/conversation";
 import type * as ToolResults from "@mimo/contracts/tools";
 import * as Tool from "effect/ai/Tool";
@@ -47,7 +48,7 @@ export class Turn extends Context.Service<Turn, {
 	readonly memories: Memory.Turn;
 	readonly speak: (speech: Speech) => Effect.Effect<void, string>;
 	readonly ask: (input: AskInput) => Effect.Effect<ToolResults.AskReply, string>;
-	readonly approve: (toolName: string, input: unknown) => Effect.Effect<boolean>;
+	readonly approve: (toolName: string, input: unknown, message: string) => Effect.Effect<boolean>;
 	readonly inquire: (form: Conversation.Form) => Effect.Effect<Inquiry>;
 }>()("Toolkit.Turn") {}
 
@@ -133,7 +134,9 @@ const ReadHistory = make("read_history", "Lê as mensagens originais da mesma co
 
 const ListAccounts = makeEmpty("list_accounts", "Lista os endereços das contas de Gmail conectadas.");
 
-const ConnectGmail = makeEmpty("connect_gmail", "Pede à pessoa para conectar uma conta do Gmail e espera a resposta dela. Use quando não houver conta conectada ou a autorização tiver expirado. Ela pode recusar.");
+const RequestMessage = described(Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Mensagem do cartão para a pessoa, no tom da conversa. Peça autorização e explique em uma ou duas frases o que pretende fazer e por quê. Não inclua segredos. Não faz parte do e-mail.");
+
+const ConnectGmail = make("connect_gmail", "Pede à pessoa para conectar uma conta do Gmail e espera a resposta dela. Use quando não houver conta conectada ou a autorização tiver expirado. Ela pode recusar.", { message: RequestMessage });
 
 const DisconnectGmail = make("disconnect_gmail", "Desconecta uma conta do Gmail: apaga a conta guardada e revoga o acesso no Google.", {
 	account: Account,
@@ -159,6 +162,7 @@ const CreateDraft = make("create_draft", "Cria um rascunho no Gmail sem enviar n
 });
 
 const SendEmail = make("send_email", "Envia um e-mail. Com threadId, a mensagem entra naquela thread como resposta. A pessoa confirma o envio antes de sair, e a ação fica registrada.", {
+	message: RequestMessage,
 	account: Account,
 	threadId: Schema.optionalKey(ThreadId),
 	to: described(Schema.NonEmptyString, "Destinatários separados por vírgula."),
@@ -199,15 +203,15 @@ const DeleteRoutine = make("delete_routine", "Apaga uma rotina.", {
 	routine: described(Routines.Name, "O nome da rotina."),
 });
 
-const Browse = make("browse", "Usa um navegador que a pessoa vê. Toda ação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. No formulário de entrada, use login uma vez. Ele usa o acesso autorizado ou pede ajuda à pessoa. Para criar uma conta a pedido da pessoa, use signup no formulário de cadastro. O mimo pede os dados e a confirmação. Para código ou captcha, use handoff.", {
-	action: described(Schema.Literals(["open", "look", "click", "fill", "press", "scroll", "login", "signup", "handoff", "close"]), "O que fazer na página."),
+const Browse = make("browse", "Use list_profiles para consultar seus perfis e create_profile para criar um perfil separado, sem abrir um site. Cada ação de navegação devolve a página em texto, com um ref por elemento que aceita clique. Comece com open, leia o resultado e use os refs do último look. No formulário de entrada, use login uma vez. Ele usa o acesso autorizado ou pede ajuda à pessoa. Para criar uma conta a pedido da pessoa, use signup no formulário de cadastro. O mimo pede os dados e a confirmação. Para código ou captcha, use handoff.", {
+	action: described(Schema.Literals(["list_profiles", "create_profile", "open", "look", "click", "fill", "press", "scroll", "login", "signup", "handoff", "close"]), "O que fazer na página."),
 	url: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^https?:\/\//u)), "Para open: o endereço completo, com https://.")),
-	profile: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)), "Para open: o nome do perfil do navegador, com os logins dele. Obrigatório quando você tem mais de um perfil; sem ele, a página continua no perfil que já está aberto.")),
+	profile: Schema.optionalKey(described(BrowserContract.ProfileName, "Para create_profile: nome do novo perfil. Para open: nome do perfil a usar, obrigatório se houver mais de um.")),
 	ref: Schema.optionalKey(described(Schema.String.check(Schema.isPattern(/^e\d+$/u, { message: "Use um ref como e12, copiado do último look." })), "Para click e fill: o ref do elemento, como e12.")),
 	text: Schema.optionalKey(described(Schema.String.check(Schema.isMaxLength(20_000)), "Para fill: o texto que entra no campo, no lugar do que estiver lá.")),
 	key: Schema.optionalKey(described(Browser.Key, "Para press: a tecla.")),
 	direction: Schema.optionalKey(described(Browser.Direction, "Para scroll: o lado.")),
-	reason: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Para handoff: o que você precisa que a pessoa faça, em uma frase.")),
+	reason: Schema.optionalKey(described(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)), "Obrigatório em login, signup e handoff: escreva para a pessoa qual site abrir, o que fazer nele e por que isso é necessário na tarefa atual. Não inclua segredos.")),
 });
 
 const ListBots = makeEmpty("list_bots", "Lista os outros bots da pessoa, com o propósito de cada um.");
@@ -394,9 +398,9 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 		}),
 		send_email: Effect.fn("Toolkit.send_email")(function* (input) {
 			const turn = yield* Turn;
-			const { account: query, ...letter } = input;
+			const { account: query, message, ...letter } = input;
 			const email = yield* account(query);
-			if (!(yield* turn.approve("send_email", input))) {
+			if (!(yield* turn.approve("send_email", { account: email, ...letter }, message))) {
 				return yield* Effect.fail("A pessoa não aprovou este envio, ou o turno foi interrompido.");
 			}
 			const action: Actions.Action = { kind: "send_email", botId: turn.chat.botId, account: email, summary: `para ${letter.to}: ${letter.subject}` };
@@ -451,6 +455,10 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 			const turn = yield* Turn;
 			const action = yield* Effect.gen(function* (): Effect.fn.Return<Browser.Action, string> {
 				switch (input.action) {
+					case "list_profiles":
+						return { action: "list_profiles" };
+					case "create_profile":
+						return { action: "create_profile", profile: yield* need(input.profile, "profile") };
 					case "open":
 						return { action: "open", url: yield* need(input.url, "url"), ...input.profile !== undefined && { profile: input.profile } };
 					case "click":
@@ -463,9 +471,8 @@ export const handlers = Tools.toLayer(Effect.gen(function* () {
 						return { action: "scroll", direction: yield* need(input.direction, "direction") };
 					case "login":
 					case "signup":
-						return { action: input.action };
 					case "handoff":
-						return { action: "handoff", reason: yield* need(input.reason, "reason") };
+						return { action: input.action, reason: yield* need(input.reason, "reason") };
 					case "close":
 						return { action: "close" };
 					case "look":

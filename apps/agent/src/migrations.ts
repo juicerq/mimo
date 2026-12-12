@@ -365,123 +365,80 @@ const browserSites = Effect.gen(function* () {
 	)`;
 });
 
-const learning = Effect.gen(function* () {
+const sharedProfiles = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`ALTER TABLE provider_sessions ADD memoryHash text`;
-	yield* sql`ALTER TABLE memories ADD skill text COLLATE NOCASE`;
-	yield* sql`ALTER TABLE memories ADD version integer NOT NULL DEFAULT 0`;
-	yield* sql`ALTER TABLE memories ADD changed integer NOT NULL DEFAULT 0`;
-	yield* sql`CREATE UNIQUE INDEX skill_name ON memories (botId, skill)`;
-	yield* sql`CREATE INDEX memory_recent ON memories (botId, changed, position)`;
-	yield* sql`CREATE TABLE skill_versions (
-		botId text NOT NULL,
-		position integer NOT NULL,
-		version integer NOT NULL,
-		skill text,
-		text text NOT NULL,
-		PRIMARY KEY (botId, position, version),
-		FOREIGN KEY (botId, position) REFERENCES memories(botId, position) ON DELETE CASCADE
+	yield* sql`ALTER TABLE browser_sites RENAME TO private_sites`;
+	yield* sql`ALTER TABLE browser_profiles RENAME TO private_profiles`;
+	yield* sql`CREATE TABLE browser_profiles (
+		id text PRIMARY KEY NOT NULL,
+		name text NOT NULL,
+		createdAt text NOT NULL,
+		source text
 	)`;
-	yield* sql`CREATE VIRTUAL TABLE memory_search USING fts5(skill, text, content='memories', tokenize='unicode61 remove_diacritics 2')`;
-	yield* sql`INSERT INTO memory_search(memory_search) VALUES('rebuild')`;
-	yield* sql`CREATE TRIGGER memory_insert AFTER INSERT ON memories BEGIN
-		INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
-	END`;
-	yield* sql`CREATE TRIGGER memory_delete AFTER DELETE ON memories BEGIN
-		INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
-	END`;
-	yield* sql`CREATE TRIGGER memory_update AFTER UPDATE ON memories BEGIN
-		INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
-		INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
-	END`;
-});
-
-const archive = Effect.gen(function* () {
-	const sql = yield* SqlClient.SqlClient;
-	yield* sql`ALTER TABLE compactions ADD titles text NOT NULL DEFAULT '[]'`;
-	yield* sql`CREATE INDEX compactions_by_chat ON compactions (conversationId, seq)`;
-	yield* sql`CREATE TABLE archive_entries (
-		id integer PRIMARY KEY,
-		conversationId text NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-		messageId integer NOT NULL,
-		spoken integer NOT NULL,
-		kind text NOT NULL,
-		text text NOT NULL,
-		UNIQUE(conversationId, messageId)
+	yield* sql`INSERT INTO browser_profiles SELECT p.id, p.name, p.createdAt, b.name
+		FROM private_profiles p JOIN bots b ON b.id = p.botId ORDER BY p.rowid`;
+	yield* sql`CREATE TABLE browser_access (
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,
+		PRIMARY KEY (botId, profileId)
 	)`;
-	yield* sql`CREATE VIRTUAL TABLE archive_search USING fts5(text, content='archive_entries', content_rowid='id', tokenize='trigram remove_diacritics 1')`;
-	yield* sql`CREATE TRIGGER archive_insert AFTER INSERT ON archive_entries BEGIN
-		INSERT INTO archive_search(rowid, text) VALUES(new.id, new.text);
-	END`;
-	yield* sql`CREATE TRIGGER archive_delete AFTER DELETE ON archive_entries BEGIN
-		INSERT INTO archive_search(archive_search, rowid, text) VALUES('delete', old.id, old.text);
-	END`;
-	yield* sql`CREATE TABLE experiences (
-		conversationId text NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-		last integer NOT NULL,
-		span integer NOT NULL,
-		title text NOT NULL,
-		firstMessage integer NOT NULL,
-		nextMessage integer NOT NULL,
-		cut integer NOT NULL,
-		start integer NOT NULL,
-		PRIMARY KEY(conversationId, last, span)
+	yield* sql`INSERT INTO browser_access SELECT botId, id FROM private_profiles`;
+	yield* sql`CREATE TABLE browser_default (
+		slot integer PRIMARY KEY CHECK (slot = 1),
+		profileId text REFERENCES browser_profiles(id) ON DELETE SET NULL
 	)`;
-});
-
-const recall = Effect.gen(function* () {
-	const sql = yield* SqlClient.SqlClient;
-	yield* sql`CREATE TABLE memory_changes (
-		id integer PRIMARY KEY,
-		botId text NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
-		changed integer NOT NULL,
-		signatures text NOT NULL
+	yield* sql`CREATE TRIGGER default_browser_access AFTER INSERT ON bots BEGIN
+		INSERT INTO browser_access SELECT NEW.id, profileId FROM browser_default WHERE profileId IS NOT NULL;
+	END`;
+	yield* sql`CREATE TABLE browser_sites (
+		profileId text NOT NULL REFERENCES browser_profiles(id) ON DELETE cascade,
+		origin text NOT NULL,
+		sealed text,
+		PRIMARY KEY (profileId, origin)
 	)`;
-	yield* sql`CREATE INDEX changes_by_bot ON memory_changes (botId, id)`;
-	yield* sql`CREATE TABLE skill_merges (
-		id integer PRIMARY KEY,
-		botId text NOT NULL,
-		position integer NOT NULL,
-		version integer NOT NULL,
-		UNIQUE(botId, position, version),
-		FOREIGN KEY (botId, position, version) REFERENCES skill_versions(botId, position, version) ON DELETE CASCADE
-	)`;
-	yield* sql`ALTER TABLE memories ADD merged integer REFERENCES skill_merges(id) ON DELETE CASCADE`;
-	yield* sql`ALTER TABLE memories ADD aliases text NOT NULL DEFAULT ''`;
-	yield* sql`ALTER TABLE skill_versions ADD aliases text NOT NULL DEFAULT ''`;
-	yield* sql`ALTER TABLE archive_entries ADD at integer NOT NULL DEFAULT 0`;
-	yield* sql`CREATE INDEX merged_skills ON memories (merged) WHERE merged IS NOT NULL`;
-	yield* sql`CREATE INDEX recent_skills ON memories (botId, changed, position) WHERE skill IS NOT NULL AND merged IS NULL`;
-	yield* sql`DROP INDEX skill_name`;
-	yield* sql`DROP INDEX memory_text`;
-	yield* sql`CREATE UNIQUE INDEX skill_name ON memories (botId, skill) WHERE merged IS NULL`;
-	yield* sql`CREATE UNIQUE INDEX memory_text ON memories (botId, text) WHERE merged IS NULL`;
-	yield* sql`DROP TRIGGER memory_insert`;
-	yield* sql`DROP TRIGGER memory_update`;
-	yield* sql`DROP TRIGGER memory_delete`;
-	yield* sql`DROP TABLE memory_search`;
-	yield* sql`CREATE VIEW current_memories AS SELECT rowid, * FROM memories WHERE merged IS NULL`;
-	yield* sql`CREATE VIRTUAL TABLE memory_search USING fts5(skill, text, aliases, content='current_memories', tokenize='unicode61 remove_diacritics 2')`;
-	yield* sql`INSERT INTO memory_search(memory_search) VALUES('rebuild')`;
-	yield* sql`CREATE TRIGGER memory_insert AFTER INSERT ON memories WHEN new.merged IS NULL BEGIN
-		INSERT INTO memory_search(rowid, skill, text, aliases) VALUES(new.rowid, new.skill, new.text, new.aliases);
-	END`;
-	yield* sql`CREATE TRIGGER memory_delete AFTER DELETE ON memories WHEN old.merged IS NULL BEGIN
-		INSERT INTO memory_search(memory_search, rowid, skill, text, aliases) VALUES('delete', old.rowid, old.skill, old.text, old.aliases);
-	END`;
-	yield* sql`CREATE TRIGGER memory_update AFTER UPDATE ON memories BEGIN
-		INSERT INTO memory_search(memory_search, rowid, skill, text, aliases) SELECT 'delete', old.rowid, old.skill, old.text, old.aliases WHERE old.merged IS NULL;
-		INSERT INTO memory_search(rowid, skill, text, aliases) SELECT new.rowid, new.skill, new.text, new.aliases WHERE new.merged IS NULL;
-	END`;
+	yield* sql`INSERT INTO browser_sites SELECT profileId, origin, sealed FROM private_sites`;
+	yield* sql`DROP TABLE private_sites`;
+	yield* sql`DROP TABLE private_profiles`;
 });
 
 const notebook = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`DROP TABLE archive_entries`;
-	yield* sql`DROP TABLE archive_search`;
-	yield* sql`DROP TABLE experiences`;
-	yield* sql`DROP TABLE memory_changes`;
-	yield* sql`UPDATE memories SET aliases = '' WHERE aliases <> ''`;
+	if (!(yield* tableExists("browser_access"))) {
+		yield* sharedProfiles;
+	}
+	if (yield* tableExists("memory_summaries")) {
+		return;
+	}
+	if (yield* tableExists("archive_entries")) {
+		yield* sql`DROP TABLE archive_entries`;
+		yield* sql`DROP TABLE archive_search`;
+		yield* sql`DROP TABLE experiences`;
+	}
+	if (yield* tableExists("memory_changes")) {
+		yield* sql`DROP TABLE memory_changes`;
+		yield* sql`UPDATE memories SET aliases = '' WHERE aliases <> ''`;
+	} else {
+		yield* sql`CREATE VIEW current_memories AS SELECT rowid, * FROM memories`;
+	}
+	if (!(yield* columnExists("memories", "skill"))) {
+		yield* sql`ALTER TABLE provider_sessions ADD memoryHash text`;
+		yield* sql`ALTER TABLE memories ADD skill text COLLATE NOCASE`;
+		yield* sql`ALTER TABLE memories ADD changed integer NOT NULL DEFAULT 0`;
+		yield* sql`CREATE UNIQUE INDEX skill_name ON memories (botId, skill)`;
+		yield* sql`CREATE INDEX memory_recent ON memories (botId, changed, position)`;
+		yield* sql`CREATE VIRTUAL TABLE memory_search USING fts5(skill, text, content='memories', tokenize='unicode61 remove_diacritics 2')`;
+		yield* sql`INSERT INTO memory_search(memory_search) VALUES('rebuild')`;
+		yield* sql`CREATE TRIGGER memory_insert AFTER INSERT ON memories BEGIN
+			INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
+		END`;
+		yield* sql`CREATE TRIGGER memory_delete AFTER DELETE ON memories BEGIN
+			INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
+		END`;
+		yield* sql`CREATE TRIGGER memory_update AFTER UPDATE ON memories BEGIN
+			INSERT INTO memory_search(memory_search, rowid, skill, text) VALUES('delete', old.rowid, old.skill, old.text);
+			INSERT INTO memory_search(rowid, skill, text) VALUES(new.rowid, new.skill, new.text);
+		END`;
+	}
 	yield* sql`ALTER TABLE bots ADD memoryRevision integer NOT NULL DEFAULT 0`;
 	yield* sql`CREATE TABLE memory_summaries (
 		botId text NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
@@ -507,8 +464,6 @@ export const all = {
 	"12_conversation_indexes": conversationIndexes,
 	"13_session_instructions": sessionInstructions,
 	"14_browser_sites": browserSites,
-	"15_learning": learning,
-	"16_archive": archive,
-	"17_recall": recall,
-	"18_notebook": notebook,
+	"15_shared_profiles": sharedProfiles,
+	"19_notebook": notebook,
 };

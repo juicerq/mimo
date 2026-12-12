@@ -184,7 +184,7 @@ export const LoginForm = Html.component({
 					),
 				),
 			h.p.class("text-xs leading-relaxed text-muted-foreground").children(model.automatic
-				? "Este bot poderá entrar neste site com este perfil sem pedir sua chave. O cofre do sistema protege a senha."
+				? "Os bots com acesso ao perfil poderão entrar neste site sem pedir sua chave. O cofre do sistema protege a senha."
 				: "Escolha uma chave de pelo menos 12 caracteres. Você precisará dela a cada preenchimento."),
 			!model.automatic && h.div.class("space-y-2").children(
 				input("key", "Chave pessoal"),

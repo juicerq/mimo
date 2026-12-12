@@ -16,6 +16,7 @@ import type * as View from "effect/ui/View";
 import * as Html from "effect/ui/html/Html";
 import * as Api from "./api.ts";
 import { Avatar } from "./avatar.ts";
+import * as Browsing from "./browsing.ts";
 import { Approval, Bubble, Connect, Fields, Handoff, Inquiry } from "./cards.ts";
 import * as Feed from "./feed.ts";
 import { File } from "./files.ts";
@@ -141,15 +142,19 @@ const Reveal = Mount.make("Reveal", {}, (node: HTMLElement) =>
 
 const decodeForm = Schema.decodeUnknownOption(Conversation.Form);
 
-const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literals(["login", "signup"]) }));
+const decodeConnect = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.NonEmptyString }));
+const connectMessage = (input: unknown) => Option.match(decodeConnect(input), { onNone: () => "Conexão com o Gmail", onSome: ({ message }) => message });
+
+const decodeLogin = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literals(["login", "signup"]), reason: Schema.optionalKey(Schema.NonEmptyString) }));
 const decodeHandoff = Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("handoff"), reason: Schema.NonEmptyString }));
 
 const handoffReason = (row: Feed.Row): string | null => {
 	if (row.kind !== "tool" || row.name !== BROWSE) {
 		return null;
 	}
-	if (row.result === null && Option.isSome(decodeLogin(row.input))) {
-		return "Confira o login neste site.";
+	const login = decodeLogin(row.input);
+	if (row.result === null && Option.isSome(login)) {
+		return login.value.reason ?? "Acesso ao site";
 	}
 	return Option.match(decodeHandoff(row.input), { onNone: () => null, onSome: ({ reason }) => reason });
 };
@@ -242,14 +247,18 @@ const toolView = (h: Tags, row: Kind<"tool">, busy: boolean) => {
 
 const spacing = (joined: boolean): string => (joined ? "mt-1.5" : "mt-5");
 
+const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+const messageTime = (at: number | null) => at === null ? {} : { "data-hour": HOURS.format(at) };
+
 const youView = (h: Tags, row: Kind<"you">, botId: Bot.Id, joined: boolean) => {
 	if (row.images.length === 0 && row.from === null) {
-		return Bubble(h, "you", { joined }).children(row.text);
+		return Bubble(h, "you", { joined }).attrs(messageTime(row.at)).children(row.text);
 	}
 	return h.div.class("flex flex-col items-end gap-1.5", spacing(joined)).children(
 		row.from !== null && h.span.class("text-xs text-muted-foreground").children("Agente externo: ", h.strong.class("font-medium text-foreground").children(row.from)),
 		Media(h, botId, row.images, "you"),
-		row.text !== "" && Bubble(h, "you", { flush: true }).children(row.text),
+		row.text !== "" && Bubble(h, "you", { flush: true }).attrs(messageTime(row.at)).children(row.text),
 	);
 };
 
@@ -278,17 +287,15 @@ const partsView = (h: Tags, row: Kind<"reply">) => {
 	const trailing = parts.at(-1)?.table !== false && row.files.length > 0;
 	return [
 		...parts.map((part, index) =>
-			Bubble(h, "bot", { flush: true, wide: wide || part.table })
+			Bubble(h, "bot", { flush: true, wide: wide || part.table }).attrs(messageTime(row.at))
 				.key(`part:${index}`)
 				.children(
 					h.div.class("markdown").children(Prose(h, part)),
 					index === parts.length - 1 && !part.table && filesView(h, row, true),
 				)),
-		trailing && Bubble(h, "bot", { flush: true }).key("files").children(filesView(h, row, false)),
+		trailing && Bubble(h, "bot", { flush: true }).attrs(messageTime(row.at)).key("files").children(filesView(h, row, false)),
 	];
 };
-
-const HOURS = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
 const replyView = (h: Tags, row: Kind<"reply">, botId: Bot.Id, place: Place, name: string, beside: string | null) => {
 	const pages = [...new Set(row.media.filter(Conversation.isPageName))];
@@ -508,7 +515,7 @@ const rowView = (h: Tags, row: Feed.Row, index: number, scope: Scope, place: Pla
 		return lane(h, bubble, Approval(h, { key: row.approval.id, props: { botId: scope.botId, name: scope.name, approval: row.approval, outcome: row.outcome } })).key(key);
 	}
 	if (row.kind === "tool" && row.name === CONNECT_GMAIL) {
-		return lane(h, bubble, Connect(h, { key: `connect:${key}`, props: { result: row.result } })).key(key);
+		return lane(h, bubble, Connect(h, { key: `connect:${key}`, props: { result: row.result, message: connectMessage(row.input) } })).key(key);
 	}
 	const reason = handoffReason(row);
 	if (reason !== null && row.kind === "tool") {
@@ -674,7 +681,8 @@ interface Viewing {
 	readonly since: Unseen | null;
 }
 
-const quiet = (row: Feed.Row | undefined): boolean => row !== undefined && botBubble(row);
+const quiet = (row: Feed.Row | undefined): boolean =>
+	(row?.kind === "reply" && row.at === null) || (row?.kind === "tool" && row.result === null && !verbose(row));
 
 const briefActivity = (rows: readonly Feed.Row[], preparing: string | null): string | null => {
 	const last = rows.at(-1);
@@ -688,7 +696,7 @@ const briefActivity = (rows: readonly Feed.Row[], preparing: string | null): str
 		return Tools.doing(last.name);
 	}
 	const visible = rows.findLast((row) => !verbose(row));
-	if (quiet(visible) && !(visible?.kind === "reply" && visible.reminderAt !== null)) {
+	if (quiet(visible)) {
 		return null;
 	}
 	return "Pensando";
@@ -728,6 +736,19 @@ const arrange = (feed: Feed.Feed, rows: readonly Feed.Row[], start: number, shif
 	};
 };
 
+const isEmpty = (feed: Feed.Feed, rows: readonly Feed.Row[]) => rows.length === 0 && feed.turn === "idle";
+
+const pendingBrowser = (h: Tags, props: { readonly botId: Bot.Id; readonly askedBy: Bot.Id | null; readonly name: string }, pages: Parameters<typeof Browsing.find>[0], rows: readonly Feed.Row[], start: number) => {
+	if (props.askedBy !== null) {
+		return null;
+	}
+	const reason = Option.getOrNull(Browsing.find(pages, props.botId))?.asking;
+	if (!reason || rows.slice(start).some((row) => row.kind === "tool" && row.result === null && handoffReason(row) !== null)) {
+		return null;
+	}
+	return lane(h, { name: props.name, face: true }, Handoff(h, { key: "pending", props: { botId: props.botId, reason, result: null } }));
+};
+
 export const Transcript = Html.component({
 	name: "Transcript",
 	props: Schema.Struct({
@@ -745,6 +766,7 @@ export const Transcript = Html.component({
 	events: TranscriptEvents,
 	slots: ["dock"],
 	queries: {
+		pages: { query: Browsing.Watch, args: () => ({}) },
 		feed: { query: Watch, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedFeed() },
 		preparing: { query: Preparing, args: ({ props }) => ({ botId: props.botId, askedBy: props.askedBy }), onChange: () => TranscriptMessage.ChangedPreparing() },
 	},
@@ -822,11 +844,12 @@ export const Transcript = Html.component({
 		const feed = AsyncResult.getOrElse(h.queries.feed, () => Feed.empty);
 		const live = AsyncResult.getOrElse(h.queries.preparing, () => null);
 		const { rows, merged, shift } = laidOut(feed, model.older, h.props.failures, live ?? model.preview);
-		const empty = rows.length === 0 && feed.turn === "idle";
 		const target = rows.findIndex((row) => isFound(row, h.props.found));
 		const start = startOf(rows, model.from, target);
 		const preparing = live?.kind === "tool" ? live.toolName : null;
 		const { entries, cut, entryView, thinking, activity } = arrange(feed, rows, start, shift, h.props, preparing);
+		const pending = pendingBrowser(h, h.props, h.queries.pages, rows, start);
+		const empty = pending === null && isEmpty(feed, rows);
 		return h.div.class(SCROLL).attr("data-scroller", "").children(
 			feed.ready && empty && emptyView(h, name).onMount(painted),
 			feed.ready &&
@@ -836,10 +859,11 @@ export const Transcript = Html.component({
 					entries.slice(0, cut).map((entry, position) => entryView(h, entry, position)),
 					cut < entries.length && h.div.key("since").class(SINCE).children("Desde que você saiu"),
 					entries.slice(cut).map((entry, offset) => entryView(h, entry, cut + offset)),
+					pending,
 					activity !== null && typing(h, name, activity).key("activity"),
 					thinking && Progress(h, { key: `thinking:${feed.startedAt ?? 0}`, props: { text: thinkingText(preparing), since: feed.startedAt ?? 0 } }),
 				),
 			h.div.class(DOCK).children(h.slots.dock),
 		);
 	},
-}).pipe(Component.provide(Layer.mergeAll(Watch.layer, Preparing.layer)));
+}).pipe(Component.provide(Layer.mergeAll(Watch.layer, Preparing.layer, Browsing.Watch.layer)));

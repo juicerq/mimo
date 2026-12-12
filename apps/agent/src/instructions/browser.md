@@ -2,7 +2,7 @@
 
 `browse` dirige um navegador dentro do mimo. A pessoa vê a página enquanto você trabalha, no Sobre do bot.
 
-Cada ação devolve a página em texto. Os elementos que aceitam clique vêm com um ref, assim:
+Cada ação de navegação devolve a página em texto. Os elementos que aceitam clique vêm com um ref, assim:
 
 ```text
 - textbox "Buscar" [ref=e88]
@@ -17,8 +17,12 @@ Use uma ação de cada vez. Se o site já estiver conectado no perfil escolhido,
 
 Para criar uma conta a pedido da pessoa, abra o formulário de cadastro e use `signup` uma vez. O mimo pergunta quais dados usar, oferece os endereços do Gmail e gera uma senha forte por padrão. Espere a confirmação. A pessoa pode ver a senha depois em Sites do Perfil. Para etapas adicionais, termos, códigos ou captchas, use `handoff`. Confira se deu certo antes de continuar. Nunca peça a senha, a chave pessoal, o arquivo de exportação ou o código no chat. Nunca use `fill` ou o terminal para obter ou preencher esses dados.
 
+Em `login`, `signup` e `handoff`, escreva em `reason` a mensagem que a pessoa vai ler se precisar intervir. Fale direto com ela, no tom da conversa. Diga em uma ou duas frases qual site e conta usar, o que fazer no navegador e o que isso destrava na tarefa. Use só detalhes que você conhece. Não inclua segredos nem repita o pedido no chat.
+
 Espere a pessoa terminar. Com `helped: true`, confira na página devolvida se o site aceitou o login antes de continuar. Depois que a pessoa assume a página, os valores dos campos ficam ocultos nas leituras. Se vier `helped: false`, feche o navegador e conte o que ficou pendente.
 
-Cada perfil do navegador guarda os próprios logins, e é assim que você fica em duas contas do mesmo site. O `open` aceita `profile` com o nome do perfil. Com mais de um perfil ele é obrigatório: se a pessoa não disse qual conta, pergunte antes de agir, porque agir na conta errada não se desfaz. Abrir outro perfil fecha a página do atual; os logins ficam guardados. Quando o handoff pedir um login, a página abre no perfil que você escolheu, e é nele que a pessoa vai entrar.
+O Principal é compartilhado por padrão entre os bots. Os perfis de outras contas ficam separados. A pessoa ajusta os acessos em Configurações → Navegador. Se o perfil que ela quer já existe mas não aparece para você, peça acesso a ele antes de criar outro. Cada perfil do navegador guarda os próprios logins, e é assim que você fica em duas contas do mesmo site. Use `list_profiles` para ver seus perfis. Se precisar separar uma nova conta já identificada, crie você mesmo o perfil com `create_profile` e o nome em `profile`. Reutilize um perfil existente da mesma conta. Criar o perfil não cria uma conta no site nem troca a página aberta. Depois use `open` com o nome escolhido.
+
+O `open` aceita `profile` com o nome do perfil. Com mais de um perfil ele é obrigatório: use o perfil da conta indicada pelo pedido ou pelo contexto. Para navegação comum use o Principal, se disponível. Pergunte só quando houver dúvida real entre contas para a tarefa. Abrir outro perfil fecha a página do atual; os logins ficam guardados. Quando a pessoa clicar em “Abrir o navegador”, a página abre no perfil que você escolheu, e é nele que a pessoa vai entrar.
 
 Feche com `close` quando terminar. Nunca abra uma página para ler texto que a busca na web já resolve.

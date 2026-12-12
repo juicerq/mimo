@@ -518,10 +518,10 @@ export const About = Html.component({
 			return h.div.class("contents");
 		}
 		if (model.page === "memory") {
-			return Memories(h, { props: { botId: h.props.botId, name: bot.value.name }, onEmit: { Closed: () => AboutMessage.BackToAbout() } });
+			return Memories(h, { props: { botId: h.props.botId, name: bot.value.name }, onEmit: { Closed: () => AboutMessage.ClickedAdvanced() } });
 		}
 		if (model.page === "advanced") {
-			return Advanced(h, { props: { botId: h.props.botId }, onEmit: { Closed: () => AboutMessage.BackToAbout() } });
+			return Advanced(h, { props: { botId: h.props.botId }, onEmit: { RequestedMemory: () => AboutMessage.ClickedMemory(), Closed: () => AboutMessage.BackToAbout() } });
 		}
 		const selection = bot.value.model;
 		const options = optionsOf(h.queries.catalog);
@@ -530,9 +530,6 @@ export const About = Html.component({
 			h.div.class("min-h-0 flex-1 overflow-y-auto p-5").children(
 				Preview(h, { props: { botId: h.props.botId } }),
 				Purpose(h, { props: { botId: h.props.botId } }),
-				Button(h, { variant: "outline", class: "mt-3 w-full justify-between" })
-					.on("click", AboutMessage.ClickedMemory())
-					.children("Memória", Icon(h, "chevron-right", "size-4 text-muted-foreground")),
 				Field(h, "Modelo").children(ModelPicker(h, model, selection, options, AsyncResult.getOrElse(h.queries.accounts, () => []), h.props.favorites, AsyncResult.isInitial(h.queries.catalog))),
 				EffortSlider(h, model, selection, effortsOf(options, selection)),
 				Field(h, "Criado").children(h.p.class("text-sm").children(created(bot.value.createdAt))),

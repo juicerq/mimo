@@ -102,11 +102,7 @@ export const Approval = Html.component({
 		const body = rows.filter(([key]) => !EMAIL_LABELS.has(key));
 		const pending = h.isRunning(Api.Answer);
 		return Bubble(h, "bot").attrs({ role: "group", "aria-label": "Confirmar envio" }).children(
-			h.p.children(
-				approval.bot === h.props.name
-					? "Posso enviar este e-mail?"
-					: [h.strong.children(approval.bot), " quer enviar este e-mail. Posso?"],
-			),
+			h.p.children(approval.bot !== h.props.name && h.strong.children(approval.bot, ": "), approval.message ?? "Envio de e-mail"),
 			h.div.class(QUOTE).children(
 				Fields(h, head, { labels: EMAIL_LABELS, class: "font-sans" }),
 				body.map(([key, value]) => h.p.key(key).class("mt-2 whitespace-pre-wrap first:mt-0").children(value)),
@@ -291,9 +287,9 @@ const OpenLink = Command.make("OpenLink", { args: { url: Schema.String, once: Sc
 
 const FocusInput = Mount.make("FocusInput", {}, (node: HTMLInputElement) => Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop)));
 
-const ConnectCard = <M>(h: Html.H<M>, account: string | null) =>
+const ConnectCard = (h: ConnectHtml, account: string | null) =>
 	Bubble(h, "bot").attrs({ role: "group", "aria-label": "Conectar o Gmail" }).children(
-		h.p.children("Preciso da sua conta do Google para isso."),
+		h.p.children(h.props.message),
 		h.div.class(cx(QUOTE, "flex items-center gap-2.5")).children(
 			Icon(h, "mail", "size-5 shrink-0 text-muted-foreground"),
 			h.span.class("min-w-0").children(
@@ -326,7 +322,7 @@ const linkOf = (runs: Runs): { readonly run: number; readonly link: string } | n
 
 const ConnectModel = Schema.Struct({ started: Schema.Boolean, pasting: Schema.Boolean, code: Schema.String, opened: Schema.NullOr(Schema.Int) });
 
-type ConnectHtml = Html.H<typeof ConnectMessage.Type>;
+type ConnectHtml = Html.H<typeof ConnectMessage.Type> & { readonly props: { readonly message: string } };
 
 const connectFinished = (h: ConnectHtml, result: Feed.Result) => {
 	const verdict = connectVerdict(result);
@@ -384,7 +380,7 @@ const connectWaiting = (h: ConnectHtml, model: typeof ConnectModel.Type, link: s
 
 export const Connect = Html.component({
 	name: "Connect",
-	props: Schema.Struct({ result: Schema.NullOr(Feed.Result) }),
+	props: Schema.Struct({ result: Schema.NullOr(Feed.Result), message: Schema.String }),
 	model: ConnectModel,
 	message: ConnectMessage,
 	queries: {
@@ -471,11 +467,7 @@ export const Handoff = Html.component({
 		}
 		const profile = active?.profile ?? null;
 		const card = Bubble(h, "bot").attrs({ role: "group", "aria-label": "Abrir o navegador" }).children(
-			h.p.children("Preciso que você faça uma coisa no navegador."),
-			h.div.class(cx(QUOTE, "flex items-start gap-2.5")).children(
-				Icon(h, "globe", "mt-0.5 size-5 shrink-0 text-muted-foreground"),
-				h.span.class("min-w-0 text-sm").children(active?.asking ?? reason),
-			),
+			h.p.children(active?.asking ?? reason),
 			profile !== null && h.p.class("mt-1.5 text-xs text-muted-foreground").children(`Perfil: ${profile}`),
 		);
 		if (result !== null) {

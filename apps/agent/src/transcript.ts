@@ -166,7 +166,10 @@ export function callKeyOf(resultId: string): string {
 	return resultId.slice(RESULT_PREFIX.length);
 }
 
-export function unanswered(rows: readonly Row[]): readonly { id: string; item: Result }[] {
+export function unanswered(rows: readonly Row[], reason: Conversation.Interruption | null): readonly { id: string; item: Result }[] {
+	const output = JSON.stringify(reason === "message"
+		? { interrupted: "Uma nova mensagem interrompeu a ação antes do resultado. Ela pode ou não ter acontecido." }
+		: { warning: CUT });
 	const answered = new Set(rows.map((row) => row.id));
 	return rows.flatMap((row) => {
 		if (row.item.kind !== "assistant" || row.item.cut) {
@@ -178,7 +181,7 @@ export function unanswered(rows: readonly Row[]): readonly { id: string; item: R
 			if (answered.has(id)) {
 				return [];
 			}
-			const item: Result = { kind: "result", callId: call.id, name: call.name, output: JSON.stringify({ warning: CUT }), failed: false, at };
+			const item: Result = { kind: "result", callId: call.id, name: call.name, output, failed: false, at };
 			return [{ id, item }];
 		});
 	});

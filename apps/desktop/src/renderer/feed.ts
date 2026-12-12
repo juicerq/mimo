@@ -10,6 +10,7 @@ export const Row = Schema.Union([
 	Schema.Struct({ kind: Schema.Literal("you"), seq: Schema.Number, at: Schema.Number, from: Schema.NullOr(Schema.String), text: Schema.String, images: Schema.Array(Schema.String) }),
 	Schema.Struct({
 		kind: Schema.Literal("reply"),
+		at: Schema.NullOr(Schema.Number),
 		seq: Schema.Number,
 		text: Schema.String,
 		media: Schema.Array(Schema.String),
@@ -121,9 +122,9 @@ const EDITS: Edits = {
 	warning: adds((event) => ({ kind: "warning", text: event.text })),
 	routine: adds((event, { seq, at }) => ({ kind: "routine", seq, at, name: event.name, prompt: event.prompt })),
 	resumed: adds(() => ({ kind: "resumed" })),
-	reply: adds((event, { seq }) =>
+	reply: adds((event, { seq, at }) =>
 		event.text || event.media.length > 0 || event.files.length > 0
-			? { kind: "reply", seq, text: event.text, media: event.media, files: event.files, alert: event.alert ?? null, reminderAt: event.reminderAt ?? null }
+			? { kind: "reply", seq, at, text: event.text, media: event.media, files: event.files, alert: event.alert ?? null, reminderAt: event.reminderAt ?? null }
 			: null),
 	tool: adds((event, { seq, at }) => ({ kind: "tool", seq, id: event.id, name: bareName(event.toolName), input: event.input, result: null, at, settledAt: null })),
 	asked: adds((event) => ({ kind: "asked", peer: event.peer, prompt: event.prompt })),
@@ -231,7 +232,7 @@ export const withPreview = (feed: Feed, preparing: Conversation.Preparing): read
 	if (preparing?.kind !== "answer" || feed.awaiting !== preparing.turnId) {
 		return feed.rows;
 	}
-	return [...feed.rows, { kind: "reply", seq: 0, text: preparing.text, media: [], files: [], alert: null, reminderAt: null }];
+	return [...feed.rows, { kind: "reply", seq: 0, at: null, text: preparing.text, media: [], files: [], alert: null, reminderAt: null }];
 };
 
 export const withFailures = (rows: readonly Row[], failures: readonly Failure[]): readonly Row[] => {

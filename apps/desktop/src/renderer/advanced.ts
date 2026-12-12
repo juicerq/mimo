@@ -2,12 +2,12 @@ import * as Bot from "@mimo/contracts/bot";
 import * as Schema from "effect/Schema";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { Profiles } from "./profiles.ts";
+import { BotSites } from "./profiles.ts";
 import { Button, Icon } from "./ui.ts";
 
-const AdvancedEvents = UiSchema.TaggedEnum({ Closed: {} });
+const AdvancedEvents = UiSchema.TaggedEnum({ Closed: {}, RequestedMemory: {} });
 
-const AdvancedMessage = UiSchema.TaggedEnum({ ClickedBackButton: {} });
+const AdvancedMessage = UiSchema.TaggedEnum({ ClickedBackButton: {}, ClickedMemory: {} });
 
 export const Advanced = Html.component({
 	name: "Advanced",
@@ -18,6 +18,7 @@ export const Advanced = Html.component({
 }).make({
 	init: () => ({}),
 	update: {
+		ClickedMemory: ($) => $.emit(AdvancedEvents.RequestedMemory()),
 		ClickedBackButton: ($) => $.emit(AdvancedEvents.Closed()),
 	},
 	view: (h) =>
@@ -31,7 +32,10 @@ export const Advanced = Html.component({
 				h.h2.class("min-w-0 truncate text-[0.8125rem] font-medium").children("Configurações avançadas"),
 			),
 			h.div.class("min-h-0 flex-1 overflow-y-auto p-5").children(
-				Profiles(h, { props: { botId: h.props.botId } }),
+				Button(h, { variant: "outline", class: "mb-5 w-full justify-between" })
+					.on("click", AdvancedMessage.ClickedMemory())
+					.children("Memória", Icon(h, "chevron-right", "size-4 text-muted-foreground")),
+				BotSites(h, { props: { botId: h.props.botId } }),
 			),
 		),
 });

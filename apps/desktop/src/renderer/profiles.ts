@@ -17,8 +17,8 @@ import { Button, cx, FIELD, FocusInput, Icon, MENU_ITEM, MENU_POPUP, MENU_POSITI
 const ignore = (): undefined => {};
 
 const NOTES = {
-	clear: "Remove os sites, as senhas salvas e os dados de navegação deste perfil. Você precisará entrar de novo.",
-	remove: "Apaga o perfil e os logins dele. Isso não volta.",
+	clear: "Remove os sites, as senhas salvas e os dados de navegação deste perfil para todos os bots. Você precisará entrar de novo.",
+	remove: "Apaga o perfil e os logins dele para todos os bots. Isso não volta.",
 } as const;
 
 const ROW = "flex min-h-14 items-center gap-3 px-3 py-2";
@@ -63,7 +63,9 @@ type Mode = typeof Mode.Type;
 const IDLE: Mode = { kind: "idle" };
 
 const RowMessage = UiSchema.TaggedEnum({
-	ToggledSites: {},
+	ToggledAccess: {},
+	ChangedAccess: { botId: Bot.Id, allow: Schema.Boolean },
+	ChangedDefault: {},
 	UpdatedNameInput: { text: Schema.String },
 	SubmittedNameForm: {},
 	PressedEscapeInName: {},
@@ -81,21 +83,47 @@ const settled = Command.match({
 	onFailure: (error: { readonly message: string }) => RowMessage.Failed({ reason: error.message }),
 });
 
+const accessList = (h: Html.H<typeof RowMessage.Type>, profile: Browser.ManagedProfile, bots: readonly Bot.Listed[], busy: boolean) =>
+	h.div.class("space-y-2 px-3 pb-3").children(
+		h.div.class("flex flex-wrap gap-2").children(bots.map((bot) => {
+			const allowed = profile.bots.includes(bot.id);
+			return Button(h, { size: "sm", variant: allowed ? "default" : "outline" })
+				.key(bot.id)
+				.attr("aria-pressed", allowed ? "true" : "false")
+				.disabled(busy)
+				.on("click", RowMessage.ChangedAccess({ botId: bot.id, allow: !allowed }))
+				.children(allowed && Icon(h, "check"), bot.name);
+		})),
+		Button(h, { size: "sm", variant: "ghost" })
+			.attr("aria-pressed", profile.forNewBots ? "true" : "false")
+			.disabled(busy)
+			.on("click", RowMessage.ChangedDefault())
+			.children(profile.forNewBots ? "Parar de dar acesso a novos bots" : "Dar acesso também aos novos bots"),
+	);
+
+const description = (profile: Browser.ManagedProfile, bots: readonly Bot.Listed[]) => {
+	const names = bots.filter((bot) => profile.bots.includes(bot.id)).map((bot) => bot.name);
+	return [profile.source && `Origem: ${profile.source}`, names.join(", ") || "Sem acesso concedido", profile.forNewBots && "Padrão para novos bots"].filter(Boolean).join(" · ");
+};
+
 const Row = Html.component({
 	name: "ProfileRow",
-	props: Schema.Struct({ botId: Bot.Id, profile: Browser.Profile, using: Schema.Boolean, removable: Schema.Boolean }),
+	props: Schema.Struct({ profile: Browser.ManagedProfile }),
+	queries: { bots: { query: Api.Bots, args: () => ({}) } },
 	model: Schema.Struct({ expanded: Schema.Boolean, mode: Mode, draft: Schema.String, menu: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
 	message: RowMessage,
 }).make({
 	init: () => ({ expanded: false, mode: IDLE, draft: "", menu: false, error: null }),
 	update: {
-		ToggledSites: ($) => $.evolve({ expanded: !$.model.expanded }),
+		ChangedAccess: ($, { botId, allow }) => $.evolve({ error: null }).run(Api.ProfileAccess.make({ botId, id: $.props.profile.id, allow }).pipe(settled)),
+		ChangedDefault: ($) => $.evolve({ error: null }).run(Api.DefaultProfile.make({ id: $.props.profile.forNewBots ? null : $.props.profile.id }).pipe(settled)),
+		ToggledAccess: ($) => $.evolve({ expanded: !$.model.expanded }),
 		UpdatedNameInput: ($, { text }) => $.evolve({ draft: text }),
 		SubmittedNameForm: ($) => {
 			if ($.model.mode.kind !== "renaming") {
 				return $.model;
 			}
-			return $.evolve({ error: null }).run(Api.RenameProfile.make({ botId: $.props.botId, id: $.props.profile.id, name: $.model.draft }).pipe(settled));
+			return $.evolve({ error: null }).run(Api.RenameProfile.make({ id: $.props.profile.id, name: $.model.draft }).pipe(settled));
 		},
 		PressedEscapeInName: ($) => $.evolve({ mode: IDLE, draft: "", error: null }),
 		RequestedOpenMenu: ($) => $.evolve({ menu: true }),
@@ -115,7 +143,7 @@ const Row = Html.component({
 			if (mode.kind !== "confirming") {
 				return $.model;
 			}
-			const target = { botId: $.props.botId, id: $.props.profile.id };
+			const target = { id: $.props.profile.id };
 			if (mode.action === "clear") {
 				return $.evolve({ error: null }).run(Api.ClearProfile.make(target).pipe(settled));
 			}
@@ -125,12 +153,13 @@ const Row = Html.component({
 		Failed: ($, { reason }) => $.evolve({ error: reason }),
 	},
 	view: (h, model) => {
-		const { profile, using, removable } = h.props;
+		const { profile } = h.props;
+		const bots = AsyncResult.getOrElse(h.queries.bots, () => []);
 		const busy = h.isRunning(Api.RenameProfile) || h.isRunning(Api.ClearProfile) || h.isRunning(Api.RemoveProfile);
 		const items = [
 			{ value: "rename", label: "Renomear" },
 			{ value: "clear", label: "Limpar logins" },
-			...removable ? [{ value: "remove", label: "Apagar" }] : [],
+			{ value: "remove", label: "Apagar" },
 		];
 		const { mode } = model;
 		const failure = model.error === null ? null : h.p.class("text-xs text-destructive wrap-anywhere").children(model.error);
@@ -170,12 +199,12 @@ const Row = Html.component({
 				Monogram(h, profile.name),
 				h.span.class("flex min-w-0 flex-1 flex-col").children(
 					h.span.class("truncate text-sm").children(profile.name),
-					Status(h, using),
+					h.span.class("text-xs text-muted-foreground wrap-anywhere").children(description(profile, bots)),
 				),
 				Button(h, { size: "xs", variant: "ghost" })
-					.attrs({ "aria-label": `Sites de ${profile.name}`, "aria-expanded": model.expanded ? "true" : "false" })
-					.on("click", RowMessage.ToggledSites())
-					.children("Sites", Icon(h, model.expanded ? "chevron-up" : "chevron-down")),
+					.attrs({ "aria-label": `Acesso a ${profile.name}`, "aria-expanded": model.expanded ? "true" : "false" })
+					.on("click", RowMessage.ToggledAccess())
+					.children("Acesso", Icon(h, model.expanded ? "chevron-up" : "chevron-down")),
 				Menu(h, {
 					props: { open: model.menu, items, modal: false, side: "bottom", align: "end", sideOffset: 4 },
 					onEmit: {
@@ -200,7 +229,7 @@ const Row = Html.component({
 						),
 				}),
 			),
-			model.expanded && Sites(h, { props: { botId: h.props.botId, id: profile.id } }),
+			model.expanded && accessList(h, profile, bots, h.isRunning(Api.ProfileAccess) || h.isRunning(Api.DefaultProfile)),
 			failure !== null && h.div.class("px-3 pb-2").children(failure),
 		);
 	},
@@ -217,12 +246,11 @@ const Message = UiSchema.TaggedEnum({
 
 export const Profiles = Html.component({
 	name: "Profiles",
-	props: Schema.Struct({ botId: Bot.Id }),
+	props: Schema.Struct({}),
 	model: Schema.Struct({ adding: Schema.Boolean, draft: Schema.String, error: Schema.NullOr(Schema.String) }),
 	message: Message,
 	queries: {
-		profiles: { query: Api.ListProfiles, args: ({ props }) => ({ botId: props.botId }) },
-		browsing: { query: Browsing.Watch, args: () => ({}) },
+		profiles: { query: Api.ListProfiles, args: () => ({}) },
 	},
 }).make({
 	init: () => ({ adding: false, draft: "", error: null }),
@@ -231,7 +259,7 @@ export const Profiles = Html.component({
 		UpdatedNameInput: ($, { text }) => $.evolve({ draft: text }),
 		SubmittedNameForm: ($) =>
 			$.evolve({ error: null }).run(
-				Api.CreateProfile.make({ botId: $.props.botId, name: $.model.draft }).pipe(
+				Api.CreateProfile.make({ name: $.model.draft }).pipe(
 					Command.match({
 						onSuccess: () => Message.Succeeded(),
 						onFailure: (error) => Message.Failed({ reason: error.message }),
@@ -244,20 +272,10 @@ export const Profiles = Html.component({
 	},
 	view: (h, model) => {
 		const profiles = AsyncResult.getOrElse(h.queries.profiles, () => []);
-		const using = Browsing.find(h.queries.browsing, h.props.botId);
-		const full = profiles.length >= Browser.MAX_PROFILES;
 		return h.section.attr("aria-label", "Perfis do navegador").children(
-			h.div.class("flex items-baseline justify-between").children(
-				h.h3.class("text-sm font-medium").children("Perfis do navegador"),
-				h.span.class("text-xs text-muted-foreground tabular-nums").attr("title", `No máximo ${Browser.MAX_PROFILES} perfis por bot`).children(`${profiles.length} de ${Browser.MAX_PROFILES}`),
-			),
+			h.p.class("mb-4 text-sm text-muted-foreground").children("Os bots com acesso ao mesmo perfil compartilham os logins. Trocar o Principal de um bot preserva os dados do anterior."),
 			h.div.class("mt-2.5 divide-y overflow-hidden rounded-xl border bg-subtle").children(
-				profiles.map((profile) =>
-					Row(h, {
-						key: profile.id,
-						props: { botId: h.props.botId, profile, using: Option.exists(using, (page) => page.id === profile.id), removable: profiles.length > 1 },
-					})
-				),
+				profiles.map((profile) => Row(h, { key: profile.id, props: { profile } })),
 				model.adding
 					? h.div.class("space-y-1.5 px-3 py-2").children(NameForm(h, {
 						label: "Nome do novo perfil",
@@ -271,14 +289,48 @@ export const Profiles = Html.component({
 					: h.button
 						.attr("type", "button")
 						.class("flex min-h-11 w-full cursor-pointer items-center gap-2 bg-foreground/3 px-3 py-2.5 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-foreground/6 hover:text-foreground focus-visible:bg-foreground/6 focus-visible:text-foreground disabled:cursor-not-allowed disabled:opacity-50")
-						.disabled(full)
 						.on("click", Message.ClickedAddButton())
 						.children(
 							Icon(h, "plus", "size-4 shrink-0"),
-							full ? "Limite de perfis atingido" : "Novo perfil",
+							"Novo perfil",
 						),
 			),
 			model.error !== null && h.p.class("mt-2 text-xs text-destructive wrap-anywhere").children(model.error),
+		);
+	},
+});
+
+const SitesMessage = UiSchema.TaggedEnum({ Toggled: { id: Browser.ProfileId } });
+
+export const BotSites = Html.component({
+	name: "BotSites",
+	props: Schema.Struct({ botId: Bot.Id }),
+	model: Schema.Struct({ open: Schema.NullOr(Browser.ProfileId) }),
+	message: SitesMessage,
+	queries: {
+		profiles: { query: Api.ListProfiles, args: () => ({}) },
+		browsing: { query: Browsing.Watch, args: () => ({}) },
+	},
+}).make({
+	init: () => ({ open: null }),
+	update: { Toggled: ($, { id }) => $.evolve({ open: $.model.open === id ? null : id }) },
+	view: (h, model) => {
+		const { botId } = h.props;
+		const using = Browsing.find(h.queries.browsing, botId);
+		const profiles = AsyncResult.getOrElse(h.queries.profiles, () => []).filter((profile) => profile.bots.includes(botId));
+		return h.section.class("space-y-2").children(
+			h.h3.class("text-sm font-medium").children("Perfis do navegador"),
+			h.p.class("text-xs text-muted-foreground").children("Gerencie os acessos em Configurações → Navegador."),
+			profiles.map((profile) => h.div.key(profile.id).class("rounded-xl border bg-subtle").children(
+				h.div.class(ROW).children(
+					h.span.class("min-w-0 flex-1").children(
+						h.span.class("block truncate text-sm").children(profile.name),
+						Status(h, Option.exists(using, (page) => page.id === profile.id)),
+					),
+					Button(h, { size: "xs", variant: "ghost" }).on("click", SitesMessage.Toggled({ id: profile.id })).children("Sites", Icon(h, model.open === profile.id ? "chevron-up" : "chevron-down")),
+				),
+				model.open === profile.id && Sites(h, { props: { botId, id: profile.id } }),
+			)),
 		);
 	},
 }).pipe(Component.provide(Browsing.Watch.layer));

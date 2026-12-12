@@ -94,18 +94,13 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Browser.present", { payload: { ...BotInput, open: Schema.Boolean, editing: Schema.optionalKey(Schema.Boolean) } }),
 	Rpc.make("Browser.answer", { payload: { ...BotInput, helped: Schema.Boolean } }),
 
-	Rpc.make("Profiles.list", { payload: BotInput, success: Schema.Array(Browser.Profile), error: Bot.Missing }),
-	Rpc.make("Profiles.create", {
-		payload: { ...BotInput, name: Browser.ProfileName },
-		success: Browser.Profile,
-		error: Schema.Union([Bot.Missing, Conversation.Refused]),
-	}),
-	Rpc.make("Profiles.rename", {
-		payload: { ...BotInput, id: Browser.ProfileId, name: Browser.ProfileName },
-		error: Schema.Union([Bot.Missing, Conversation.Refused]),
-	}),
-	Rpc.make("Profiles.clear", { payload: { ...BotInput, id: Browser.ProfileId }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
-	Rpc.make("Profiles.remove", { payload: { ...BotInput, id: Browser.ProfileId }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
+	Rpc.make("Profiles.catalog", { success: Schema.Array(Browser.ManagedProfile) }),
+	Rpc.make("Profiles.access", { payload: { ...BotInput, id: Browser.ProfileId, allow: Schema.Boolean }, error: Schema.Union([Bot.Missing, Conversation.Refused]) }),
+	Rpc.make("Profiles.default", { payload: { id: Schema.NullOr(Browser.ProfileId) }, error: Conversation.Refused }),
+	Rpc.make("Profiles.create", { payload: { name: Browser.ProfileName }, success: Browser.Profile, error: Conversation.Refused }),
+	Rpc.make("Profiles.rename", { payload: { id: Browser.ProfileId, name: Browser.ProfileName }, error: Conversation.Refused }),
+	Rpc.make("Profiles.clear", { payload: { id: Browser.ProfileId }, error: Conversation.Refused }),
+	Rpc.make("Profiles.remove", { payload: { id: Browser.ProfileId }, error: Conversation.Refused }),
 );
 
 export const WindowRpcs = RpcGroup.make(

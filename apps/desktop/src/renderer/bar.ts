@@ -9,6 +9,7 @@ import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { Divider } from "./divider.ts";
 import { ContextMenu } from "effect/ui/kit/ContextMenu";
 import { Dialog } from "effect/ui/kit/Dialog";
 import * as Api from "./api.ts";
@@ -91,6 +92,12 @@ const plain = (text: string): string =>
 		.replaceAll(/\*\*|__|~~|`/gu, "");
 
 const preview = (bot: Bot.Listed): string => {
+	if (bot.state.kind === "waiting") {
+		if (bot.state.tool === "browse") {
+			return "Esperando você no navegador";
+		}
+		return "Esperando você";
+	}
 	if (!bot.last) {
 		return "Sem mensagens ainda";
 	}
@@ -152,7 +159,7 @@ const botButton = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) =
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
-		.attrs(rail ? { title: bot.name } : {})
+		.attrs(rail ? { title: bot.state.kind === "waiting" ? `${bot.name} · ${preview(bot)}` : bot.name } : {})
 		.class(rail ? ITEM_RAIL : ITEM, "text-left hover:surface-sidebar-hover aria-[current=true]:surface-sidebar-active")
 		.on("mousedown", ignore, { preventDefault: "always" })
 		.on("click", BarMessage.ClickedBot({ botId: bot.id }))
@@ -173,7 +180,7 @@ const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) 
 	h.button
 		.attr("type", "button")
 		.attr("aria-current", selected ? "true" : "false")
-		.attr("title", bot.name)
+		.attr("title", bot.state.kind === "waiting" ? `${bot.name} · ${preview(bot)}` : bot.name)
 		.class(
 			"group/tile flex w-full min-w-0 items-center rounded-lg border border-transparent text-sm transition-colors duration-100 outline-none hover:surface-sidebar-hover focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=true]:surface-sidebar-active",
 			rail ? "justify-center p-1" : "flex-col gap-2 px-3 pt-4 pb-3",
@@ -183,6 +190,7 @@ const pinnedTile = (h: View, bot: Bot.Listed, selected: boolean, rail: boolean) 
 		.children(
 			Avatar(h, { name: bot.name, state: bot.state.kind, size: AVATAR, look: "sidebar" }),
 			h.span.class(rail ? "sr-only" : "w-full truncate text-center leading-snug font-medium").children(bot.name),
+			!rail && bot.state.kind === "waiting" && h.span.class("text-xs").children("Esperando você"),
 			h.span.class("sr-only").children(STATE_LABELS[bot.state.kind]),
 		);
 
@@ -286,6 +294,8 @@ const removeDialog = (h: View, removal: typeof Removal.Type, deleting: boolean, 
 			),
 	});
 
+const barDivider = (h: View, empty: boolean, rail: boolean) => !empty && !rail && Divider(h, "bots");
+
 export const Bar = Html
 	.component({
 		name: "Bar",
@@ -384,12 +394,13 @@ export const Bar = Html
 			const selected = h.props.selected;
 			const loadFailure = Option.map(AsyncResult.error(h.queries.bots), (error) => error.message);
 			const draft = model.name.trim();
-			const width = rail ? "w-18" : "w-66";
+			const width = rail ? "w-18" : "relative bots-width";
 
 			return h.aside
 				.attr("aria-label", "Bots")
 				.class(empty ? "absolute bottom-0 left-0 z-10" : `flex shrink-0 flex-col border-r surface-sidebar ${width}`)
 				.children(
+					barDivider(h, empty, rail),
 					!empty && h.header
 						.class("drag flex shrink-0 items-center gap-1", rail ? "flex-col pt-3 pb-1" : "h-bar justify-end px-3")
 						.children(

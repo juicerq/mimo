@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { Divider } from "./divider.ts";
 import { cx, Icon, IconButton } from "./ui.ts";
 
 const SCHEME = "mimo-image";
@@ -16,9 +17,9 @@ const TALLEST = 520;
 const FULLEST = 4000;
 const UNTITLED = "Página";
 const ACTION = "cursor-pointer rounded text-muted-foreground hover:text-foreground focus-visible:outline-2";
-const BESIDE = "flex shrink-0 flex-col border-l bg-background";
-const BESIDE_WIDTH = "w-[min(40rem,48%)]";
-const BESIDE_WIDTH_TIGHT = "w-[min(40rem,42%)]";
+const BESIDE = "relative page-width flex shrink-0 flex-col border-l bg-background";
+const BESIDE_WIDTH = "[--page-default:48%]";
+const BESIDE_WIDTH_TIGHT = "[--page-default:42%]";
 
 export const Mode = Schema.Literals(["beside", "full"]);
 export type Mode = typeof Mode.Type;
@@ -139,6 +140,7 @@ export const Panel = Html.component({
 			.attrs({ "aria-label": title, ...(full ? { role: "dialog", "aria-modal": "true" } : {}) })
 			.class(full ? "fixed inset-0 z-50 flex flex-col bg-background" : cx(BESIDE, tight ? BESIDE_WIDTH_TIGHT : BESIDE_WIDTH))
 			.children(
+				!full && Divider(h, "page"),
 				h.header.class("flex h-11 shrink-0 items-center gap-3 border-b pr-2 pl-4 text-sm").children(
 					h.span.class("min-w-0 flex-1 truncate font-medium").children(title),
 					!full && h.button.attr("type", "button").class(`${ACTION} text-xs`).on("click", PanelMessage.ClickedFull()).children("Tela cheia"),

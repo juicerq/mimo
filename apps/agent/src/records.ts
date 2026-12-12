@@ -607,7 +607,8 @@ const make = Effect.gen(function* () {
 	const seal = Effect.fn("Records.seal")(function* (conversationId: string) {
 		const last = yield* sql`SELECT coalesce(max(seq), 0) AS seq FROM messages WHERE conversationId = ${conversationId} AND json_extract(message, '$.kind') = 'entry'`.pipe(Effect.flatMap(decodeSeqs));
 		const rows = yield* rowsFrom(conversationId, last[0]?.seq ?? 0, Number.MAX_SAFE_INTEGER);
-		const open = Transcript.unanswered(rows);
+		const latest = yield* turnOf(conversationId, false);
+		const open = Transcript.unanswered(rows, Option.isSome(latest) ? latest.value.interruptedBy : null);
 		if (open.length === 0) {
 			return;
 		}
