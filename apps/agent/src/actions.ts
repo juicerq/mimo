@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export interface Action {
-	readonly kind: "send_email" | "delete_routine" | "delete_bot";
+	readonly kind: "send_email" | "send_whatsapp" | "delete_routine" | "delete_bot";
 	readonly botId: Bot.Id;
 	readonly account?: string;
 	readonly summary: string;

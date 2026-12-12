@@ -90,7 +90,7 @@ const select = Effect.fnUntraced(function* (origin: string, source: Extract<Brow
 	return only;
 });
 
-const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
+export const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
 
 const generate = Effect.gen(function* () {
 	const random = yield* SecureRandom.SecureRandom;

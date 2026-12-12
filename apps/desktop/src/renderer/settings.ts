@@ -3,6 +3,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { makeToggleGroup } from "effect/ui/kit/ToggleGroup";
 import { Profiles } from "./profiles.ts";
+import { WhatsApp } from "./whatsapp.ts";
 import { Accounts, Apps } from "./accounts.ts";
 import { Detail, Theme, Width } from "@mimo/contracts/preferences";
 import { DETAIL_NAMES, THEME_NAMES, WIDTH_NAMES } from "./preferences.ts";
@@ -110,7 +111,7 @@ const content = (h: Html.H<SettingsMessage>, pane: Pane, preferences: { readonly
 		case "profiles":
 			return { title: "Perfis do navegador", body: [Profiles(h, {})] };
 		case "apps":
-			return { title: "Aplicativos", body: [Apps(h, {})] };
+			return { title: "Aplicativos", body: [Apps(h, {}), WhatsApp(h, {})] };
 	}
 };
 

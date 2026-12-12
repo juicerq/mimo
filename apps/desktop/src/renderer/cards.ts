@@ -98,7 +98,8 @@ export const Approval = Html.component({
 	},
 	view: (h, model) => {
 		const { approval, outcome } = h.props;
-		const rows = Tools.fields(approval.input, model.whole);
+		const whole = model.whole || approval.toolName === "send_whatsapp";
+		const rows = Tools.fields(approval.input, whole);
 		const head = rows.filter(([key]) => EMAIL_LABELS.has(key));
 		const body = rows.filter(([key]) => !EMAIL_LABELS.has(key));
 		const pending = h.isRunning(Api.Answer);
@@ -107,7 +108,7 @@ export const Approval = Html.component({
 			h.div.class(QUOTE).children(
 				Fields(h, head, { labels: EMAIL_LABELS, class: "font-sans" }),
 				body.map(([key, value]) => h.p.key(key).class("mt-2 whitespace-pre-wrap first:mt-0").children(value)),
-				!model.whole && Tools.long(approval.input) &&
+				!whole && Tools.long(approval.input) &&
 					h.button.attr("type", "button").class(buttonClass("link", "sm", LINK)).on("click", ApprovalMessage.ClickedWhole()).children("ver tudo"),
 			),
 			h.div.class("mt-3 flex justify-end pl-3").children(

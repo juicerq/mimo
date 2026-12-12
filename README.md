@@ -39,7 +39,9 @@ Bots pessoais num app de desktop. Cada um tem nome, memória e uma conversa que 
 | Pesquisa web | Usa a busca do próprio Claude ou do ChatGPT, sem chave nem serviço à parte |
 | Gmail | Lê os não lidos, escreve Rascunhos e responde. Enviar pede Aprovação |
 | Lembretes | Peça “me lembra daqui a um minuto de pôr a frigideira de molho”. A mensagem aparece uma vez na conversa. Se o app estiver fechado na hora, chega ao reabrir |
-| Rotinas | Roda um pedido a cada tantos minutos enquanto o app está aberto |
+| WhatsApp | Experimental: conecte por QR em Configurações → Aplicativos e libere cada conversa para os Bots escolhidos. Cada envio pede Aprovação. Baileys não é oficial e há risco de bloqueio do número |
+| Rotinas | Acompanha respostas em conversas do Gmail sem usar IA quando não há novidades ou executa pedidos periódicos enquanto o app está aberto |
+| Missões | Guarda meta, progresso e próxima ação. Retoma na hora marcada ou por acompanhamento de mensagens |
 | Memória | O Bot guarda o que vale lembrar e consulta notas antigas quando precisa. Em Sobre o bot → Configurações avançadas → Memória você pode buscar, acrescentar, corrigir e remover notas. As mudanças valem a partir da próxima mensagem. As mensagens originais continuam na conversa |
 | Habilidades | Ensine como você faz uma tarefa, por exemplo, “quando fechar a feira, desconte as taxas e separe o líquido por banca”. O Bot também pode aprender um procedimento que deu certo. Você pode ler, editar ou remover cada habilidade na Memória |
 | Anexos | Você cola uma imagem ou um vídeo no campo de mensagem e ele vai junto com o texto. O Bot responde com imagens, vídeos e páginas HTML, que aparecem na conversa |

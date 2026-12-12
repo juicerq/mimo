@@ -9,6 +9,7 @@ import * as Model from "./model.ts";
 import * as Preferences from "./preferences.ts";
 import * as Search from "./search.ts";
 import * as Update from "./update.ts";
+import * as WhatsApp from "./whatsapp.ts";
 import * as Usage from "./usage.ts";
 
 const BotInput = { botId: Bot.Id };
@@ -83,6 +84,8 @@ export const AgentRpcs = RpcGroup.make(
 	Rpc.make("Login.answer", { payload: { target: Login.Target, text: Schema.NonEmptyString } }),
 	Rpc.make("Login.cancel", { payload: { target: Login.Target } }),
 
+	Rpc.make("WhatsApp.settings", { success: WhatsApp.Settings, error: Conversation.Refused }),
+	Rpc.make("WhatsApp.change", { payload: { change: WhatsApp.Change }, error: Conversation.Refused }),
 	Rpc.make("Gmail.accounts", { success: Schema.Array(Schema.String) }),
 	Rpc.make("Gmail.disconnect", {
 		payload: { email: Schema.NonEmptyString },

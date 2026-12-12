@@ -479,6 +479,18 @@ const missions = Effect.gen(function* () {
 	)`;
 });
 
+const whatsapp = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	yield* sql`CREATE TABLE whatsapp_access (
+		botId text NOT NULL REFERENCES bots(id) ON DELETE cascade,
+		chat text NOT NULL,
+		prompt text,
+		cursor integer NOT NULL DEFAULT 0,
+		revision text NOT NULL,
+		PRIMARY KEY (botId, chat)
+	)`;
+});
+
 export const all = {
 	"1_baseline": baseline,
 	"2_transcript": transcript,
@@ -499,4 +511,5 @@ export const all = {
 	"20_mail_watch": mailWatch,
 	"21_site_accounts": siteAccounts,
 	"22_missions": missions,
+	"23_whatsapp": whatsapp,
 };

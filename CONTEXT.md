@@ -98,6 +98,10 @@ _Dono_: as tools, `apps/agent/src/toolkit.ts` (`AskBot`, `ListBots`, `SearchHist
 Uma mensagem que o Bot prepara para aparecer uma vez na conversa com a pessoa. Um intervalo conta a partir do pedido e um horário usa o fuso indicado. O mimo grava o texto no Registro e retira o Lembrete da fila na mesma transação, sem abrir um Turno. Se o app estava fechado na hora, entrega ao reabrir. A pessoa pode consultar ou cancelar os Lembretes pendentes pelo próprio Bot.
 _Dono_: `apps/agent/src/reminders.ts` (`Reminders.Service`, tabela `reminders`), `apps/agent/src/toolkit.ts` (`SetReminder`, `ListReminders`, `CancelReminder`), `packages/contracts/src/conversation.ts` (`reminderAt`) e `apps/desktop/src/renderer/transcript.ts` (`replyView`)
 
+**WhatsApp**:
+Dispositivo experimental vinculado pelo QR em Configurações → Aplicativos. O cofre do sistema protege as chaves e a cópia local das mensagens sincronizadas. A pessoa libera cada conversa para Bots específicos e aprova cada envio. Um acompanhamento reage a novas mensagens recebidas, não às próprias nem à importação de histórico. Desconectar descarta a sessão, o cache de conversas e os acessos. Arquivos baixados e resultados no Registro não são apagados.
+_Dono_: `apps/agent/src/whatsapp.ts` (acessos e acompanhamentos), `apps/desktop/src/main/whatsapp.ts` (conexão Baileys), `apps/desktop/src/main/whatsapp-store.ts` (cofre local), `apps/desktop/src/renderer/whatsapp.ts` (configurações), `packages/contracts/src/whatsapp.ts` e `apps/agent/src/toolkit.ts`
+
 **Missão**:
 Uma responsabilidade contínua atribuída pela pessoa, com meta verificável, progresso e próximo passo. Um horário futuro dispara um único Turno; esperar uma resposta exige acompanhamento explícito. A Missão não é autorização. O Registro liga a pergunta em paralelo ao Turno de origem e recupera a resposta pendente ao reabrir, se outro pedido não a substituiu. O Bot que delega acompanha o resultado e encerra ou atualiza a Missão. Uma revisão nova substitui a anterior.
 _Dono_: `apps/agent/src/missions.ts` (tabela `missions`), `apps/agent/src/dispatcher.ts` (retomada), `apps/agent/src/toolkit.ts` e `apps/agent/src/conversations.ts`

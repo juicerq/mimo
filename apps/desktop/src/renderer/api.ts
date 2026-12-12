@@ -54,6 +54,13 @@ export class StartLogin extends UiRpc.CommandService<StartLogin>()("mimo/StartLo
 export class AnswerLogin extends UiRpc.CommandService<AnswerLogin>()("mimo/AnswerLogin", { ...target, tag: "Login.answer" }) {}
 export class CancelLogin extends UiRpc.CommandService<CancelLogin>()("mimo/CancelLogin", { ...target, tag: "Login.cancel" }) {}
 
+export class WhatsAppState extends UiRpc.QueryService<WhatsAppState>()("mimo/WhatsAppState", {
+	...target, tag: "WhatsApp.settings", staleTime: "0 seconds", refetchInterval: "2 seconds",
+}) {}
+export class WhatsAppChange extends UiRpc.CommandService<WhatsAppChange>()("mimo/WhatsAppChange", {
+	...target, tag: "WhatsApp.change", invalidates: () => [WhatsAppState],
+}) {}
+
 export class Mailboxes extends UiRpc.QueryService<Mailboxes>()("mimo/Mailboxes", { ...target, tag: "Gmail.accounts", staleTime: "1 minute" }) {}
 export class Disconnect extends UiRpc.CommandService<Disconnect>()("mimo/Disconnect", {
 	...target,
@@ -130,7 +137,7 @@ export const layer = Layer.mergeAll(
 	Earlier.layer, Send.layer, Answer.layer, Cancel.layer,
 	Search.layer, Accounts.layer, DisconnectAccount.layer, RenameAccount.layer, Limits.layer, Spent.layer,
 	StartLogin.layer, AnswerLogin.layer, CancelLogin.layer,
-	Mailboxes.layer, Disconnect.layer,
+	WhatsAppState.layer, WhatsAppChange.layer, Mailboxes.layer, Disconnect.layer,
 	Present.layer, AnswerBrowser.layer,
 	ListSites.layer, VisitSite.layer, SignInSite.layer, RemoveSite.layer, SaveSite.layer, RevealSite.layer, FillSite.layer,
 	ListProfiles.layer, ProfileAccess.layer, DefaultProfile.layer, CreateProfile.layer, RenameProfile.layer, ClearProfile.layer, RemoveProfile.layer,

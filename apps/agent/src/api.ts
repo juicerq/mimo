@@ -16,6 +16,7 @@ import * as Memory from "./memory.ts";
 import * as Preferences from "./preferences.ts";
 import * as Profiles from "./profiles.ts";
 import * as Providers from "./providers.ts";
+import * as WhatsApp from "./whatsapp.ts";
 import * as Records from "./records.ts";
 import * as Search from "./search.ts";
 import * as Startup from "./startup.ts";
@@ -29,6 +30,7 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 	const memory = yield* Memory.Service;
 	const bots = yield* Bots.Service;
 	const conversations = yield* Conversations.Service;
+	const whatsapp = yield* WhatsApp.Service;
 	const records = yield* Records.Service;
 	const providers = yield* Providers.Service;
 	const logins = yield* Logins.Service;
@@ -137,6 +139,8 @@ export const layer = AgentRpcs.toLayer(Effect.gen(function* () {
 		"Login.answer": ({ target, text }) => logins.answer(target, text),
 		"Login.cancel": ({ target }) => logins.cancel(target),
 
+		"WhatsApp.settings": () => whatsapp.settings.pipe(Effect.mapError((reason) => new Conversation.Refused({ reason }))),
+		"WhatsApp.change": ({ change }) => whatsapp.change(change).pipe(Effect.mapError((reason) => new Conversation.Refused({ reason }))),
 		"Gmail.accounts": () => gmail.accounts,
 		"Gmail.disconnect": ({ email }) => gmail.disconnect(Option.some(email)).pipe(Effect.mapError(refused)),
 

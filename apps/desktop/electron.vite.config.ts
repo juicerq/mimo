@@ -28,7 +28,7 @@ export default defineConfig({
 		resolve: { alias: { "@agent": fileURLToPath(new URL("../agent/src", import.meta.url)) } },
 		build: {
 			externalizeDeps: {
-				include: ["@anthropic-ai/claude-agent-sdk", "ws"],
+				include: ["@anthropic-ai/claude-agent-sdk", "ws", "baileys", "qrcode"],
 				exclude: ["@mimo/contracts", "@mimo/codex-app-server", "effect", "@effect/platform-node", "@effect/platform-node-shared", "@effect/sql-sqlite-node"],
 			},
 		},
