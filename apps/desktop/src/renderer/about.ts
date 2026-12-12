@@ -47,7 +47,7 @@ const STARS = [
 	{ x: 0.97, y: 0.6, size: 1.5, delay: 0.3 },
 ];
 
-const PICKER = "relative flex h-86 w-90 max-w-(--available-width) flex-row overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
+const PICKER = "relative flex h-86 w-90 max-w-(--available-width) flex-row overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fill-mode-forwards data-closed:fade-out-0 data-closed:zoom-out-95";
 const RAIL = "flex w-11 shrink-0 flex-col gap-1 overflow-y-auto bg-muted/30 p-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
 const BADGE = "absolute z-10 grid h-[11px] min-w-[11px] place-items-center rounded-full bg-muted px-[3px] text-[7px] leading-none font-semibold tracking-tight text-foreground/70 ring-1 ring-popover";
 const RAIL_BADGE = "right-0 bottom-0";

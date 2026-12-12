@@ -7,7 +7,7 @@ import type { IconName } from "@wonder-design/icons";
 
 const TRIGGER = "no-drag rounded-full transition-none text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground dark:aria-pressed:hover:bg-muted";
 const TIP_POSITIONER = "isolate z-50 overflow-visible border-0 bg-transparent p-0";
-const TIP_POPUP = "relative z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background duration-100 ease-out data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95";
+const TIP_POPUP = "relative z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background duration-100 ease-out data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fill-mode-forwards data-closed:fade-out-0 data-closed:zoom-out-95";
 const TIP_ARROW = "z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=top]:-bottom-2.5";
 const BACKDROP = "fixed inset-0 isolate z-50 dialog-backdrop";
 const POPUP = "fixed inset-4 z-50 m-auto flex max-h-[60rem] max-w-[80rem] gap-0 overflow-hidden rounded-2xl border bg-background text-sm text-foreground shadow-2xl/40 outline-none sm:inset-6 lg:inset-10";
